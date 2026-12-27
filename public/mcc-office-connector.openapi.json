@@ -1,0 +1,125 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "MCC Office",
+    "version": "0.1.1",
+    "description": "Claim and complete a single organizational task assigned to the account connected to MCC. The API does not access Meta account credentials or manage approval settings."
+  },
+  "servers": [{ "url": "/" }],
+  "security": [{ "mccWorkerToken": [] }],
+  "paths": {
+    "/api/office/worker/self": {
+      "get": {
+        "operationId": "checkOfficeConnectorIdentity",
+        "summary": "Verify the identity linked to the connected MCC credential",
+        "description": "Read only. Returns the connected member's identity and role. Does not claim a task, update presence, or change any data.",
+        "responses": {
+          "200": {
+            "description": "The account bound to this credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["id", "name", "role"],
+                  "properties": {
+                    "id": { "type": "string", "format": "uuid" },
+                    "name": { "type": "string" },
+                    "role": { "type": "string", "enum": ["manager", "employee"] }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Invalid member token" }
+        }
+      }
+    },
+    "/api/office/worker/connector/claim": {
+      "post": {
+        "operationId": "claimOfficeTask",
+        "summary": "Claim and start one assigned office task",
+        "description": "Write. Call only for an authorized office workflow. A successful claim reserves a single task for ten minutes. If no task is returned, no new work was assigned. If the result has an activeJobId, do not restart that task. For manager_plan, return a JSON string with only the authorized proposals using the supplied expectedResult structure. For an ordinary meeting turn, return only the requested text.",
+        "responses": {
+          "200": {
+            "description": "New assignment, idle result, or a prior assignment that remains active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["state", "job"],
+                  "properties": {
+                    "state": { "type": "string", "enum": ["idle", "leased", "running", "uncertain"] },
+                    "activeJobId": { "type": "string", "format": "uuid" },
+                    "job": { "$ref": "#/components/schemas/Assignment" }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Invalid member token" },
+          "409": { "description": "The account is already connected to another executor" }
+        }
+      }
+    },
+    "/api/office/worker/connector/jobs/{id}/complete": {
+      "post": {
+        "operationId": "completeOfficeTask",
+        "summary": "Record the result of an assigned office task",
+        "description": "Write. Submit only the actual result for the current assignment. After a lost acknowledgement, retry the same submission once without running the task again. A rejected or expired assignment requires reconciliation before starting further work.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["leaseId", "leaseVersion", "state", "result"],
+                "properties": {
+                  "leaseId": { "type": "string", "format": "uuid" },
+                  "leaseVersion": { "type": "integer", "minimum": 1 },
+                  "state": { "type": "string", "enum": ["succeeded", "failed"] },
+                  "result": { "type": "string", "minLength": 1, "maxLength": 50000 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Completion recorded, or acknowledged again without changing the result" },
+          "400": { "description": "Malformed completion or empty result" },
+          "401": { "description": "Invalid member token" },
+          "404": { "description": "No matching assignment for this account" },
+          "409": { "description": "Expired assignment, invalid lease, or conflicting result" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "mccWorkerToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A dedicated MCC per-member token supplied through connector credentials."
+      }
+    },
+    "schemas": {
+      "Assignment": {
+        "type": "object",
+        "nullable": true,
+        "required": ["id", "title", "prompt", "mode", "leaseId", "leaseVersion", "leaseUntil"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "title": { "type": "string" },
+          "prompt": { "type": "string" },
+          "mode": { "type": "string", "enum": ["task", "manager_plan"] },
+          "leaseId": { "type": "string", "format": "uuid" },
+          "leaseVersion": { "type": "integer" },
+          "leaseUntil": { "type": "integer", "description": "Unix epoch milliseconds" },
+          "planning": { "type": "object", "description": "Authorized manager scope and expectedResult JSON structure." }
+        }
+      }
+    }
+  }
+}

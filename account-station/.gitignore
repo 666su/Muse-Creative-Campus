@@ -1,0 +1,14 @@
+# Runtime data and secrets — never commit any of these.
+data/
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-wal
+*.db-shm
+vault.key
+*.key
+.env
+.env.*
+node_modules/

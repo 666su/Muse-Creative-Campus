@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="description" content="Muse Creative Campus 3D 员工总景：一屏查看全部合成 Muse、品牌公司/部门、集团直属与人才市场。" />
+  <title>3D 员工总景 · Muse Creative Campus</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23142633'/%3E%3Ctext x='32' y='44' font-family='Georgia,serif' font-size='38' fill='%23fbf1e1' text-anchor='middle'%3EM%3C/text%3E%3Ccircle cx='48' cy='17' r='5' fill='%23f0b354'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/campus-overview.css" />
+</head>
+<body data-campus-overview data-state="loading">
+  <div id="app">
+    <header class="ov-top">
+      <div class="ov-brand">
+        <a class="ov-back" href="/org-preview.html">← 集团组织</a>
+        <div>
+          <h1>3D 员工总景</h1>
+          <p id="ov-subtitle">正在读取全部成员与区域…</p>
+        </div>
+      </div>
+      <div class="ov-top-right">
+        <span id="ov-source-badge" class="ov-badge">连接中</span>
+        <span id="ov-connection" role="status">正在读取组织目录…</span>
+        <span id="ov-updated" class="ov-updated" role="status"></span>
+        <button id="ov-refresh" type="button" class="ov-head-btn" title="刷新当前分区与当前成员">刷新</button>
+        <button id="ov-auto-toggle" type="button" class="ov-head-btn" aria-pressed="true" title="暂停或恢复自动刷新">暂停自动刷新</button>
+        <a class="ov-org-link" href="/org-preview.html">返回集团组织页</a>
+      </div>
+    </header>
+
+    <div id="ov-banner" class="ov-banner" role="status" aria-live="polite" hidden></div>
+
+    <main class="ov-layout">
+      <section class="ov-stage-wrap" aria-label="3D 员工总景">
+        <div id="scene" class="ov-scene">
+          <canvas id="world" aria-label="全部成员 3D 总景画布"></canvas>
+          <div id="labels"></div>
+          <div class="ov-scene-tools" role="group" aria-label="视角控制">
+            <button id="rotate-left" type="button" title="向左旋转" aria-label="向左旋转">⟲</button>
+            <button id="rotate-right" type="button" title="向右旋转" aria-label="向右旋转">⟳</button>
+            <button id="zoom-in" type="button" title="放大" aria-label="放大">＋</button>
+            <button id="zoom-out" type="button" title="缩小" aria-label="缩小">－</button>
+            <button id="reset-camera" type="button" title="重置当前分区视角">重置视角</button>
+          </div>
+          <div id="scene-hint" class="ov-scene-hint">拖拽旋转 · 滚轮缩放 · Shift 拖拽平移 · 点击人物/工位先打开操作面板</div>
+
+          <div id="loading" class="ov-overlay" role="status" aria-live="polite">
+            <div class="ov-overlay-card">
+              <div class="ov-spinner" aria-hidden="true"></div>
+              <h2>正在加载 3D 员工总景</h2>
+              <p id="loading-text">读取组织总览…</p>
+              <div class="ov-progress" aria-hidden="true"><i id="loading-bar"></i></div>
+              <p id="loading-detail" class="ov-muted"></p>
+            </div>
+          </div>
+
+          <div id="error" class="ov-overlay" role="alert" hidden>
+            <div class="ov-overlay-card is-error">
+              <h2>总景加载失败</h2>
+              <p id="error-text"></p>
+              <button id="retry-load" type="button" class="ov-primary">重新加载</button>
+              <p class="ov-muted">未显示任何伪造成员；请确认 49623 园区服务与组织数据可用后重试。</p>
+            </div>
+          </div>
+
+          <div id="empty" class="ov-overlay" role="status" hidden>
+            <div class="ov-overlay-card">
+              <h2>当前组织暂无成员</h2>
+              <p id="empty-text"></p>
+              <a class="ov-primary" href="/org-preview.html">前往集团组织</a>
+            </div>
+          </div>
+
+          <div id="fallback" class="ov-overlay" role="alert" hidden>
+            <div class="ov-overlay-card is-error">
+              <h2>3D 场景无法启动</h2>
+              <p id="fallback-text">当前浏览器没有可用的 WebGL 渲染环境。分区导航与成员列表仍可使用，点击成员可进入专属办公室。</p>
+            </div>
+          </div>
+        </div>
+        <div class="ov-under-stage">
+          <div id="ov-scope-title" class="ov-scope-title">全部员工总景</div>
+          <div id="ov-scope-note" class="ov-muted"></div>
+        </div>
+      </section>
+
+      <aside class="ov-side ov-nav" aria-label="总景与分区导航">
+        <div class="ov-side-head">
+          <h2>总景导航</h2>
+          <button id="ov-nav-home" type="button" class="ov-home-btn" data-zone="all">返回总景（全部总景）</button>
+        </div>
+        <div id="ov-nav-summary" class="ov-nav-summary">加载中…</div>
+        <nav id="ov-nav" class="ov-nav-list" aria-label="区域导航"></nav>
+        <div id="ov-meeting-links" class="ov-meeting-links" aria-label="共享会议区入口">
+          <h3>共享会议区</h3>
+          <a class="ov-meeting-link" href="/campus-meeting-room.html">进入共享会议区总入口</a>
+          <div class="ov-meeting-room-links">
+            <a href="/campus-meeting-room.html?room=shared-a">共享会议室 A</a>
+            <a href="/campus-meeting-room.html?room=shared-b">共享会议室 B</a>
+          </div>
+        </div>
+        <div class="ov-legend">
+          <h3>状态图例（目录 / 任务数据）</h3>
+          <span><i class="dot dot-online"></i>在线 / 空闲（在线可接单）</span>
+          <span><i class="dot dot-busy"></i>忙碌 / 执行中（已接单或执行中）</span>
+          <span><i class="dot dot-uncertain"></i>待核实（暂停接单）</span>
+          <span><i class="dot dot-offline"></i>离线 / 未知</span>
+          <span><i class="dot dot-disabled"></i>停用</span>
+          <span><i class="dot dot-talent"></i>待聘（应聘中，非在岗）</span>
+          <span class="ov-legend-note">3D 人物动作仅作展示，不代表实时工作。</span>
+          <h3>总景标记</h3>
+          <span><i class="dot dot-employee"></i>在岗成员（轻量标记）</span>
+          <span><i class="dot dot-talent"></i>人才市场 · 应聘中（非在岗）</span>
+          <span><i class="dot dot-detail"></i>靠近 / 选中后显示高细节角色</span>
+        </div>
+      </aside>
+
+      <aside class="ov-side ov-detail" aria-label="成员与分区详情">
+        <section id="ov-selected" class="ov-card" aria-live="polite">
+          <h2>成员操作面板</h2>
+          <p class="ov-muted">单击人物、工位或当前分区列表中的成员，先打开操作面板，再选择「对话」「派活」或「进入专属办公室」。</p>
+        </section>
+        <section class="ov-card ov-roster-card">
+          <div class="ov-roster-head">
+            <h2 id="ov-roster-title">当前分区成员</h2>
+            <span id="ov-roster-count" class="ov-count"></span>
+          </div>
+          <p id="ov-roster-note" class="ov-muted"></p>
+          <div id="ov-roster" class="ov-roster"></div>
+        </section>
+        <p class="ov-footnote">最小组织投影与最小任务摘要：不含账号 UUID、私聊、任务正文/结果或 owner token。状态来自现有组织目录与任务状态，3D 人物动作仅作展示；不建立第二份成员状态。对话请求需本机桌面桥用成员自己的 Worker Token 校验并发送，本页不内置管理员令牌。</p>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="/campus-overview.js"></script>
+</body>
+</html>

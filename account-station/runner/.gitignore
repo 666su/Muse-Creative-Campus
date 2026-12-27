@@ -1,0 +1,20 @@
+# Runtime configuration and secrets — never commit these.
+config.json
+config.*.json
+!config.example.json
+*.local.json
+.env
+.env.*
+*.token
+*.key
+
+# Local runtime state (profiles, locks, session descriptors, logs).
+profiles/
+station/
+*.lock
+*.session.json
+session.json
+logs/
+*.log
+
+node_modules/

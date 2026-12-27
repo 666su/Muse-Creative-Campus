@@ -1,0 +1,17 @@
+{
+  "name": "muse-account-station-runner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fixed-IP browser station runner for Muse shared account stations: pinned egress relay, honest IP-verified heartbeat, lease-aware isolated Chromium lifecycle (prototype, zero dependencies).",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node src/cli.js start",
+    "check-config": "node src/cli.js check-config",
+    "verify-ip": "node src/cli.js verify-ip",
+    "test": "node --test"
+  },
+  "dependencies": {}
+}

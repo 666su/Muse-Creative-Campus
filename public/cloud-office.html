@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>MCC · 云端办公室</title><link rel="stylesheet" href="/cloud-office.css"></head>
+<body data-office-standalone data-office-locked>
+<header class="top"><div><a id="back" href="/" hidden>‹ 指挥中心</a><h1>Muse 云端办公室</h1></div><span id="connection" role="status">连接中</span></header>
+<main>
+<form id="owner-auth" hidden aria-label="云端办公室授权">
+<label>办公室管理令牌<input type="password" name="token" autocomplete="off" spellcheck="false" required></label>
+<button type="submit">连接办公室</button>
+<p id="owner-auth-message" role="status"></p>
+</form>
+<nav class="quicknav" aria-label="页面快速导航"><a href="#org">集团组织</a><a href="#office-world">公司办公区</a><a href="#office-console">董事长控制台</a><a href="#office-panels">任务与会议</a></nav>
+<section class="metrics" id="metrics" aria-label="公司实时状态"></section>
+<div class="workspace">
+<section class="world" id="office-world"><div class="worldbar"><div class="world-title"><h2>公司办公区</h2><label class="scope-pick">视角<select id="scene-scope" aria-label="切换 3D 场景视角"></select></label></div><div class="controls"><button id="focus-meeting">看会议室</button><button id="focus-person" disabled>看选中员工</button><button id="dialogue-toggle" type="button" hidden>显示会议发言</button><button id="rotate-left" aria-label="向左旋转">↶</button><button id="rotate-right" aria-label="向右旋转">↷</button><button id="zoom-in" aria-label="放大">＋</button><button id="zoom-out" aria-label="缩小">−</button><button id="reset-camera">重置视角</button></div></div>
+<div class="scene" id="scene"><canvas id="world" aria-label="可旋转三维办公室"></canvas><div id="labels"></div><div id="fallback" hidden>当前设备无法使用 WebGL 2，请通过下方员工列表进行管理。</div><p id="avatar-status" hidden>部分人物模型或动作加载失败。</p>
+<section class="stage-dialogue" id="stage-dialogue" aria-label="会议发言" hidden>
+<header class="dialogue-head"><div class="dialogue-heading"><span class="dialogue-kicker">会议发言</span><h3 id="dialogue-title"></h3></div><div class="dialogue-head-actions"><span class="dialogue-state" id="dialogue-meeting-state"></span><button type="button" id="dialogue-cancel" class="dialogue-cancel danger" hidden>取消会议</button><button type="button" id="dialogue-close" class="dialogue-close" aria-label="关闭会议发言">关闭</button></div></header>
+<div class="dialogue-now" id="dialogue-now" role="status" aria-live="polite" aria-atomic="true"><span class="dialogue-now-label" id="dialogue-now-label">当前</span><strong id="dialogue-speaker"></strong><span class="dialogue-phase" id="dialogue-phase" hidden></span><span class="dialogue-status" id="dialogue-status"></span></div>
+<div class="dialogue-log" id="dialogue-log" role="region" aria-label="本场会议发言记录" tabindex="0"></div>
+</section></div>
+<div class="scene-meta"><span id="scene-scope-note" class="scene-scope-note"></span><span class="scene-legend"><span><i class="legend-dot legend-full"></i>完整人物</span><span><i class="legend-dot legend-mark"></i>轻量标记</span></span></div>
+<p class="help">拖动旋转 · Shift 拖动平移 · 滚轮缩放 · 点击工位查看实际任务</p><div id="people" class="people" aria-label="员工列表"></div>
+</section>
+<aside class="detail" id="office-console"><div id="selected"><h2>董事长控制台</h2><p>选择员工，查看连接、配属及任务状态。</p></div>
+<form id="job-form"><h3>下达任务</h3><label>部门<select required name="departmentId"></select></label><label>员工（可选）<select name="targetMemberId"></select></label><label>工作方式<select name="mode"><option value="task">普通任务 / 直接对话</option><option value="manager_plan">授权经理自主规划派单</option></select></label><label>标题<input required name="title" maxlength="120"></label><label>任务指令<textarea required name="prompt" maxlength="20000" rows="4"></textarea></label><label>优先级<input type="number" name="priority" value="0" min="0" max="10"></label><button type="submit">加入云端队列</button></form>
+<p id="plan-help" hidden>请选择指定经理。授权范围内，经理可派单、与其他经理协商，也可召开一次部门会议。</p><p id="notice" role="status"></p></aside>
+</div>
+<section class="panels" id="office-panels">
+<article><h2>部门和员工</h2><form id="department-form"><label>部门名称<input name="name" required maxlength="80" placeholder="TechCircuit"></label><label>最大未完成任务数<input type="number" name="maxOpenTasks" min="1" max="100" value="20"></label><button>创建部门</button></form>
+<form id="member-form"><label>账号提供者<select name="providerId" required><option value="muse">Muse</option><option value="hark">Hark</option></select></label><label>账号 UUID<input name="accountUuid" required maxlength="36" placeholder="真实账号 UUID"></label><label>显示名称<input name="name" required maxlength="80"></label><label>归属部门<select name="departmentId" required></select></label><label>身份<select name="role"><option value="employee">员工</option><option value="manager">经理</option></select></label><p class="help">Hark 工作位仅用于绑定并打开账号；本版没有 Hark 云端执行器，Hark 成员不会出现在任务和会议的可指派列表中。</p><button>绑定账号并签发 Worker Token</button></form><div id="token-panel" hidden><p>令牌只显示一次，请安全交给该账号的授权执行端，不要放入聊天或日志。</p><textarea id="worker-token" readonly rows="2"></textarea><button id="clear-token">关闭令牌</button></div></article>
+<article><h2>跨部门调动</h2><form id="transfer-form"><label>员工<select name="memberId" required></select></label><label>目标部门<select name="destinationId" required></select></label><label>借调时长（分钟）<input type="number" name="durationMinutes" value="60" min="5" max="1440"></label><button>申请借调</button></form><div id="transfers" class="entries"></div></article>
+<article><h2>云端任务</h2><div id="jobs" class="entries"></div></article>
+<article><h2>经理协商记录</h2><div id="messages" class="entries"></div><h3>调度审计</h3><div id="events" class="entries"></div></article>
+<article class="meetings-panel">
+<h2>会议与汇报</h2>
+<button id="replay-meeting" type="button" hidden>重播会议演示</button>
+<form id="meeting-form">
+<label>部门<select name="departmentId" required></select></label>
+<label>主持经理<select name="chairId" required></select></label>
+<label>参会同事<select name="participantIds" multiple required size="4" aria-describedby="meeting-invite-help"></select></label>
+<p id="meeting-invite-help" class="help">选择一至四位同事。主持人开场后，参会者依次汇报、回应，最后由主持人提交会议纪要。</p>
+<label>会议主题<input name="title" maxlength="90" required></label>
+<label>会议议程<textarea name="agenda" maxlength="2500" rows="3" required></textarea></label>
+<button type="submit">召开会议</button>
+</form>
+<div id="meetings" class="entries" aria-label="会议记录"></div>
+</article>
+</section>
+</main><script type="module" src="/cloud-office.js"></script></body></html>

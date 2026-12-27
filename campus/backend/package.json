@@ -1,0 +1,15 @@
+{
+  "name": "muse-creative-campus-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zero-dependency Node.js 24 backend prototype for Muse Creative Campus (roster/status, content-sharing hall, read-only account-station status proxy).",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {}
+}

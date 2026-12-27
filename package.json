@@ -1,0 +1,70 @@
+{
+  "name": "muse-creative-campus",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.mjs",
+  "author": "Muse Campus",
+  "description": "Muse Creative Campus: standalone multi-Muse account manager, 3D campus, shared account pool and content community.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "campus:start": "node scripts/start-campus.mjs",
+    "desktop": "electron .",
+    "build:desktop": "electron-builder --win --x64",
+    "test": "node --test tests/unit.test.js tests/api.test.js tests/security-regression.test.js tests/profile-isolation.test.js tests/office-scheduler.test.js tests/office-organization.test.js tests/office-directory.test.js tests/office-cross-org-meeting.test.js tests/start-campus-env.test.js tests/seed-campus-demo.test.js",
+    "test:campus": "node --test campus/backend/test/campus.test.js campus/backend/test/office-org.test.js campus/backend/test/office-meetings.test.js campus/backend/test/office-member-actions.test.js",
+    "test:dsh": "node --test tests/dsh.e2e.test.js",
+    "test:all": "node --test tests/unit.test.js tests/api.test.js tests/security-regression.test.js tests/profile-isolation.test.js tests/office-scheduler.test.js tests/office-organization.test.js tests/dsh.e2e.test.js tests/approval.e2e.test.js tests/cancel.e2e.test.js"
+  },
+  "devDependencies": {
+    "electron": "45.8.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.ldjx.musecampus",
+    "productName": "Muse Creative Campus",
+    "directories": {
+      "output": "dist-desktop",
+      "buildResources": "build"
+    },
+    "files": [
+      "desktop/**/*",
+      "src/**/*",
+      "public/**/*",
+      "scripts/dpapi.ps1",
+      "build/icon.png",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Muse-Creative-Campus-${version}-portable.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Muse-Creative-Campus-${version}-setup.exe"
+    }
+  }
+}

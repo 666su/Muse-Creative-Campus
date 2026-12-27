@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-office-worker-request"
+description = "Enables the office_worker_request command without any pre-configured scope."
+commands.allow = ["office_worker_request"]
+
+[[permission]]
+identifier = "deny-office-worker-request"
+description = "Denies the office_worker_request command without any pre-configured scope."
+commands.deny = ["office_worker_request"]

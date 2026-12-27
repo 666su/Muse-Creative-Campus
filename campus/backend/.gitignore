@@ -1,0 +1,10 @@
+# Runtime data must never live in the repository.
+data/
+*.sqlite3
+*.sqlite3-*
+*.sqlite
+*.db
+*.log
+.env
+.env.*
+node_modules/

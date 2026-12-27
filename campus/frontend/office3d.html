@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN" data-office-entry="true">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#efe2cf" />
+  <meta name="description" content="Muse Creative Campus 成员专属 3D 办公室：按稳定 officeKey 加载单个成员。" />
+  <title>成员办公室 | Muse Creative Campus</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%233a2f28'/%3E%3Ctext x='32' y='44' font-family='Georgia,serif' font-size='38' fill='%23fbf1e1' text-anchor='middle'%3EM%3C/text%3E%3Ccircle cx='48' cy='17' r='5' fill='%23e7b05c'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/office3d.css" />
+</head>
+<body>
+  <div id="app" data-phase="day" data-light-mode="auto" data-mode="office">
+    <canvas id="stage" aria-label="成员专属 3D 办公室场景"></canvas>
+    <div class="scene-wash" aria-hidden="true"></div>
+    <div class="scene-grain" aria-hidden="true"></div>
+    <div class="scene-vignette" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <div class="brand glass">
+        <div class="brand-mark" aria-hidden="true"><span>M</span><i></i></div>
+        <div class="brand-copy">
+          <h1>Muse Creative Campus</h1>
+          <p>
+            <span>成员办公室</span>
+            <i class="dot-sep" aria-hidden="true"></i>
+            <span id="brandStudio">正在读取成员…</span>
+          </p>
+        </div>
+      </div>
+
+      <div class="status-cluster">
+        <div class="info-card glass" id="infoCard" title="查看场景调试">
+          <div class="info-line">
+            <span id="dateText">--月--日</span>
+            <i class="dot-sep" aria-hidden="true"></i>
+            <span id="clockText" class="clock-text">--:--</span>
+          </div>
+          <div class="info-line weather-line">
+            <span class="weather-icon" id="weatherIcon" aria-hidden="true"></span>
+            <span id="weatherText">晴 · 21°C</span>
+            <span class="tag">模拟天气</span>
+          </div>
+        </div>
+
+        <div class="state-card glass" aria-label="当前模拟状态">
+          <div class="state-main">
+            <i class="live-dot" aria-hidden="true"></i>
+            <span class="eyebrow">当前状态</span>
+            <strong id="currentStateLabel">空闲</strong>
+          </div>
+          <div class="state-sub">
+            <span class="eyebrow">本次专注</span>
+            <strong id="workTimer" class="timer-text">00:00</strong>
+          </div>
+          <span class="badge-sim">模拟状态</span>
+        </div>
+
+        <button class="icon-btn glass mobile-more" id="mobileMoreBtn" type="button" aria-label="打开更多设置与入口">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="office-doorplate glass" id="officeDoorplate" hidden aria-label="办公室门牌">
+      <span class="doorplate-kicker">办公室门牌</span>
+      <strong id="doorplateName">—</strong>
+      <span class="doorplate-meta" id="doorplateMeta">—</span>
+      <code id="doorplateKey">—</code>
+    </div>
+
+    <div class="gesture-hint glass" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M9 11V6.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V12m0-1a1.5 1.5 0 0 1 3 0v4.2c0 3-2 5.3-5.3 5.3h-1.2c-2.2 0-3.4-.8-4.6-2.7L5 14.6a1.4 1.4 0 0 1 2.2-1.7L9 15"/></svg>
+      <span>拖拽旋转 · 滚轮缩放 · Shift 拖拽平移</span>
+    </div>
+
+    <div class="view-tools glass" role="group" aria-label="视角控制">
+      <button id="chatEntryBtn" class="chat-entry-btn" type="button" title="正在核对成员办公室，请稍候…" aria-label="正在核对成员办公室，请稍候…" disabled aria-disabled="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H10l-4.4 3v-3H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"/><path d="M8 11h8M8 14h5"/></svg>
+        <span id="chatEntryLabel">与成员对话</span>
+        <span id="chatEntryShortLabel" class="chat-label-short">对话</span>
+      </button>
+      <button id="resetViewBtn" type="button" title="重置视角" aria-label="重置视角">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4.5v4.2h4.2"/></svg>
+        <span>重置视角</span>
+      </button>
+      <button id="panoramaBtn" type="button" title="看全景" aria-label="看全景">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        <span>看全景</span>
+      </button>
+    </div>
+
+    <footer class="dock">
+      <section class="state-dock glass" aria-label="模拟状态切换">
+        <div class="dock-head">
+          <span class="badge-sim">模拟状态</span>
+          <span class="dock-hint">切换成员此刻在做什么</span>
+          <span class="mobile-state">
+            <i class="live-dot" aria-hidden="true"></i>
+            <strong id="mobileStateLabel">空闲</strong>
+            <span class="timer-chip">专注 <b id="mobileWorkTimer">00:00</b></span>
+          </span>
+        </div>
+        <div class="state-pills" id="statePills" role="group" aria-label="模拟状态">
+          <button type="button" class="state-pill" data-state="work"><i style="--c:#d29a4a"></i>工作中</button>
+          <button type="button" class="state-pill" data-state="think"><i style="--c:#9d8bbd"></i>思考中</button>
+          <button type="button" class="state-pill" data-state="wait"><i style="--c:#7e9b8b"></i>等待中</button>
+          <button type="button" class="state-pill" data-state="idle"><i style="--c:#d98b6c"></i>空闲</button>
+          <button type="button" class="state-pill" data-state="sleep"><i style="--c:#7a89b0"></i>夜间休息</button>
+          <button type="button" class="state-pill" data-state="celebrate"><i style="--c:#e0ad4f"></i>任务完成</button>
+        </div>
+      </section>
+
+      <section class="scene-dock glass" aria-label="场景模拟">
+        <div class="dock-row studio-row">
+          <span class="eyebrow">成员</span>
+          <div class="seg" id="studioSeg" role="group" aria-label="成员办公室固定标识" hidden></div>
+          <span class="role-text" id="roleText">正在核对 officeKey</span>
+        </div>
+        <div class="dock-row sim-row">
+          <span class="eyebrow">模拟天气</span>
+          <div class="seg weather-seg" id="weatherSeg" role="group" aria-label="模拟天气">
+            <button type="button" data-weather="sunny" class="active">晴</button>
+            <button type="button" data-weather="cloudy">多云</button>
+            <button type="button" data-weather="rain">雨</button>
+            <button type="button" data-weather="snow">雪</button>
+          </div>
+          <span class="eyebrow light-label">光照</span>
+          <div class="seg" id="lightSeg" role="group" aria-label="光照与时间">
+            <button type="button" data-light="auto" class="active">自动</button>
+            <button type="button" data-light="day">白天</button>
+            <button type="button" data-light="night">夜晚</button>
+          </div>
+        </div>
+        <div class="dock-row link-row">
+          <button class="link-btn" type="button" data-panel="hall">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9.5L12 4l8 5.5V20M9 20v-6h6v6"/></svg>
+            内容大厅
+            <em>实时</em>
+          </button>
+          <button class="link-btn" type="button" data-panel="account">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="13" rx="3"/><path d="M8 6V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1M4 11h16M10.5 14h3"/></svg>
+            账号借用站
+            <em>实时</em>
+          </button>
+          <button class="ghost-btn" type="button" data-panel="debug">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M10 14v6"/></svg>
+            场景调试
+          </button>
+        </div>
+      </section>
+    </footer>
+
+    <div class="greeting-bubble" id="bubble" role="status" aria-live="polite"></div>
+    <div class="hover-tag" id="hoverTag" aria-hidden="true"></div>
+    <div class="toast glass" id="toast" role="status" aria-live="polite"></div>
+
+    <div class="sheet-scrim" id="sheetScrim"></div>
+    <aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true">
+      <button class="sheet-close" id="sheetClose" type="button" aria-label="关闭面板">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <div class="sheet-body" id="sheetBody"></div>
+    </aside>
+
+    <div class="loading" id="loading">
+      <div class="loading-mark" aria-hidden="true">M<i></i></div>
+      <div class="loading-title">Muse Creative Campus</div>
+      <div class="loading-sub">正在核对成员办公室…</div>
+      <div class="loading-bar"><i></i></div>
+    </div>
+
+    <div class="fallback" id="fallback" hidden>
+      <div class="fallback-card glass">
+        <div class="loading-mark" aria-hidden="true">M<i></i></div>
+        <h2>3D 场景暂时无法启动</h2>
+        <p id="fallbackText">当前浏览器没有可用的 WebGL 渲染环境。请开启硬件加速，或换用较新版本的 Chrome / Edge / Safari 后重试。</p>
+        <p class="fallback-small">Muse Creative Campus · 成员办公室</p>
+      </div>
+    </div>
+
+    <div class="office-failure" id="officeFailure" hidden role="alert">
+      <div class="office-failure-card glass">
+        <div class="loading-mark" aria-hidden="true">M<i></i></div>
+        <span class="doorplate-kicker">成员办公室</span>
+        <h2 id="officeFailureTitle">无法打开成员办公室</h2>
+        <p id="officeFailureText"></p>
+        <div class="office-failure-actions">
+          <button class="btn-primary" id="officeFailureRetry" type="button">重新读取</button>
+          <a class="btn-soft" href="/org-preview.html">返回集团组织</a>
+        </div>
+        <p class="fallback-small">不会回落到 Muse 10/13 样板工作室</p>
+      </div>
+    </div>
+  </div>
+
+  <noscript>
+    <div class="noscript">成员办公室需要启用 JavaScript 与 WebGL 才能显示 3D 场景。</div>
+  </noscript>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
