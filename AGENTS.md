@@ -1,0 +1,124 @@
+# AGENTS.md — Muse Creative Campus
+
+> 本文件给参与本项目的 coding agent 与协作者使用。项目正在参加 **GeeksforGeeks × OpenAI Build with Codex** 比赛，截止约 2027-01-20。
+
+## 项目目标
+
+Muse Creative Campus 是独立于旧「叠号 / MCC」的新一代本地优先应用，把以下能力整合到一个产品里：
+
+- **多 Muse 账号中心**：登录 / 切换 / 独立浏览器 / 任务调度（桌面端，沿用并改造自研 MCC 能力）。
+- **3D 创意园区**：集团总景、品牌子公司 / 集团直属部门近景、每位 Muse 稳定的专属 3D 办公室、两间可进入的 3D 共享会议室。
+- **组织与协作**：一个集团 + 三家品牌子公司 + 集团直属部门（如短视频切片、社交平台运营）；公司经理 / 部门负责人；共享人才市场；按权限雇佣 / 换岗 / 借调 / 退回；点人对话 / 派活 / 进入专属办公室；跨组织会议。
+- **共享账号站**：1 账号 ↔ 1 号机 ↔ 1 固定出口 IP，FIFO 排队 / 租约 / 加密凭据库 / 固定 IP 校验。
+- **内容大厅与账号站状态面板**：接真实后端，写入需要管理员或成员令牌。
+
+原则与边界：
+
+- 真实状态优先；读不到就明确标注「演示数据（合成）」或「未知」，禁止用随机数 / 模拟回复伪装真实在线、执行或发送成功。
+- 首批执行厂商为 Muse，目标约 100 个真实 Muse（当前演示用合成数据）；Hark / Cue 以后接入，按 `providerId + accountUuid` 映射，首批不路由到 Muse 执行器。
+- 旧项目 `MCC-company-office-preview`、旧「叠号」数据目录、旧生产 / 账号 / 浏览器 profile / vault / 更新流保持原状，只读参考，不修改。
+- 不提交任何真实账号、密码、Cookie、Token、vault key；演示库与临时数据放 `.campus-runtime/`（已 gitignore）。
+- 未获用户明确授权，不推送 GitHub、不发布 Release、不改旧仓库 `main` / Releases / tags。
+
+## 技术栈
+
+- **Node.js 24**（ESM，零第三方依赖，`node:sqlite`、`node:test`）：`campus/backend`、`campus/host`、`account-station`、根 `src/` 控制面、`scripts/`。
+- **3D 园区前端**：原生 JS + 离线 Three.js（`public/vendor/`、`public/assets/`），无构建步骤；位于 `campus/frontend/`。
+- **桌面端**：Tauri 2（Rust，`app/src-tauri/`）+ React / Vite / TypeScript（`app/src/`）。
+- **测试**：`node --test`；部分测试在受限 Windows 沙箱需 `--import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none`。
+
+## 目录速览
+
+| 路径 | 说明 |
+| --- | --- |
+| `campus/frontend/` | 3D 园区前端：`campus-overview.*`（总景 / 分区近景 / 成员操作面板）、`org-preview.*`（集团组织 / 人才市场 / 会议面板）、`campus-meeting-room.*`（两间 3D 共享会议室）、`office3d.html` + `src/office-identity.js`（成员专属办公室）、`index.html` + `src/main.js`（Muse 10/13 样板工作室）、`serve.mjs`（静态预览） |
+| `campus/backend/` | 园区后端（Node 24，零依赖）：花名册 / 状态 / 内容大厅 / 组织办公室 / 会议 / 成员动作 / 对话队列 |
+| `campus/host/` | 本机同源集成 Host：静态前端 + `/api/campus/*` 代理 + 账号站只读状态代理 |
+| `src/` | 组织与调度核心：`office-scheduler.js`、`office-directory.js`、`office-meetings.js`、`office-collaboration.js`、`server.js` 等 |
+| `public/` | 3D 资产：离线 Three.js、GLB 家具 / 人物、`office-scene.js`、`office-geometry.js`、`office-org-view.js` |
+| `account-station/` | 共享账号站控制面 + 固定 IP 号机 runner |
+| `app/` | Tauri 2 桌面端（React / Vite / TS + Rust），含「Muse 执行端」与园区对话桥 |
+| `scripts/` | `start-campus.mjs` 一键启动、`seed-campus-org-demo.mjs` 合成演示数据、`office-worker.mjs` 等 |
+| `tests/`、`campus/backend/test/`、`campus/frontend/test/`、`app/tests/` | 测试 |
+| `docs/` | 交接、架构、交付说明与 `codex-evidence.md` 证据日志 |
+
+## 运行方式
+
+### 1) 一键启动园区
+
+默认端口：Host `47962`、园区后端 `47961`、账号站 `47820`。
+
+```powershell
+# 可选：指定隔离数据目录（不设则用 %LOCALAPPDATA%\Muse-Creative-Campus\dev）
+$env:CAMPUS_DATA_ROOT = "$PWD\.campus-runtime\demo"
+$env:CAMPUS_ORG_SOURCE = "demo"
+node scripts/seed-campus-org-demo.mjs --db "$env:CAMPUS_DATA_ROOT\campus\office.sqlite3" --total 100
+node scripts/start-campus.mjs
+```
+
+- `npm run campus:start -- --open` 等价于 `node scripts/start-campus.mjs --open`。
+- 入口：
+  - `/campus-overview.html` — 3D 员工总景 / 分区近景 / 成员操作面板（支持 `?zone=...`、`?member=...` 深链）
+  - `/org-preview.html` — 集团组织 / 人才市场 / 会议面板
+  - `/campus-meeting-room.html?room=shared-a`（或 `shared-b`）— 两间 3D 共享会议室
+  - `/office3d.html?officeKey=<officeKey>` — 成员专属 3D 办公室（目录页 `/office/<officeKey>` 可进入）
+  - `/` — Muse 10/13 样板工作室
+- 当前本机演示实例（2026-12-27 交接时）：`CAMPUS_DATA_ROOT=.campus-runtime/demo`、`CAMPUS_ORG_SOURCE=demo`，Host `http://127.0.0.1:49623`、后端 `49621`、账号站 `49620`。
+- 演示令牌写入数据目录 `tokens.json`（`campusAdmin` / `stationAdmin`）；**不要打印或提交**。
+- 只读样板工作室：`node campus/frontend/serve.mjs` → `http://127.0.0.1:47960/`。
+
+### 2) 桌面端（Tauri 2）
+
+```powershell
+cd app
+npm install
+npm run dev        # 前端开发
+npm run build      # tsc + vite build
+npm run tauri build
+```
+
+- 已构建 exe：`app/src-tauri/target/release/muse-creative-campus.exe`（未打包 sing-box sidecar）。
+- 数据目录：`%APPDATA%\com.ldjx.musecampus` / `%LOCALAPPDATA%\com.ldjx.musecampus`；旧「叠号」目录不读取。
+
+## 测试与验证
+
+```bash
+# 3D 总景 / 分区近景 / 成员面板（直接运行）
+node campus/frontend/test/campus-overview.test.mjs          # 8/8
+node campus/frontend/test/campus-overview-boot.test.mjs     # 1/1
+node campus/frontend/test/campus-meeting-room.test.mjs      # 5/5
+node campus/frontend/test/campus-meeting-room-boot.test.mjs # 5/5
+node campus/frontend/test/office-entry.test.mjs             # 2/2
+node campus/frontend/test/office-entry-boot.test.mjs        # 3/3
+node campus/frontend/test/muse-model.test.mjs               # 4/4
+
+# 园区后端（4 个文件，共 19 项）
+node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none \
+  campus/backend/test/campus.test.js campus/backend/test/office-org.test.js \
+  campus/backend/test/office-meetings.test.js campus/backend/test/office-member-actions.test.js
+
+# 根控制面 / 组织 / 目录 / 会议 / 启动器 / seed（共 41 项）
+node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none \
+  tests/office-scheduler.test.js tests/office-organization.test.js tests/office-directory.test.js \
+  tests/office-cross-org-meeting.test.js tests/start-campus-env.test.js tests/seed-campus-demo.test.js
+
+# 桌面端 office 模型 / 渲染 / 原生 worker / 园区对话桥（21 项）
+node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none \
+  app/tests/office-model.test.mjs app/tests/office-render.test.mjs \
+  app/tests/office-native-worker.test.mjs app/tests/office-campus-chat-bridge.test.mjs
+
+cd app && npx tsc --noEmit
+```
+
+- 受限 Windows 沙箱里 `node --test` 派生子进程会被拒绝：后端 / app 测试用上面的 `--test-isolation=none` 加 preload；前端测试直接 `node <file>`。
+- 浏览器 E2E（`campus/frontend/test/e2e.mjs`，需 9334 端口无头 Chrome）是历史 58/58 基线；改动 3D 样板工作室时再跑。Chrome / DPAPI 调试权限需用户明确授权。
+- 提交前至少跑受影响测试；改了 `app/` 再跑 `tsc --noEmit`。
+
+## 协作约定（必须遵守）
+
+1. **证据日志**：每完成一个功能，在 [`docs/codex-evidence.md`](docs/codex-evidence.md) 追加一条，写清 **日期 / 做了什么 / 改了哪些文件 / 怎么验证的**。只记录真实做过并验证过的工作，不编造；未验证的不要写成已通过。
+2. **提交信息**：写清楚改了什么、为什么，禁止 `update` / `fix` / `changes` 这类空话。
+3. **改动前先读**：相关交接 / 交付文档（`docs/交接文档-*.md`、`docs/*交付-*.md`、`docs/PHASE*.md`）与目标文件；不重复实现已有能力。
+4. **演示与真实分开**：演示数据必须显示「演示数据（合成）」；真实账号绑定、真实外发、浏览器 / DPAPI 权限等需用户明确授权后再做。
+5. **安全**：不把令牌、密码、Cookie、vault key 写进代码、日志、聊天或提交；不触碰旧 MCC 目录与旧数据目录。
+6. **发布**：不推送 GitHub、不发布、不改旧仓库历史，除非用户明确确认。
