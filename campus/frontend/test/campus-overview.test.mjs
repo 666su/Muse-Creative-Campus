@@ -437,7 +437,10 @@ test('static overview and copied scene assets are served from the host-compatibl
   assert.match(controller, /is-dept-label/);
   assert.doesNotMatch(controller, /\/api\/office\/snapshot/);
   assert.doesNotMatch(controller, /\/api\/campus\/overview/);
-  assert.doesNotMatch(controller, /accountUuid|workerToken|adminToken/i);
+  // Account UUIDs only flow through the owner-authenticated account-binding
+  // action for opening the desktop cloud chat page; the page never contains
+  // Worker tokens or an admin token constant.
+  assert.doesNotMatch(controller, /workerToken|adminToken/i);
   const html = fs.readFileSync(path.join(frontendDir, 'campus-overview.html'), 'utf8');
   const stageAt = html.indexOf('class="ov-stage-wrap"');
   const navAt = html.indexOf('class="ov-side ov-nav"');
@@ -537,9 +540,15 @@ test('overview HTML exposes member actions, refresh controls and visible meeting
   assert.match(controller, /\/api\/campus\/org\/tasks\/summary/);
   assert.match(controller, /\/api\/campus\/org\/chat\/status/);
   assert.match(controller, /\/api\/campus\/org\/chat\/requests/);
+  assert.match(controller, /\/account-binding/);
+  assert.match(controller, /mcc:open-account/);
+  assert.match(controller, /data-open-cloud-chat/);
   assert.match(controller, /POST \/api\/campus\/org\/jobs|'\/api\/campus\/org\/jobs'/);
   assert.match(controller, /自动刷新已停止/);
   assert.match(controller, /不会后台轮询|不再后台轮询|停止自动轮询/);
   assert.doesNotMatch(controller, /setInterval\([^)]*refresh|setInterval\([^)]*fetch/i);
-  assert.doesNotMatch(controller, /accountUuid|workerToken|adminToken/i);
+  // The owner-authenticated account-binding flow may pass the exact account UUID
+  // to the desktop parent; the public projections still never include it and the
+  // page never contains Worker/admin tokens or a hardcoded credential.
+  assert.doesNotMatch(controller, /workerToken|adminToken/i);
 });

@@ -20,6 +20,7 @@ export function renderNativeWorkerPanel(state:ManagerSnapshot,esc:(s:string)=>st
     <h3>本机 Muse 执行端</h3>
     <p>使用已登录的真实 Muse 单聊。令牌仅保存在本次运行的内存中，不上传 Cookie，不在网页中执行本机工具。Muse Creative Campus 必须持续运行；退出或系统休眠会暂停执行。</p>
     <p>启动执行端时会同时尝试启用园区对话桥：仅使用已校验的本机 Muse 账号与同一 Worker Token，由现有单聊通道发送园区登记的对话请求；账号不匹配或未登录时不会假装发送。</p>
+    <p>在园区里点击成员「对话」时，桌面端也可收到「打开云端 Muse 对话页」请求：只切换到这个已校验的 Muse 账号并显示它自己的 muse.ai 云端对话页，不在园区里代发命令。</p>
     <p>先在云端办公室绑定同一个 UUID，复制该账号的独立 Worker Token。请仅在授权的专用账号上开启，关闭电脑控制和 AI 笔记读取。</p>
     <form id="mcc-native-worker-form" style="display:grid;gap:8px">
       <label>调度服务器<input id="mcc-native-worker-server" type="url" required spellcheck="false" autocomplete="off" /></label>
@@ -70,7 +71,7 @@ function updateList(){
   });
   container.replaceChildren(...rows);
 }
-export function bindNativeWorkerPanel(server:string,sendDirectMessage?:(member:{providerId:string;uuid:string},content:string)=>Promise<boolean>){
+export function bindNativeWorkerPanel(server:string,sendDirectMessage?:(member:{providerId:string;uuid:string},content:string)=>Promise<boolean>,openCloudChat?:(account:{providerId:string;uuid:string})=>Promise<boolean>|boolean){
   const form=document.querySelector<HTMLFormElement>("#mcc-native-worker-form");
   const endpoint=document.querySelector<HTMLInputElement>("#mcc-native-worker-server");
   if(!form||!endpoint)return;
@@ -93,7 +94,7 @@ export function bindNativeWorkerPanel(server:string,sendDirectMessage?:(member:{
       const worker=new NativeOfficeWorker(uuid,client,invoke,updateList);
       let bridge:CampusChatBridge|undefined;
       if(sendDirectMessage){
-        try{bridge=new CampusChatBridge({server:officeUrl,workerToken:token,account:{providerId:"muse",uuid},sendDirectMessage,onStatus:updateList});}
+        try{bridge=new CampusChatBridge({server:officeUrl,workerToken:token,account:{providerId:"muse",uuid},sendDirectMessage,openCloudChat,onStatus:updateList});}
         catch(e){error=e instanceof Error?e.message:"无法启动园区对话桥";}
       }
       workers.set(uuid,worker);

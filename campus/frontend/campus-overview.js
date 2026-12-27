@@ -67,6 +67,7 @@ const state = {
   taskSummaries: new Map(),
   chatStatuses: new Map(),
   chatPoll: null,
+  cloudChats: new Map(),
 };
 
 const canvas = $('world');
@@ -303,12 +304,19 @@ function selectedMember() {
   return state.selectedId ? state.memberById.get(state.selectedId) || null : null;
 }
 
+function urlWithEmbedHash(url) {
+  // Keep the desktop embed fragment (officeParentOrigin) intact across URL updates.
+  const hash = String(location.hash || '').includes('officeParentOrigin=') ? location.hash : '';
+  return url + hash;
+}
+
 function updateUrl({ replace = false } = {}) {
   const selected = selectedMember();
   const url = buildCampusDeepLink({ zone: state.zoneKey, memberKey: selected?.officeKey || null });
-  if (location.pathname + location.search === url) return;
-  if (replace) history.replaceState({}, '', url);
-  else history.pushState({}, '', url);
+  const target = urlWithEmbedHash(url);
+  if (location.pathname + location.search + String(location.hash || '') === target) return;
+  if (replace) history.replaceState({}, '', target);
+  else history.pushState({}, '', target);
 }
 
 // ---- Member drafts and authenticated operator ------------------------------
@@ -658,6 +666,55 @@ function chatReasonText(reason, person) {
   return `当前不可发送${person ? `（${person.name}）` : ''}。`;
 }
 
+/** Only an explicit desktop origin from the fragment is accepted as postMessage target. */
+function officeParentOrigin() {
+  try {
+    const raw = new URLSearchParams(String(location.hash || '').replace(/^#/, '')).get('officeParentOrigin');
+    if (!raw) return null;
+    const url = new URL(raw);
+    if (url.username || url.password || url.search || url.hash) return null;
+    if (url.pathname !== '/' && url.pathname !== '') return null;
+    if (url.origin === 'null') return null;
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+function embeddedParentOrigin() {
+  try {
+    if (!window.parent || window.parent === window) return null;
+  } catch {
+    return null;
+  }
+  return officeParentOrigin();
+}
+
+function cloudChatState(officeKey) {
+  if (!state.cloudChats.has(officeKey)) state.cloudChats.set(officeKey, { loading: false, result: null });
+  return state.cloudChats.get(officeKey);
+}
+
+function renderCloudChatSection(person) {
+  const entry = cloudChatState(person.officeKey);
+  const embedded = Boolean(embeddedParentOrigin());
+  const isMuse = !person.providerId || person.providerId === 'muse';
+  const guidance = embedded
+    ? '当前页面已嵌入 Muse Creative Campus 桌面端：验证操作者凭证后点击，会在桌面端切换到该成员绑定的 Muse 账号并打开它的云端对话页（muse.ai）。'
+    : '当前页面不在桌面端「3D 园区」中：独立浏览器不能直接切换桌面端账号。可在桌面端「指挥中心 → 本地扩展 → 3D 园区」打开本页；若已为该成员启动「Muse 执行端」，也可通过桌面桥请求打开。';
+  return `<div class="ov-section ov-cloud-chat">
+    <h3>云端 Muse 对话页</h3>
+    <p class="ov-hint">对话在 Muse 自己的云端页面里进行，不是在园区里直接给它发命令。点击后只切换到该成员绑定的 Muse 账号并打开它的云端对话页。</p>
+    ${isMuse ? '' : `<div class="ov-block">该成员的提供者为 ${esc(person.providerId)}，当前只支持打开 Muse 账号的云端对话页。</div>`}
+    <div class="ov-form-row">
+      <button type="button" class="ov-primary" data-open-cloud-chat ${entry.loading || !isMuse ? 'disabled' : ''}>${entry.loading ? '正在请求打开…' : '打开云端 Muse 对话页'}</button>
+      <span class="ov-hint">${esc(guidance)}</span>
+    </div>
+    ${resultMarkup(entry.result)}
+  </div>`;
+}
+
 function renderChatSection(person, info) {
   const draft = chatDraft(person.officeKey);
   const entry = state.chatStatuses.get(person.officeKey);
@@ -681,23 +738,27 @@ function renderChatSection(person, info) {
     <h3>对话 ${esc(person.name)}</h3>
     ${pendingNote}
     ${operatorBoxMarkup()}
-    ${bridgeBlock}
-    <ol class="ov-chat-steps">
-      <li>打开本机 Muse Creative Campus 桌面端 →「指挥中心 / 本地扩展」→「Muse 执行端」，选择该成员对应的本机 Muse 账号，填入该成员自己的 Worker Token 并启动。</li>
-      <li>桌面桥通过 <code>/api/office/worker/self</code> 校验 providerId + account UUID 与本机账号一致后，才会用现有单聊通道（sendOfficeDirectMessage / 直接单聊）领取并发送。</li>
-      <li>本页只登记经认证的请求，不读取凭据、不跨域调用桌面端、不按显示名猜账号；只有桌面端回执 delivered 才显示已发送，pending / failed / uncertain 都不会伪装成成功。</li>
-    </ol>
-    <form id="ov-chat-form" class="ov-form" data-target-member-id="${esc(person.memberId)}" data-target-office-key="${esc(person.officeKey)}">
-      <label>消息内容（最多 4000 字）
-        <textarea id="ov-chat-content" maxlength="4000" ${canSend ? '' : 'disabled'} placeholder="先验证操作者凭证并等待桌面桥连接">${esc(draft.content)}</textarea>
-      </label>
-      <div class="ov-form-row">
-        <button type="submit" class="ov-primary" id="ov-chat-send" ${canSend ? '' : 'disabled'}>${draft.submitting ? '登记中…' : '登记并等待桌面发送'}</button>
-        <button type="button" class="ov-secondary" data-chat-recheck>重新检测桌面桥</button>
-        <span class="ov-hint">本页不会生成模拟回复或临时成功提示。</span>
-      </div>
-    </form>
-    ${resultMarkup(draft.result)}
+    ${renderCloudChatSection(person)}
+    <details class="ov-chat-optional">
+      <summary>通过桌面单聊发送文字（可选，不是云端对话页）</summary>
+      ${bridgeBlock}
+      <ol class="ov-chat-steps">
+        <li>打开本机 Muse Creative Campus 桌面端 →「指挥中心 / 本地扩展」→「Muse 执行端」，选择该成员对应的本机 Muse 账号，填入该成员自己的 Worker Token 并启动。</li>
+        <li>桌面桥通过 <code>/api/office/worker/self</code> 校验 providerId + account UUID 与本机账号一致后，才会用现有单聊通道（sendOfficeDirectMessage / 直接单聊）领取并发送。</li>
+        <li>本页只登记经认证的请求，不读取凭据、不跨域调用桌面端、不按显示名猜账号；只有桌面端回执 delivered 才显示已发送，pending / failed / uncertain 都不会伪装成成功。</li>
+      </ol>
+      <form id="ov-chat-form" class="ov-form" data-target-member-id="${esc(person.memberId)}" data-target-office-key="${esc(person.officeKey)}">
+        <label>消息内容（最多 4000 字）
+          <textarea id="ov-chat-content" maxlength="4000" ${canSend ? '' : 'disabled'} placeholder="先验证操作者凭证并等待桌面桥连接">${esc(draft.content)}</textarea>
+        </label>
+        <div class="ov-form-row">
+          <button type="submit" class="ov-primary" id="ov-chat-send" ${canSend ? '' : 'disabled'}>${draft.submitting ? '登记中…' : '登记并等待桌面发送'}</button>
+          <button type="button" class="ov-secondary" data-chat-recheck>重新检测桌面桥</button>
+          <span class="ov-hint">本页不会生成模拟回复或临时成功提示。</span>
+        </div>
+      </form>
+      ${resultMarkup(draft.result)}
+    </details>
   </div>`;
 }
 
@@ -1315,8 +1376,8 @@ function applyDeepLinkFromLocation({ initial = false } = {}) {
   renderScope();
   if (member && state.zoneKey === ALL_ZONE) focusMember(member);
   else fitCameraForZone(zoneKey);
-  const canonical = buildCampusDeepLink({ zone: state.zoneKey, memberKey: member?.officeKey || null });
-  if (location.pathname + location.search !== canonical) history.replaceState({}, '', canonical);
+  const canonical = urlWithEmbedHash(buildCampusDeepLink({ zone: state.zoneKey, memberKey: member?.officeKey || null }));
+  if (location.pathname + location.search + String(location.hash || '') !== canonical) history.replaceState({}, '', canonical);
 }
 
 // ---- Refresh, polling, task summaries and chat status ----------------------
@@ -1537,6 +1598,116 @@ async function refreshChatRequest(requestId, officeKey, { signal = null } = {}) 
       if (state.selectedId) renderSelected();
     }
     return null;
+  }
+}
+
+function pollCloudChatOpen(requestId, officeKey) {
+  if (!requestId) return;
+  const entry = cloudChatState(officeKey);
+  const token = operatorToken();
+  let attempts = 0;
+  const schedule = () => {
+    if (attempts >= 8) {
+      if (selectedMember()?.officeKey === officeKey && entry.result?.tone !== 'error') {
+        entry.result = { tone: 'warning', message: '等待桌面端确认超时；如果桌面端已切换账号并显示该 Muse 的页面，说明已打开。' };
+        renderSelected();
+      }
+      return;
+    }
+    attempts += 1;
+    setTimeout(() => {
+      if (!state.autoRefresh || document.hidden || operatorToken() !== token) return;
+      if (selectedMember()?.officeKey !== officeKey) return;
+      void (async () => {
+        try {
+          const view = await apiAuth(`/api/campus/org/chat/open/${encodeURIComponent(requestId)}`, token, { timeout: 8000 });
+          if (selectedMember()?.officeKey !== officeKey) return;
+          if (view.state === 'opened') {
+            entry.result = { tone: 'success', message: '桌面端已打开该成员的云端 Muse 对话页。' };
+            renderSelected();
+            return;
+          }
+          if (view.state === 'failed' || view.state === 'expired') {
+            const reason = view.errorCode === 'local_account_unavailable'
+              ? '本机该 Muse 账号未登录或不可用。'
+              : view.errorCode === 'open_unsupported'
+                ? '桌面端版本暂不支持打开云端对话页。'
+                : view.errorCode === 'binding_mismatch'
+                  ? '桌面端账号与该成员绑定不一致。'
+                  : view.errorCode === 'open_request_expired'
+                    ? '桌面端未及时响应，请求已过期；请重新点击。'
+                    : '桌面端未能打开该成员的云端对话页。';
+            entry.result = { tone: 'error', message: reason };
+            renderSelected();
+            return;
+          }
+          schedule();
+        } catch {
+          schedule();
+        }
+      })();
+    }, 2000);
+  };
+  schedule();
+}
+
+async function openCloudChatForSelected() {
+  const person = selectedMember();
+  if (!person) return;
+  const officeKey = person.officeKey;
+  const entry = cloudChatState(officeKey);
+  if (entry.loading) return;
+  if (!(await ensureOperator())) {
+    if (selectedMember()?.officeKey === officeKey) {
+      entry.result = { tone: 'error', message: state.operator.error || '操作者凭证未通过验证，未请求打开云端对话页。' };
+      renderSelected();
+    }
+    return;
+  }
+  entry.loading = true;
+  entry.result = null;
+  renderSelected();
+  try {
+    const binding = await apiAuth(
+      `/api/campus/org/offices/${encodeURIComponent(officeKey)}/account-binding`,
+      operatorToken(),
+      { timeout: 12000 },
+    );
+    if (selectedMember()?.officeKey !== officeKey) return;
+    const providerId = String(binding?.providerId || '');
+    const accountUuid = String(binding?.accountUuid || '');
+    if (providerId !== 'muse' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(accountUuid)) {
+      entry.result = { tone: 'error', message: '该成员缺少可打开的 Muse 账号绑定。' };
+      return;
+    }
+    const parentOrigin = embeddedParentOrigin();
+    if (parentOrigin) {
+      window.parent.postMessage({ type: 'mcc:open-account', providerId, accountUuid }, parentOrigin);
+      entry.result = { tone: 'success', message: '已请求桌面端切换到该成员的 Muse 账号并打开云端对话页。如未跳转，请确认桌面端已添加并登录这个账号。' };
+      return;
+    }
+    const created = await apiAuth('/api/campus/org/chat/open', operatorToken(), {
+      method: 'POST',
+      timeout: 12000,
+      body: { officeKey, requestId: newRequestId() },
+    });
+    entry.result = { tone: 'success', message: '已通知桌面端（Muse 执行端）打开该成员的云端 Muse 对话页，等待桌面端确认…' };
+    pollCloudChatOpen(created?.id, officeKey);
+  } catch (error) {
+    if (selectedMember()?.officeKey !== officeKey) return;
+    if (error?.status === 403) {
+      entry.result = { tone: 'error', message: '越权：只有园区所有者凭证可以读取账号绑定并打开云端对话页。' };
+    } else if (error?.status === 409 && /bridge offline/i.test(error.message || '')) {
+      entry.result = { tone: 'warning', message: '桌面端未连接：请在 Muse Creative Campus 桌面端「指挥中心 → 本地扩展 → 3D 园区」中打开本页后点击，或先在「Muse 执行端」为该成员启动对话桥。' };
+    } else if (error?.status === 401) {
+      resetOperatorVerification();
+      entry.result = { tone: 'error', message: '操作者凭证已失效（401），请重新验证。' };
+    } else {
+      entry.result = { tone: 'error', message: `无法打开云端对话页：${error?.message || error}` };
+    }
+  } finally {
+    entry.loading = false;
+    if (selectedMember()?.officeKey === officeKey) renderSelected();
   }
 }
 
@@ -1842,6 +2013,11 @@ function handlePanelClick(event) {
       if (!(await ensureOperator())) return;
       await refreshTaskSummary(memberId, { silent: false });
     })();
+    return;
+  }
+  if (event.target.closest('[data-open-cloud-chat]')) {
+    event.preventDefault();
+    void openCloudChatForSelected();
     return;
   }
   if (event.target.closest('[data-chat-recheck]')) {
@@ -2310,8 +2486,8 @@ async function loadAll({ preserve = null, fromRefresh = false } = {}) {
       renderScope();
       if (member && state.zoneKey === ALL_ZONE) focusMember(member);
       else fitCameraForZone(state.zoneKey);
-      const canonical = buildCampusDeepLink({ zone: state.zoneKey, memberKey: member?.officeKey || null });
-      if (location.pathname + location.search !== canonical) history.replaceState({}, '', canonical);
+      const canonical = urlWithEmbedHash(buildCampusDeepLink({ zone: state.zoneKey, memberKey: member?.officeKey || null }));
+      if (location.pathname + location.search + String(location.hash || '') !== canonical) history.replaceState({}, '', canonical);
     } else {
       applyDeepLinkFromLocation({ initial: true });
     }

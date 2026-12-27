@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Campus embed harness (test only)</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #111; }
+    iframe { display: block; width: 1400px; height: 880px; border: 0; }
+  </style>
+</head>
+<body>
+  <!--
+    Test-only parent page simulating the Muse Creative Campus desktop app's
+    "3D 园区" iframe. It records mcc:open-account messages posted by the
+    campus overview page so a browser walkthrough can verify the jump request
+    without touching any real desktop account.
+  -->
+  <iframe id="campus" title="campus embed harness"></iframe>
+  <script>
+    window.__OPEN_ACCOUNT_MESSAGES__ = [];
+    window.addEventListener('message', (event) => {
+      if (!event.data || typeof event.data !== 'object') return;
+      if (event.data.type !== 'mcc:open-account') return;
+      window.__OPEN_ACCOUNT_MESSAGES__.push({
+        origin: event.origin,
+        providerId: event.data.providerId,
+        accountUuid: event.data.accountUuid,
+      });
+    });
+    const frame = document.getElementById('campus');
+    frame.src = '/campus-overview.html#officeParentOrigin=' + encodeURIComponent(location.origin);
+  </script>
+</body>
+</html>

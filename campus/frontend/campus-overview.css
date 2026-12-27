@@ -616,3 +616,7 @@ code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size
   .ov-spinner { animation: none; }
   .ov-progress i { transition: none; }
 }
+
+.ov-chat-optional { margin-top: 12px; border-top: 1px dashed rgba(255,255,255,.12); padding-top: 8px; }
+.ov-chat-optional > summary { cursor: pointer; color: #9fb4c7; font-size: 12px; }
+.ov-cloud-chat .ov-form-row { align-items: flex-start; }

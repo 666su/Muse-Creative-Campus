@@ -10,6 +10,8 @@ import { memberCapabilities, officeKeyForMemberId } from './office-scheduler.js'
 export const CHAT_BRIDGE_TTL_MS = 30_000;
 export const CHAT_LEASE_MS = 30_000;
 export const CHAT_MAX_CONTENT = 4_000;
+export const CHAT_OPEN_TTL_MS = 60_000;
+export const CHAT_OPEN_LEASE_MS = 30_000;
 const MAX_TASK_SUMMARY = 20;
 const OFFICE_KEY_RE = /^muse_[0-9a-f]{24}$/;
 const schemaReady = new WeakSet();
@@ -65,6 +67,23 @@ function ensureSchema(db) {
       last_seen INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS office_chat_open_requests (
+      id TEXT PRIMARY KEY,
+      requester_member_id TEXT NOT NULL,
+      target_member_id TEXT NOT NULL REFERENCES office_members(id),
+      dedupe_key TEXT NOT NULL,
+      request_hash TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('pending','claimed','opened','failed','expired')),
+      error_code TEXT,
+      bridge_instance TEXT,
+      lease_until INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      opened_at INTEGER,
+      UNIQUE(requester_member_id, dedupe_key)
+    );
+    CREATE INDEX IF NOT EXISTS office_chat_open_requests_target
+      ON office_chat_open_requests(target_member_id, state, created_at);
   `);
   schemaReady.add(db);
 }
@@ -459,6 +478,195 @@ export function chatBridgeComplete(office, actor, requestId, body = {}) {
       row.id,
     );
     office.event(member.id, state === 'delivered' ? 'chat.delivered' : 'chat.failed', row.id);
+    return { ok: true, id: row.id, state, repeated: false, updatedAt: now };
+  });
+}
+
+// ---- Cloud chat page jump -------------------------------------------------
+//
+// "Open cloud chat" asks the local Muse Creative Campus desktop app to switch
+// to the member's already logged-in Muse account and show its cloud chat page
+// (https://muse.ai). The public directory/office projections still never
+// return the account UUID; only an authenticated campus owner can read the
+// exact binding, and the desktop app resolves the account by UUID, never by
+// display name.
+
+function openRequestView(office, row) {
+  return {
+    id: row.id,
+    state: row.state,
+    errorCode: row.error_code ?? null,
+    targetOfficeKey: officeKeyForMemberId(row.target_member_id),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    openedAt: row.opened_at ?? null,
+  };
+}
+
+/** Owner-only exact account binding used to switch the desktop to that Muse. */
+export function accountBinding(office, actor, officeKey) {
+  ensureSchema(office.db);
+  chatActor(office, actor);
+  if (actor !== 'owner') fail('only the campus owner may read the account binding', 403);
+  if (typeof officeKey !== 'string' || !OFFICE_KEY_RE.test(officeKey)) fail('invalid officeKey', 400);
+  const target = resolveMember(office, { officeKey });
+  return {
+    memberId: target.id,
+    officeKey,
+    providerId: target.provider_id ?? 'muse',
+    accountUuid: target.muse_uuid,
+    enabled: !!target.enabled,
+    inTalentPool: office.isTalentPoolHome(target.home_department),
+  };
+}
+
+/**
+ * Register an authenticated request to open the target member's cloud chat
+ * page through the target's own verified desktop bridge. Only accepted while
+ * that bridge has recently reported presence; the page never claims success
+ * before the desktop confirms `opened`.
+ */
+export function chatOpenCreate(office, actor, body = {}) {
+  ensureSchema(office.db);
+  const requester = chatActor(office, actor);
+  const target = resolveMember(office, { officeKey: body.officeKey, memberId: body.memberId });
+  const requestId = clip(body.requestId, 'request ID', 128);
+  const now = office.clock();
+  if (requester.kind === 'member' && requester.id === target.id) {
+    fail('cannot open your own cloud chat from the campus page', 400);
+  }
+  if (!target.enabled) fail('target member is disabled', 409);
+  const providerId = target.provider_id ?? 'muse';
+  if (providerId !== 'muse') fail('member provider does not support cloud chat', 409);
+  const fingerprint = digest(JSON.stringify([target.id]));
+  return office.tx(() => {
+    const old = office.db.prepare(
+      'SELECT * FROM office_chat_open_requests WHERE requester_member_id=? AND dedupe_key=?',
+    ).get(requester.id, requestId);
+    if (old) {
+      if (old.request_hash !== fingerprint) fail('request ID already used for a different member', 409);
+      return { ...openRequestView(office, old), repeated: true };
+    }
+    const bridge = bridgePresence(office, target.id, now);
+    if (!bridge.connected) {
+      fail('chat bridge offline: start the Muse 执行端 for this member or open this page inside the desktop 3D 园区 view', 409);
+    }
+    const recent = office.db.prepare(
+      'SELECT COUNT(*) AS n FROM office_chat_open_requests WHERE requester_member_id=? AND created_at>=?',
+    ).get(requester.id, now - 86_400_000).n;
+    if (recent >= 200) fail('open-request rolling 24-hour limit reached', 409);
+    const requestRowId = randomUUID();
+    office.db.prepare(`
+      INSERT INTO office_chat_open_requests(
+        id, requester_member_id, target_member_id, dedupe_key, request_hash,
+        state, error_code, bridge_instance, lease_until, created_at, updated_at, opened_at
+      ) VALUES(?,?,?,?,?,'pending',NULL,NULL,NULL,?,?,NULL)
+    `).run(requestRowId, requester.id, target.id, requestId, fingerprint, now, now);
+    office.event(requester.id, 'chat.open_requested', requestRowId);
+    return {
+      id: requestRowId,
+      state: 'pending',
+      errorCode: null,
+      targetOfficeKey: officeKeyForMemberId(target.id),
+      createdAt: now,
+      updatedAt: now,
+      openedAt: null,
+      repeated: false,
+    };
+  });
+}
+
+/** Requester/owner-only status read; other members get 404. */
+export function chatOpenGet(office, actor, requestId) {
+  ensureSchema(office.db);
+  if (typeof requestId !== 'string' || !requestId || requestId.length > 128) fail('invalid request ID', 400);
+  const row = office.db.prepare('SELECT * FROM office_chat_open_requests WHERE id=?').get(requestId);
+  if (!row) fail('open request not found', 404);
+  if (actor !== 'owner' && row.requester_member_id !== actor) fail('open request not found', 404);
+  return openRequestView(office, row);
+}
+
+/**
+ * Desktop bridge leases pending open requests for its own verified member.
+ * Expired or unacknowledged leases are finalized as expired and never retried
+ * automatically (a second click is an explicit new request).
+ */
+export function chatOpenBridgeClaim(office, actor, body = {}) {
+  ensureSchema(office.db);
+  const member = office.member(actor);
+  const instanceId = clip(body.instanceId, 'instance ID', 128);
+  const limit = integer(body.limit, 'limit', 1, 10, 2);
+  const now = office.clock();
+  return office.tx(() => {
+    touchBridgePresence(office, member.id, instanceId, now);
+    office.db.prepare(`
+      UPDATE office_chat_open_requests
+      SET state='expired', error_code='open_request_expired', updated_at=?
+      WHERE target_member_id=? AND state='pending' AND created_at<=?
+    `).run(now, member.id, now - CHAT_OPEN_TTL_MS);
+    office.db.prepare(`
+      UPDATE office_chat_open_requests
+      SET state='expired', error_code='open_receipt_missing', updated_at=?
+      WHERE target_member_id=? AND state='claimed' AND lease_until IS NOT NULL AND lease_until<=?
+    `).run(now, member.id, now);
+    const rows = office.db.prepare(`
+      SELECT * FROM office_chat_open_requests
+      WHERE target_member_id=? AND state='pending'
+      ORDER BY created_at, id LIMIT ?
+    `).all(member.id, limit);
+    const items = [];
+    for (const row of rows) {
+      const updated = office.db.prepare(`
+        UPDATE office_chat_open_requests
+        SET state='claimed', bridge_instance=?, lease_until=?, updated_at=?
+        WHERE id=? AND state='pending'
+      `).run(instanceId, now + CHAT_OPEN_LEASE_MS, now, row.id);
+      if (updated.changes !== 1) continue;
+      const requester = memberRow(office, row.requester_member_id);
+      items.push({
+        id: row.id,
+        memberId: member.id,
+        providerId: member.provider_id ?? 'muse',
+        requesterName: row.requester_member_id === 'owner' ? '园区所有者' : (requester?.name ?? '未知成员'),
+        requesterOfficeKey: requester ? officeKeyForMemberId(requester.id) : null,
+        createdAt: row.created_at,
+      });
+    }
+    return { items, generatedAt: now, leaseUntil: now + CHAT_OPEN_LEASE_MS };
+  });
+}
+
+/** Desktop bridge confirms whether the account switch / cloud page open worked. */
+export function chatOpenBridgeComplete(office, actor, requestId, body = {}) {
+  ensureSchema(office.db);
+  const member = office.member(actor);
+  if (typeof requestId !== 'string' || !requestId || requestId.length > 128) fail('invalid request ID', 400);
+  const instanceId = clip(body.instanceId, 'instance ID', 128);
+  const state = body.state;
+  if (!['opened', 'failed'].includes(state)) fail('invalid open state', 400);
+  let errorCode = null;
+  if (state === 'failed') {
+    errorCode = body.errorCode == null || body.errorCode === '' ? 'desktop_open_failed' : String(body.errorCode);
+    if (!/^[a-z0-9_]{1,64}$/.test(errorCode)) fail('invalid error code', 400);
+  }
+  const now = office.clock();
+  return office.tx(() => {
+    const row = office.db.prepare(
+      'SELECT * FROM office_chat_open_requests WHERE id=? AND target_member_id=?',
+    ).get(requestId, member.id);
+    if (!row) fail('open request not found', 404);
+    if (row.state === state && row.bridge_instance === instanceId) {
+      return { ok: true, id: row.id, state, repeated: true, updatedAt: row.updated_at };
+    }
+    if (row.state !== 'claimed' || row.bridge_instance !== instanceId) {
+      fail('open request lease mismatch or already finalized', 409);
+    }
+    office.db.prepare(`
+      UPDATE office_chat_open_requests
+      SET state=?, error_code=?, opened_at=?, updated_at=?
+      WHERE id=?
+    `).run(state, errorCode, state === 'opened' ? now : null, now, row.id);
+    office.event(member.id, state === 'opened' ? 'chat.opened' : 'chat.open_failed', row.id);
     return { ok: true, id: row.id, state, repeated: false, updatedAt: now };
   });
 }

@@ -115,7 +115,7 @@ test("campus chat bridge verifies providerId+accountUuid and sends only leased r
     assert.equal(created.json.state, "pending");
 
     const result = await bridge.tick();
-    assert.deepEqual(result, { claimed: 1, delivered: 1, failed: 0 });
+    assert.deepEqual(result, { claimed: 1, delivered: 1, failed: 0, opened: 0, openFailed: 0 });
     assert.deepEqual(sent, [{ member: { providerId: "muse", uuid: app.target.accountUuid }, content }]);
     const delivered = await app.client("GET", `/api/campus/org/chat/requests/${created.json.id}`, { token: ADMIN });
     assert.equal(delivered.status, 200);
@@ -142,7 +142,7 @@ test("campus chat bridge verifies providerId+accountUuid and sends only leased r
       body: { officeKey: app.target.officeKey, memberId: app.target.id, content: "失败路径", requestId: "bridge-chat-2" },
     });
     const failedResult = await failing.tick();
-    assert.deepEqual(failedResult, { claimed: 1, delivered: 0, failed: 1 });
+    assert.deepEqual(failedResult, { claimed: 1, delivered: 0, failed: 1, opened: 0, openFailed: 0 });
     const failedView = await app.client("GET", `/api/campus/org/chat/requests/${second.json.id}`, { token: ADMIN });
     assert.equal(failedView.json.state, "failed");
     assert.equal(failedView.json.errorCode, "desktop_send_failed");
@@ -150,9 +150,83 @@ test("campus chat bridge verifies providerId+accountUuid and sends only leased r
     failing.stop();
     assert.equal(failing.status, "stopped");
     const afterStop = await failing.tick();
-    assert.deepEqual(afterStop, { claimed: 0, delivered: 0, failed: 0 });
+    assert.deepEqual(afterStop, { claimed: 0, delivered: 0, failed: 0, opened: 0, openFailed: 0 });
     assert.ok(statuses.includes("connecting") && statuses.includes("connected"));
     bridge.stop();
+  } finally {
+    await app.close();
+  }
+});
+
+test("campus chat bridge opens the cloud chat page only for its verified account and reports opened/failed", async () => {
+  const app = await fixture();
+  try {
+    const opened = [];
+    const bridge = new CampusChatBridge({
+      server: app.base,
+      workerToken: app.workerToken,
+      account: { providerId: "muse", uuid: app.target.accountUuid },
+      sendDirectMessage: async () => true,
+      openCloudChat: async (account) => { opened.push(account); return true; },
+      instanceId: "open-instance",
+    });
+    await bridge.connect();
+    await bridge.tick(); // presence
+    assert.equal(opened.length, 0);
+    const created = await app.client("POST", "/api/campus/org/chat/open", {
+      token: ADMIN,
+      body: { officeKey: app.target.officeKey, requestId: "bridge-open-1" },
+    });
+    assert.equal(created.status, 200, created.text);
+    const result = await bridge.tick();
+    assert.equal(result.opened, 1);
+    assert.deepEqual(opened, [{ providerId: "muse", uuid: app.target.accountUuid }]);
+    const view = await app.client("GET", `/api/campus/org/chat/open/${created.json.id}`, { token: ADMIN });
+    assert.equal(view.json.state, "opened");
+    assert.ok(view.json.openedAt > 0);
+    await bridge.tick();
+    assert.equal(opened.length, 1, "opened requests must not be opened twice");
+
+    const failing = new CampusChatBridge({
+      server: app.base,
+      workerToken: app.workerToken,
+      account: { providerId: "muse", uuid: app.target.accountUuid },
+      sendDirectMessage: async () => true,
+      openCloudChat: async () => false,
+      instanceId: "open-failing",
+    });
+    await failing.connect();
+    await failing.tick();
+    const second = await app.client("POST", "/api/campus/org/chat/open", {
+      token: ADMIN,
+      body: { officeKey: app.target.officeKey, requestId: "bridge-open-2" },
+    });
+    const failedResult = await failing.tick();
+    assert.equal(failedResult.openFailed, 1);
+    const failedView = await app.client("GET", `/api/campus/org/chat/open/${second.json.id}`, { token: ADMIN });
+    assert.equal(failedView.json.state, "failed");
+    assert.equal(failedView.json.errorCode, "desktop_open_failed");
+
+    const noCallback = new CampusChatBridge({
+      server: app.base,
+      workerToken: app.workerToken,
+      account: { providerId: "muse", uuid: app.target.accountUuid },
+      sendDirectMessage: async () => true,
+      instanceId: "open-none",
+    });
+    await noCallback.connect();
+    await noCallback.tick();
+    const third = await app.client("POST", "/api/campus/org/chat/open", {
+      token: ADMIN,
+      body: { officeKey: app.target.officeKey, requestId: "bridge-open-3" },
+    });
+    const noneResult = await noCallback.tick();
+    assert.equal(noneResult.openFailed, 1);
+    const noneView = await app.client("GET", `/api/campus/org/chat/open/${third.json.id}`, { token: ADMIN });
+    assert.equal(noneView.json.errorCode, "open_unsupported");
+    bridge.stop();
+    failing.stop();
+    noCallback.stop();
   } finally {
     await app.close();
   }

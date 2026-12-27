@@ -8,11 +8,16 @@ import { createOfficeRoutes, matchOfficeRoute } from '../../../src/office-routes
 import { directoryMembers, directoryOverview, officeSummary } from '../../../src/office-directory.js';
 import { publicMeetingRooms } from './meeting-room-public.js';
 import {
+  accountBinding,
   chatBridgeClaim,
   chatBridgeComplete,
   chatBridgePresence,
   chatCreate,
   chatGet,
+  chatOpenBridgeClaim,
+  chatOpenBridgeComplete,
+  chatOpenCreate,
+  chatOpenGet,
   chatStatus,
   operatorSummary,
   taskSummary,
@@ -86,6 +91,11 @@ export function createOfficeAdapter({ office, dataKind = 'unconfigured' }) {
     chatBridgePresence: (actor, body) => chatBridgePresence(office, actor, body),
     chatBridgeClaim: (actor, body) => chatBridgeClaim(office, actor, body),
     chatBridgeComplete: (actor, requestId, body) => chatBridgeComplete(office, actor, requestId, body),
+    accountBinding: (actor, officeKey) => accountBinding(office, actor, officeKey),
+    chatOpenCreate: (actor, body) => chatOpenCreate(office, actor, body),
+    chatOpenGet: (actor, requestId) => chatOpenGet(office, actor, requestId),
+    chatOpenBridgeClaim: (actor, body) => chatOpenBridgeClaim(office, actor, body),
+    chatOpenBridgeComplete: (actor, requestId, body) => chatOpenBridgeComplete(office, actor, requestId, body),
     hire: (actor, memberId, departmentId) => office.hireMember(actor, memberId, departmentId),
     submit: (actor, body) => office.submit(actor, body),
     returnToPool: (actor, memberId) => office.returnMemberToTalentPool(actor, memberId),

@@ -313,6 +313,12 @@ export function createServer(options = {}) {
     sendJson(res, 200, result);
   }
 
+  async function handleOrgOfficeAccountBinding({ req, res, params }) {
+    const actor = officeWriteActor(req);
+    const officeKey = decodeParam(params[0]);
+    sendJson(res, 200, officeCall(() => officeAdapter.accountBinding(actor, officeKey)));
+  }
+
   async function handleOrgCreateCompany({ req, res }) {
     requireAdmin(req);
     const body = await readJsonBody(req);
@@ -438,6 +444,32 @@ export function createServer(options = {}) {
     const body = await readJsonBody(req);
     const requestId = decodeParam(params[0]);
     sendJson(res, 200, officeCall(() => officeAdapter.chatBridgeComplete(actor, requestId, body)));
+  }
+
+  async function handleOrgChatOpenCreate({ req, res }) {
+    const actor = officeWriteActor(req);
+    const body = await readJsonBody(req);
+    const headerKey = req.headers['idempotency-key'];
+    const requestId = body.requestId || (typeof headerKey === 'string' && headerKey.trim()) || randomUUID();
+    sendJson(res, 200, officeCall(() => officeAdapter.chatOpenCreate(actor, { ...body, requestId })));
+  }
+
+  async function handleOrgChatOpenGet({ req, res, params }) {
+    const actor = officeWriteActor(req);
+    sendJson(res, 200, officeCall(() => officeAdapter.chatOpenGet(actor, decodeParam(params[0]))));
+  }
+
+  async function handleOrgChatBridgeOpenClaim({ req, res }) {
+    const actor = officeWorkerActor(req);
+    const body = await readJsonBody(req);
+    sendJson(res, 200, officeCall(() => officeAdapter.chatOpenBridgeClaim(actor, body)));
+  }
+
+  async function handleOrgChatBridgeOpenComplete({ req, res, params }) {
+    const actor = officeWorkerActor(req);
+    const body = await readJsonBody(req);
+    const requestId = decodeParam(params[0]);
+    sendJson(res, 200, officeCall(() => officeAdapter.chatOpenBridgeComplete(actor, requestId, body)));
   }
 
   async function handleOrgReturn({ req, res, params }) {
@@ -787,6 +819,7 @@ export function createServer(options = {}) {
     { method: 'GET', pattern: /^\/api\/campus\/org\/talent-pool\/members$/, handler: orgMembersHandler('talent_pool') },
     { method: 'POST', pattern: /^\/api\/campus\/org\/talent-pool\/members$/, handler: handleOrgRegisterTalent },
     { method: 'GET', pattern: /^\/api\/campus\/org\/offices\/([^/]+)$/, handler: handleOrgOffice },
+    { method: 'GET', pattern: /^\/api\/campus\/org\/offices\/([^/]+)\/account-binding$/, handler: handleOrgOfficeAccountBinding },
     { method: 'POST', pattern: /^\/api\/campus\/org\/companies$/, handler: handleOrgCreateCompany },
     { method: 'POST', pattern: /^\/api\/campus\/org\/companies\/([^/]+)\/manager$/, handler: handleOrgSetCompanyManager },
     { method: 'DELETE', pattern: /^\/api\/campus\/org\/companies\/([^/]+)\/manager$/, handler: handleOrgClearCompanyManager },
@@ -804,6 +837,10 @@ export function createServer(options = {}) {
     { method: 'POST', pattern: /^\/api\/campus\/org\/chat\/bridge\/presence$/, handler: handleOrgChatBridgePresence },
     { method: 'POST', pattern: /^\/api\/campus\/org\/chat\/bridge\/claim$/, handler: handleOrgChatBridgeClaim },
     { method: 'POST', pattern: /^\/api\/campus\/org\/chat\/bridge\/complete\/([^/]+)$/, handler: handleOrgChatBridgeComplete },
+    { method: 'POST', pattern: /^\/api\/campus\/org\/chat\/open$/, handler: handleOrgChatOpenCreate },
+    { method: 'GET', pattern: /^\/api\/campus\/org\/chat\/open\/([^/]+)$/, handler: handleOrgChatOpenGet },
+    { method: 'POST', pattern: /^\/api\/campus\/org\/chat\/bridge\/open\/claim$/, handler: handleOrgChatBridgeOpenClaim },
+    { method: 'POST', pattern: /^\/api\/campus\/org\/chat\/bridge\/open\/complete\/([^/]+)$/, handler: handleOrgChatBridgeOpenComplete },
     { method: 'GET', pattern: /^\/api\/campus\/org\/meeting-rooms$/, handler: handleOrgMeetingRooms },
     { method: 'GET', pattern: /^\/api\/campus\/org\/meetings$/, handler: handleOrgMeetings },
     { method: 'POST', pattern: /^\/api\/campus\/org\/meetings$/, handler: handleOrgCreateMeeting },

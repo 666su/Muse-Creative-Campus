@@ -10,12 +10,14 @@
 export type CampusChatBridgeStatus = "idle" | "connecting" | "connected" | "error" | "stopped";
 export type CampusChatAccount = { providerId: string; uuid: string };
 export type CampusChatSend = (member: CampusChatAccount, content: string) => Promise<boolean>;
+export type CampusChatOpen = (account: CampusChatAccount) => Promise<boolean> | boolean;
 
 export interface CampusChatBridgeOptions {
   server: string;
   workerToken: string;
   account: CampusChatAccount;
   sendDirectMessage: CampusChatSend;
+  openCloudChat?: CampusChatOpen;
   authorizeLocalAccount?: (account: CampusChatAccount) => Promise<boolean> | boolean;
   instanceId?: string;
   pollMs?: number;
@@ -68,6 +70,7 @@ export class CampusChatBridge {
   private readonly workerToken: string;
   private readonly account: CampusChatAccount;
   private readonly sendDirectMessage: CampusChatSend;
+  private readonly openCloudChat?: CampusChatBridgeOptions["openCloudChat"];
   private readonly authorizeLocalAccount?: CampusChatBridgeOptions["authorizeLocalAccount"];
   private readonly instanceId: string;
   private readonly pollMs: number;
@@ -86,6 +89,7 @@ export class CampusChatBridge {
     this.workerToken = String(options.workerToken);
     this.account = { providerId, uuid };
     this.sendDirectMessage = options.sendDirectMessage;
+    this.openCloudChat = options.openCloudChat;
     this.authorizeLocalAccount = options.authorizeLocalAccount;
     this.instanceId = options.instanceId || crypto.randomUUID();
     this.pollMs = Math.min(60_000, Math.max(2_000, Math.trunc(options.pollMs ?? 5_000)));
@@ -168,8 +172,14 @@ export class CampusChatBridge {
     await this.request(`/api/campus/org/chat/bridge/complete/${encodeURIComponent(requestId)}`, body);
   }
 
-  async tick(): Promise<{ claimed: number; delivered: number; failed: number }> {
-    const result = { claimed: 0, delivered: 0, failed: 0 };
+  private async completeOpen(requestId: string, state: "opened" | "failed", errorCode: string | null): Promise<void> {
+    const body: Record<string, unknown> = { instanceId: this.instanceId, state };
+    if (errorCode) body.errorCode = errorCode;
+    await this.request(`/api/campus/org/chat/bridge/open/complete/${encodeURIComponent(requestId)}`, body);
+  }
+
+  async tick(): Promise<{ claimed: number; delivered: number; failed: number; opened: number; openFailed: number }> {
+    const result = { claimed: 0, delivered: 0, failed: 0, opened: 0, openFailed: 0 };
     if (this.stopped || !this.identity || this.working) return result;
     this.working = true;
     try {
@@ -207,6 +217,49 @@ export class CampusChatBridge {
         }
         await this.complete(requestId, delivered ? "delivered" : "failed", delivered ? null : errorCode);
         if (delivered) result.delivered += 1; else result.failed += 1;
+      }
+      // "Open cloud chat" requests: switch the desktop to this verified account
+      // so the member's real Muse cloud chat page is shown. Older backends
+      // without this route (404) are tolerated.
+      let openItems: Array<Record<string, unknown>> = [];
+      try {
+        const openLease = await this.request<{ items?: Array<Record<string, unknown>> }>(
+          "/api/campus/org/chat/bridge/open/claim",
+          { instanceId: this.instanceId, limit: 2 },
+        );
+        openItems = Array.isArray(openLease.items) ? openLease.items : [];
+      } catch (error) {
+        if ((error as { status?: number })?.status !== 404) throw error;
+      }
+      for (const item of openItems) {
+        if (this.stopped) break;
+        const requestId = String(item.id ?? "");
+        if (!requestId) continue;
+        if (String(item.memberId ?? "") !== this.identity.memberId ||
+            String(item.providerId ?? "") !== this.identity.providerId) {
+          await this.completeOpen(requestId, "failed", "binding_mismatch");
+          result.openFailed += 1;
+          continue;
+        }
+        let opened = false;
+        let errorCode = "desktop_open_failed";
+        try {
+          if (this.authorizeLocalAccount && !(await this.authorizeLocalAccount(this.account))) {
+            errorCode = "local_account_unavailable";
+          } else if (!this.openCloudChat) {
+            errorCode = "open_unsupported";
+          } else {
+            opened = (await this.openCloudChat({
+              providerId: this.account.providerId,
+              uuid: this.account.uuid,
+            })) === true;
+          }
+        } catch {
+          opened = false;
+          errorCode = "desktop_open_failed";
+        }
+        await this.completeOpen(requestId, opened ? "opened" : "failed", opened ? null : errorCode);
+        if (opened) result.opened += 1; else result.openFailed += 1;
       }
     } finally {
       this.working = false;
