@@ -34,6 +34,7 @@ if (process.env.MUSE_CAMPUS_DESKTOP_USERDATA) {
 
 let mainWindow = null;
 let accountsWindow = null;
+let settingsWindow = null;
 const cloudWindows = new Map(); // accountId -> BrowserWindow
 let accountsStore = null;
 let adminToken = '';
@@ -205,6 +206,46 @@ function notifyAccountsChanged() {
   }
 }
 
+function openSettingsWindow() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.show();
+    settingsWindow.focus();
+    return settingsWindow;
+  }
+  settingsWindow = new BrowserWindow({
+    width: 640,
+    height: 560,
+    minWidth: 560,
+    minHeight: 440,
+    title: '设置 · Muse Creative Campus',
+    backgroundColor: '#0f1720',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload-settings.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  settingsWindow.on('closed', () => { settingsWindow = null; });
+  void settingsWindow.loadFile(path.join(__dirname, 'settings.html'));
+  return settingsWindow;
+}
+
+function settingsInfo() {
+  return {
+    appName: 'Muse Creative Campus',
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    node: process.versions.node,
+    platform: process.platform,
+    dataDir: app.getPath('userData'),
+    campusUrl: campusHostOrigin ? `${campusHostOrigin}/campus-overview.html` : '',
+    accounts: accountsStore ? accountsStore.list().length : 0,
+  };
+}
+
 function accountPartition(accountId) {
   return `persist:muse-${accountId}`;
 }
@@ -293,6 +334,11 @@ function registerIpc() {
     openAccountsWindow();
     return true;
   });
+  ipcMain.handle('campus:open-settings', (event) => {
+    if (!isTrustedCampusSender(event)) return false;
+    openSettingsWindow();
+    return true;
+  });
   ipcMain.handle('campus:open-cloud-chat', (event, payload) => {
     if (!isTrustedCampusSender(event)) return { ok: false, reason: 'untrusted_caller' };
     const providerId = String(payload?.providerId ?? '');
@@ -361,6 +407,18 @@ function registerIpc() {
     }
     return true;
   });
+
+  // Settings window
+  ipcMain.handle('settings:info', () => settingsInfo());
+  ipcMain.handle('settings:open-data-dir', async () => {
+    const error = await shell.openPath(app.getPath('userData'));
+    return { ok: !error, error: error || undefined };
+  });
+  ipcMain.handle('settings:open-campus-browser', () => {
+    if (!campusHostOrigin) return { ok: false, reason: 'not_ready' };
+    void shell.openExternal(`${campusHostOrigin}/campus-overview.html`);
+    return { ok: true };
+  });
 }
 
 // ---- app lifecycle ---------------------------------------------------------
@@ -372,6 +430,7 @@ function buildMenu() {
       submenu: [
         { label: '打开 3D 园区', accelerator: 'CmdOrCtrl+1', click: () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); } } },
         { label: '账号管理', accelerator: 'CmdOrCtrl+2', click: () => openAccountsWindow() },
+        { label: '设置', accelerator: 'CmdOrCtrl+,', click: () => openSettingsWindow() },
         { type: 'separator' },
         { label: '退出', role: 'quit' },
       ],

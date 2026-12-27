@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>设置 · Muse Creative Campus</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: #0f1720;
+      color: #e6edf5;
+      font: 14px/1.55 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      padding: 14px 20px;
+      border-bottom: 1px solid rgba(255, 255, 255, .08);
+      background: #121c27;
+    }
+    header h1 { margin: 0; font-size: 16px; }
+    main { flex: 1; overflow: auto; padding: 18px 20px 26px; display: grid; gap: 12px; align-content: start; }
+    .card {
+      border: 1px solid rgba(255, 255, 255, .09);
+      background: #131e29;
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: grid;
+      gap: 8px;
+    }
+    .card h2 { margin: 0; font-size: 13px; color: #8da2b6; font-weight: 600; letter-spacing: .02em; }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .row .label { color: #8da2b6; font-size: 13px; min-width: 84px; }
+    code, .mono { font: 12px/1.4 ui-monospace, Consolas, monospace; color: #a9c3d8; background: #0b131b; border: 1px solid rgba(255, 255, 255, .08); border-radius: 6px; padding: 3px 7px; }
+    .path { word-break: break-all; user-select: all; }
+    button {
+      font: inherit;
+      cursor: pointer;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, .14);
+      background: #1a2733;
+      color: #e6edf5;
+      padding: 6px 11px;
+    }
+    button:hover { background: #223342; }
+    button.primary { background: #1f8a74; border-color: #27a48a; color: #fff; font-weight: 600; }
+    button.primary:hover { background: #25a086; }
+    .note { color: #8da2b6; font-size: 12.5px; margin: 0; }
+    .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #1b2a37; border: 1px solid rgba(255, 255, 255, .14); border-radius: 10px; padding: 7px 13px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .18s ease; }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header><h1>设置</h1></header>
+  <main>
+    <section class="card">
+      <h2>应用与内核</h2>
+      <div class="row"><span class="label">版本</span><span id="version">—</span></div>
+      <div class="row"><span class="label">内核</span><span id="kernel">—</span></div>
+      <div class="row"><span class="label">账号数</span><span id="accounts">—</span></div>
+    </section>
+    <section class="card">
+      <h2>园区</h2>
+      <div class="row"><span class="label">园区地址</span><code id="campus-url">—</code></div>
+      <div class="row">
+        <button id="open-browser" type="button">在浏览器打开</button>
+        <button id="copy-url" type="button">复制地址</button>
+      </div>
+      <p class="note">桌面端主窗口直接加载该地址（3D 园区），本地园区服务由桌面端自动启动。</p>
+    </section>
+    <section class="card">
+      <h2>数据</h2>
+      <div class="row"><span class="label">数据目录</span><code id="data-dir" class="path">—</code></div>
+      <div class="row"><button id="open-data" type="button">打开数据目录</button></div>
+      <p class="note">账号列表在数据目录的 accounts.json；每个 Muse 账号的登录态保存在独立 Chromium 会话分区中；园区在首次运行时自动生成 100 位合成演示成员。</p>
+    </section>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="settings.js"></script>
+</body>
+</html>
