@@ -70,3 +70,16 @@
 - **做了什么**：在仓库根目录新增 `AGENTS.md`（项目目标、技术栈、目录、运行方式、测试命令、协作约定）；新增本证据日志并补记 2026-12-27 已完成并验证的功能；在日志中明确完成者为 DSH（任务由 Codex 指派与审查）；初始化本地 git 仓库并提交（不推送、不改远程）。
 - **改动文件**：`AGENTS.md`、`docs/codex-evidence.md`。
 - **怎么验证的**：人工逐项核对内容与当前代码 / 测试一致；上述测试结果为本机 2026-12-27 复跑所得；提交记录见 `git log`。
+
+## 2026-12-27 · 云端 Muse 对话页跳转（点成员「对话」→ 桌面端切换到该成员 Muse 云端页面）
+
+- **完成者**：DSH（DeepSeek Harness），按用户要求实现。
+- **做了什么**：
+  - 园区总景「对话」页签顶部新增「云端 Muse 对话页」：验证操作者凭证后由 owner-only `GET /api/campus/org/offices/:officeKey/account-binding` 读取精确 `providerId + accountUuid`；页面嵌入桌面端时 `postMessage({type:'mcc:open-account', providerId, accountUuid}, officeParentOrigin)`，独立浏览器时通过目标成员自己的桌面桥登记/领取/确认打开请求（60 秒过期、30 秒租约、opened/failed/expired 如实反馈、不自动重试）。
+  - 桌面端本地扩展新增「3D 园区」iframe 视图（地址 `mcc.campus.url`，默认 `http://127.0.0.1:49623/campus-overview.html`，可在连接设置修改）；只接受来自所配置园区 origin 且 source 为园区 iframe 的 `mcc:open-account` 消息，校验后调用既有 `openOfficeAccount` 切换到该账号云端页面。
+  - 桌面桥 `CampusChatBridge` 新增 `openCloudChat` 回调与 open claim/complete 轮询（旧后端 404 兼容）；「Muse 执行端」面板把 `ctx.openOfficeAccount` 传入。
+  - 修复园区总景 URL 更新时丢失 `#officeParentOrigin` 片段的问题（`urlWithEmbedHash`）。
+  - 原「通过桌面单聊发送文字」保留为折叠项（可选，非云端对话页）。
+- **改动文件**：`src/office-collaboration.js`、`campus/backend/src/office.js`、`campus/backend/src/app.js`、`campus/frontend/campus-overview.js`、`campus/frontend/campus-overview.css`、`app/src/extensions/local/index.ts`、`app/src/office-campus-chat-bridge.ts`、`app/src/office-native-panel.ts`、`campus/frontend/test/embed-harness.html`、`campus/frontend/test/campus-walkthrough.mjs`、`campus/backend/test/office-cloud-chat.test.js`、`app/tests/office-campus-chat-bridge.test.mjs`、`campus/frontend/test/campus-overview.test.mjs`、`docs/云端Muse对话跳转交付-2026-12-27.md`；重新构建 `app/dist` 与 `app/src-tauri/target/release/muse-creative-campus.exe`。
+- **怎么验证的**：`campus/backend` 5 文件全套 **21/21**（新增 `office-cloud-chat.test.js` 2/2）；`app/tests` **22/22**（新增云端打开 opened/failed/open_unsupported）；`cd app && npx tsc --noEmit` 通过、`npm run build` 通过、`cargo +stable-x86_64-pc-windows-msvc build --release` 通过（exe 22:08）；前端单测 `campus-overview` 8/8、`campus-overview-boot` 1/1、meeting-room 5/5 + 5/5、office-entry 2/2 + 3/3、muse-model 4/4；根套件 **41/41**；真实无头 Chrome 走查 `campus/frontend/test/campus-walkthrough.mjs all` **64/64 全部通过**（含 iframe postMessage 精确账号 + 独立浏览器桌面桥 opened / offline 提示）。
+- **未验证（不写成已通过）**：真实 Muse 账号在重建桌面端里的实际切号显示（本机新桌面端 `accounts.db` 0 个账号，旧叠号数据未触碰）；需要用户登录真实账号后点一次确认。

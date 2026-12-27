@@ -79,6 +79,7 @@ npm run tauri build
 
 - 已构建 exe：`app/src-tauri/target/release/muse-creative-campus.exe`（未打包 sing-box sidecar）。
 - 数据目录：`%APPDATA%\com.ldjx.musecampus` / `%LOCALAPPDATA%\com.ldjx.musecampus`；旧「叠号」目录不读取。
+- 桌面端「指挥中心 → 本地扩展 → 3D 园区」内嵌园区总景（地址 `mcc.campus.url`，默认 `http://127.0.0.1:49623/campus-overview.html`，可在连接设置修改）；点成员「对话」→「打开云端 Muse 对话页」会切换到该成员绑定的 Muse 账号并显示它的 muse.ai 云端页面（需 owner 凭证读取账号绑定；演示库的合成 UUID 在桌面端不存在，会明确提示）。
 
 ## 测试与验证
 
@@ -92,22 +93,27 @@ node campus/frontend/test/office-entry.test.mjs             # 2/2
 node campus/frontend/test/office-entry-boot.test.mjs        # 3/3
 node campus/frontend/test/muse-model.test.mjs               # 4/4
 
-# 园区后端（4 个文件，共 19 项）
+# 园区后端（5 个文件，共 21 项）
 node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none \
   campus/backend/test/campus.test.js campus/backend/test/office-org.test.js \
-  campus/backend/test/office-meetings.test.js campus/backend/test/office-member-actions.test.js
+  campus/backend/test/office-meetings.test.js campus/backend/test/office-member-actions.test.js \
+  campus/backend/test/office-cloud-chat.test.js
 
 # 根控制面 / 组织 / 目录 / 会议 / 启动器 / seed（共 41 项）
 node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none \
   tests/office-scheduler.test.js tests/office-organization.test.js tests/office-directory.test.js \
   tests/office-cross-org-meeting.test.js tests/start-campus-env.test.js tests/seed-campus-demo.test.js
 
-# 桌面端 office 模型 / 渲染 / 原生 worker / 园区对话桥（21 项）
+# 桌面端 office 模型 / 渲染 / 原生 worker / 园区对话桥（22 项）
 node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none \
   app/tests/office-model.test.mjs app/tests/office-render.test.mjs \
   app/tests/office-native-worker.test.mjs app/tests/office-campus-chat-bridge.test.mjs
 
 cd app && npx tsc --noEmit
+
+# 真实无头 Chrome 走查（需隔离演示链 + 9334 端口无头 Chrome；详见脚本头注释）
+CAMPUS_E2E_HOST=http://127.0.0.1:49633 CAMPUS_E2E_TOKENS=.campus-runtime/e2e/tokens.json \
+  node campus/frontend/test/campus-walkthrough.mjs all
 ```
 
 - 受限 Windows 沙箱里 `node --test` 派生子进程会被拒绝：后端 / app 测试用上面的 `--test-isolation=none` 加 preload；前端测试直接 `node <file>`。
