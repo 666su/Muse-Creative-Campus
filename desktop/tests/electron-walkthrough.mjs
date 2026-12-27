@@ -146,6 +146,20 @@ await main.evaluate(`document.querySelector('[data-open-cloud-chat]').click()`);
 await main.waitFor(`/本机桌面端还没有这个 Muse 账号/.test(document.getElementById('ov-selected').textContent)`, 15000);
 check('electron: demo member without a local account gets explicit guidance (no fake open)', await main.evaluate(`/本机桌面端还没有这个 Muse 账号/.test(document.getElementById('ov-selected').textContent)`), '');
 
+// Basic settings window.
+check('electron: settings button visible in main window', await main.evaluate(`!document.getElementById('ov-settings-btn')?.hidden`), '');
+await main.evaluate(`window.campusDesktop.openSettings()`);
+const settingsTarget = await waitForTarget((t) => t.url.includes('settings.html'));
+check('electron: settings window opens from the campus page', Boolean(settingsTarget), settingsTarget?.url || 'missing');
+const settings = await connectPage(settingsTarget);
+await settings.waitFor(`Boolean(window.campusSettings)`, 10000);
+const settingsInfo = await settings.evaluate(`window.campusSettings.info()`);
+check('electron: settings reports Chromium kernel, data dir and campus url', /^\d+\.\d+/.test(String(settingsInfo.chrome)) && Boolean(settingsInfo.electron) && Boolean(settingsInfo.dataDir) && String(settingsInfo.campusUrl).includes('campus-overview.html'), JSON.stringify({ electron: settingsInfo.electron, chrome: settingsInfo.chrome, accounts: settingsInfo.accounts }));
+await settings.waitFor(`document.getElementById('kernel')?.textContent.includes('Chromium')`, 8000);
+const settingsText = await settings.evaluate(`document.body.innerText`);
+check('electron: settings window shows kernel, data dir and campus address', /Chromium/.test(settingsText) && settingsText.includes(settingsInfo.dataDir) && settingsText.includes(settingsInfo.campusUrl), '');
+settings.close();
+
 main.close();
 accounts.close();
 console.log(`\n${failed === 0 ? 'ALL PASS' : 'FAILED'}  ${results.filter((r) => r.ok).length}/${results.length}`);

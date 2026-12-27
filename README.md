@@ -39,7 +39,8 @@
 - 位置：`desktop/`（新版 Electron 45 / Chromium 156）；旧 Tauri 端 `app/` 保留为历史参考，不再是主入口。
 - 主窗口直接是 **3D 园区**：主进程内置启动园区后端 + Host（`campus/backend/src/app.js`、`campus/host/server.mjs`），首次运行自动 seed 100 位合成演示成员并自动以 owner 身份验证操作者。已去掉叠号旧界面的通讯录 / 代理池 / 笔记本 / 特别感谢 / 命令 / 登录 / 更新 / 团队分组。
 - 顶栏「账号管理」窗口：新增 Muse 账号（生成账号 UUID，使用独立 Chromium 会话分区 `persist:muse-<uuid>` 并打开 muse.ai 登录窗口）、打开云端对话页、重命名、删除（清理本机分区数据）。账号 UUID 用于园区组织页「登记待聘 Muse」的 `accountUuid` 绑定；点成员「对话」→「打开云端 Muse 对话页」会打开 / 聚焦该账号的 muse.ai 窗口，本机没有该账号会明确提示。
-- 运行 / 构建：`npm run desktop` 在开发机运行；`npm run build:desktop` 生成 `dist-desktop/`；`npm run test:desktop` 账号存储单测；`ELECTRON_CDP_PORT=9336 node desktop/tests/electron-walkthrough.mjs` 真实 Chromium 走查 17/17。
+- 顶栏「设置」：应用版本、Electron / Chromium / Node 内核版本、账号数、园区地址（复制 / 在浏览器打开）、数据目录（打开目录）。
+- 运行 / 构建：`npm run desktop` 在开发机运行；`npm run build:desktop` 生成 `dist-desktop/`；`npm run test:desktop` 账号存储单测；`ELECTRON_CDP_PORT=9336 node desktop/tests/electron-walkthrough.mjs` 真实 Chromium 走查 21/21。
 - 数据目录：`%APPDATA%\muse-creative-campus`（`accounts.json`、`campus-admin-token.txt`、`campus-data/`）；可用 `MUSE_CAMPUS_DESKTOP_USERDATA` 指定隔离目录。旧「叠号」目录不读取。
 - 本机已装可用版本：`C:\Users\48699\AppData\Local\Programs\MuseCreativeCampus\Muse Creative Campus.exe`（桌面快捷方式「Muse Creative Campus」）。**不要**直接从 `D:\save_files\aDrive\...` 运行 Electron 应用（本机 aDrive 虚拟盘上会崩溃 / NSIS 报临时文件错误）；portable exe 也需先复制到本机磁盘再运行。
 

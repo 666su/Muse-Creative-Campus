@@ -38,7 +38,7 @@ Muse Creative Campus 是独立于旧「叠号 / MCC」的新一代本地优先�
 | `src/` | 组织与调度核心：`office-scheduler.js`、`office-directory.js`、`office-meetings.js`、`office-collaboration.js`、`server.js` 等 |
 | `public/` | 3D 资产：离线 Three.js、GLB 家具 / 人物、`office-scene.js`、`office-geometry.js`、`office-org-view.js` |
 | `account-station/` | 共享账号站控制面 + 固定 IP 号机 runner |
-| `desktop/` | **Electron 桌面端（新）**：`main.mjs`（主进程：内置启动园区后端+Host、窗口与 IPC）、`accounts-store.mjs`（账号 UUID 存储）、`accounts.html/js`（账号管理窗口）、`preload-*.cjs`、`tests/` |
+| `desktop/` | **Electron 桌面端（新）**：`main.mjs`（主进程：内置启动园区后端+Host、窗口与 IPC）、`accounts-store.mjs`（账号 UUID 存储）、`accounts.html/js`（账号管理窗口）、`settings.html/js`（基础设置窗口）、`preload-*.cjs`、`tests/` |
 | `app/` | 旧 Tauri 2 桌面端（历史遗留，不再作为主入口） |
 | `scripts/` | `start-campus.mjs` 一键启动、`seed-campus-org-demo.mjs` 合成演示数据、`office-worker.mjs` 等 |
 | `tests/`、`campus/backend/test/`、`campus/frontend/test/`、`app/tests/` | 测试 |
@@ -78,8 +78,9 @@ npm run test:desktop   # 账号存储单测
 npm run build:desktop  # electron-builder → dist-desktop/（portable + NSIS 安装包 + win-unpacked）
 ```
 
-- 主窗口 = 3D 园区：`desktop/main.mjs` 在 Electron 主进程里启动 `campus/backend`（`createServer`）和 `campus/host`（`createCampusHost`，端口从 47961 / 47962 起找空闲），首次自动在用户数据目录 seed 100 位合成演示成员；主窗口加载 `http://127.0.0.1:<host>/campus-overview.html`，`preload-campus.cjs` 暴露 `window.campusDesktop`（`openCloudChat` / `openAccountManager` / `operatorToken`）；本地桌面端自动以 owner 验证操作者，无需粘贴令牌。
+- 主窗口 = 3D 园区：`desktop/main.mjs` 在 Electron 主进程里启动 `campus/backend`（`createServer`）和 `campus/host`（`createCampusHost`，端口从 47961 / 47962 起找空闲），首次自动在用户数据目录 seed 100 位合成演示成员；主窗口加载 `http://127.0.0.1:<host>/campus-overview.html`，`preload-campus.cjs` 暴露 `window.campusDesktop`（`openCloudChat` / `openAccountManager` / `openSettings` / `operatorToken`）；本地桌面端自动以 owner 验证操作者，无需粘贴令牌。
 - 顶栏「账号管理」→ `desktop/accounts.html`：新增 Muse 账号（生成账号 UUID，独立分区 `persist:muse-<uuid>` 并打开 muse.ai 登录窗口）、打开云端对话页、重命名、删除（确认后清本机分区数据）；UUID 可用于园区组织页「登记待聘 Muse」的 `accountUuid` 绑定。园区点成员「对话」→「打开云端 Muse 对话页」→ `window.campusDesktop.openCloudChat({ providerId, accountUuid })` → 打开/聚焦该账号的 muse.ai 窗口；本机没有该账号时提示去账号管理添加。
+- 顶栏「设置」→ `desktop/settings.html`：显示应用版本 / Electron·Chromium·Node 内核版本 / 账号数 / 园区地址（复制、在浏览器打开）/ 数据目录（打开目录）；菜单 `Ctrl+,` 也可打开。
 - 账号云端窗口剥离 UA 里的 `Electron/…` 与 `muse-creative-campus/…`，呈现普通 Chrome UA；分区 Cookie / 存储互相隔离（见 `desktop/tests/electron-walkthrough.mjs` 的隔离断言）。
 - 数据目录：`%APPDATA%\muse-creative-campus`（`accounts.json`、`campus-admin-token.txt`、`campus-data/`）；可用 `MUSE_CAMPUS_DESKTOP_USERDATA` 指定隔离目录。旧「叠号」目录不读取。
 - **本机两个坑**：① DSH shell 默认带 `ELECTRON_RUN_AS_NODE=1`，直接跑 `electron .` 会变成 Node 模式（`require('electron')` 返回路径字符串），需 `env -u ELECTRON_RUN_AS_NODE`；② 从 `D:\save_files\aDrive\...`（aDrive 虚拟盘）直接运行 Electron 会 0xc0000005 崩溃，开发测试请复制 app 文件 + electron dist 到本机盘运行，或使用 `dist-desktop/` 的 electron-builder 产物（安装/解压到本地盘运行）。
@@ -115,7 +116,7 @@ app/tests/office-model.test.mjs app/tests/office-render.test.mjs \
 
 # Electron 桌面端账号存储（2 项）与真实 Chromium 走查（需先运行 Electron 并开 --remote-debugging-port=9336）
 npm run test:desktop
-ELECTRON_CDP_PORT=9336 node desktop/tests/electron-walkthrough.mjs   # 17/17
+ELECTRON_CDP_PORT=9336 node desktop/tests/electron-walkthrough.mjs   # 21/21（含设置窗口 4 项）
 
 cd app && npx tsc --noEmit
 

@@ -25,6 +25,7 @@ if (trusted) {
     isDesktop: true,
     openCloudChat: (payload) => ipcRenderer.invoke('campus:open-cloud-chat', payload),
     openAccountManager: () => ipcRenderer.invoke('campus:open-accounts'),
+    openSettings: () => ipcRenderer.invoke('campus:open-settings'),
     operatorToken: () => ipcRenderer.invoke('campus:operator-token'),
   });
 }

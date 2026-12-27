@@ -102,3 +102,11 @@
   - 打包产物验证：`dist-desktop/win-unpacked` 复制到本机盘运行加载园区成功；portable 包复制到本机盘运行加载园区成功并 17/17 通过。
 - **未验证 / 已知边界（不写成已通过）**：真实 Muse 账号的登录/登录态不是自动完成（用户需在账号窗口里自行用 Muse 登录；未做真实账号登录 E2E）；NSIS 安装包构建未成功（win-unpacked 已可用）；Electron 从本机 aDrive（D:）盘直接运行会崩溃（0xc0000005）/ NSIS 报临时文件错误，需本机盘运行或安装；旧 Tauri 端不再维护。
 - **相关文档**：`docs/Electron桌面端改造交付-2026-12-27.md`。
+
+## 2026-12-27 · Electron 桌面端补充：基础设置窗口（版本/内核/园区地址/数据目录）
+
+- **完成者**：DSH（DeepSeek Harness），按用户「保留必要能力」目标补齐基础设置。
+- **做了什么**：新增 `desktop/settings.html` + `settings.js` + `preload-settings.cjs` 与主进程 IPC（`settings:info` / `settings:open-data-dir` / `settings:open-campus-browser` / `campus:open-settings`），顶栏仅桌面端可见的「设置」按钮与菜单 `Ctrl+,` 可打开：显示应用版本、Electron / Chromium / Node 内核版本、账号数、园区地址（复制 / 在浏览器打开）、数据目录（打开目录）。
+- **改动文件**：`desktop/main.mjs`、`desktop/preload-campus.cjs`、`desktop/preload-settings.cjs`、`desktop/settings.html`、`desktop/settings.js`、`desktop/tests/electron-walkthrough.mjs`、`campus/frontend/campus-overview.html`、`campus/frontend/campus-overview.js`、`AGENTS.md`、`README.md`、`docs/Electron桌面端改造交付-2026-12-27.md`。
+- **怎么验证的**：`node --check` 通过；`campus-overview.test.mjs` 8/8、`campus-overview-boot.test.mjs` 1/1；真实 Electron 走查 `desktop/tests/electron-walkthrough.mjs` **21/21** 通过（新增设置窗口 4 项：按钮可见、窗口打开、IPC 返回 Electron 45.8.0 / Chromium 156.0.8078.149 / 数据目录 / 园区地址、界面显示一致），开发态本机盘副本与本机安装版（`%LOCALAPPDATA%\Programs\MuseCreativeCampus`，app.asar 打包）各跑一遍均 21/21；已重建 win-unpacked 并覆盖安装到本机 Programs 目录，桌面快捷方式指向该路径。
+- **未验证（不写成已通过）**：设置窗内「在浏览器打开」按钮的点击结果仅代码路径验证（真实点击未在 E2E 断言）；真实 Muse 账号登录仍由用户操作。

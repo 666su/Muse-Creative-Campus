@@ -2589,6 +2589,11 @@ async function initElectronDesktop() {
     button.hidden = false;
     button.addEventListener('click', () => { void desktop.openAccountManager(); });
   }
+  const settingsButton = document.getElementById('ov-settings-btn');
+  if (settingsButton) {
+    settingsButton.hidden = false;
+    settingsButton.addEventListener('click', () => { void desktop.openSettings?.(); });
+  }
   if (!state.operator.token && typeof desktop.operatorToken === 'function') {
     try {
       const token = String((await desktop.operatorToken()) || '').trim();
