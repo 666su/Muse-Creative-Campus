@@ -74,10 +74,11 @@ cd app
 npm install
 npm run dev        # 前端开发
 npm run build      # tsc + vite build
-npm run tauri build
+npx tauri build --no-bundle   # 正式构建（必须：启用 tauri/custom-protocol，嵌入 dist）
 ```
 
 - 已构建 exe：`app/src-tauri/target/release/muse-creative-campus.exe`（未打包 sing-box sidecar）。
+- **构建注意**：不要直接 `cargo build --release`——不启用 `tauri/custom-protocol` 时 tauri 会把 exe 当 dev 模式，运行时加载 `devUrl`（`http://localhost:1420`）而不是嵌入的 dist，窗口显示「localhost 拒绝连接」。本机默认 rustup 工具链是 GNU，需 `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc npx tauri build --no-bundle`（或 `cargo +stable-x86_64-pc-windows-msvc build --release --features tauri/custom-protocol`）。
 - 数据目录：`%APPDATA%\com.ldjx.musecampus` / `%LOCALAPPDATA%\com.ldjx.musecampus`；旧「叠号」目录不读取。
 - 桌面端「指挥中心 → 本地扩展 → 3D 园区」内嵌园区总景（地址 `mcc.campus.url`，默认 `http://127.0.0.1:49623/campus-overview.html`，可在连接设置修改）；点成员「对话」→「打开云端 Muse 对话页」会切换到该成员绑定的 Muse 账号并显示它的 muse.ai 云端页面（需 owner 凭证读取账号绑定；演示库的合成 UUID 在桌面端不存在，会明确提示）。
 
