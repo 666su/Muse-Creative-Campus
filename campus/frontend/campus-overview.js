@@ -691,6 +691,14 @@ function embeddedParentOrigin() {
   return officeParentOrigin();
 }
 
+function electronDesktop() {
+  try {
+    const api = window.campusDesktop;
+    if (api && api.isDesktop === true) return api;
+  } catch { /* ignore */ }
+  return null;
+}
+
 function cloudChatState(officeKey) {
   if (!state.cloudChats.has(officeKey)) state.cloudChats.set(officeKey, { loading: false, result: null });
   return state.cloudChats.get(officeKey);
@@ -699,10 +707,13 @@ function cloudChatState(officeKey) {
 function renderCloudChatSection(person) {
   const entry = cloudChatState(person.officeKey);
   const embedded = Boolean(embeddedParentOrigin());
+  const desktop = Boolean(electronDesktop());
   const isMuse = !person.providerId || person.providerId === 'muse';
-  const guidance = embedded
-    ? '当前页面已嵌入 Muse Creative Campus 桌面端：验证操作者凭证后点击，会在桌面端切换到该成员绑定的 Muse 账号并打开它的云端对话页（muse.ai）。'
-    : '当前页面不在桌面端「3D 园区」中：独立浏览器不能直接切换桌面端账号。可在桌面端「指挥中心 → 本地扩展 → 3D 园区」打开本页；若已为该成员启动「Muse 执行端」，也可通过桌面桥请求打开。';
+  const guidance = desktop
+    ? '当前在 Muse Creative Campus 桌面端（Chromium 内核）内：点击后会打开该成员绑定的 Muse 账号自己的云端对话页窗口（muse.ai，独立会话）。本机还没有该账号时会提示到「账号管理」新增并登录。'
+    : embedded
+      ? '当前页面已嵌入 Muse Creative Campus 桌面端：验证操作者凭证后点击，会在桌面端切换到该成员绑定的 Muse 账号并打开它的云端对话页（muse.ai）。'
+      : '当前页面不在桌面端中：独立浏览器不能直接打开桌面端账号窗口。可在桌面端主窗口（3D 园区）里点击，或为该成员启动「Muse 执行端」后通过桌面桥请求打开。';
   return `<div class="ov-section ov-cloud-chat">
     <h3>云端 Muse 对话页</h3>
     <p class="ov-hint">对话在 Muse 自己的云端页面里进行，不是在园区里直接给它发命令。点击后只切换到该成员绑定的 Muse 账号并打开它的云端对话页。</p>
@@ -1680,6 +1691,18 @@ async function openCloudChatForSelected() {
       entry.result = { tone: 'error', message: '该成员缺少可打开的 Muse 账号绑定。' };
       return;
     }
+    const desktop = electronDesktop();
+    if (desktop && typeof desktop.openCloudChat === 'function') {
+      const opened = await desktop.openCloudChat({ providerId, accountUuid });
+      if (opened?.ok) {
+        entry.result = { tone: 'success', message: `已在桌面端打开该成员的云端 Muse 对话页${opened.alias ? `（${opened.alias}）` : ''}。` };
+      } else if (opened?.reason === 'account_not_found') {
+        entry.result = { tone: 'warning', message: '本机桌面端还没有这个 Muse 账号：请打开桌面端「账号管理」新增并登录该账号（它的账号 UUID 需与该成员的账号绑定一致）。' };
+      } else {
+        entry.result = { tone: 'error', message: '桌面端未能打开该成员的云端 Muse 对话页。' };
+      }
+      return;
+    }
     const parentOrigin = embeddedParentOrigin();
     if (parentOrigin) {
       window.parent.postMessage({ type: 'mcc:open-account', providerId, accountUuid }, parentOrigin);
@@ -2556,4 +2579,26 @@ window.__CAMPUS_OVERVIEW__ = {
 updateAutoRefreshButton();
 initCanvasEvents();
 initControls();
+
+async function initElectronDesktop() {
+  const desktop = electronDesktop();
+  if (!desktop) return;
+  document.body.dataset.desktop = 'electron';
+  const button = document.getElementById('ov-accounts-btn');
+  if (button) {
+    button.hidden = false;
+    button.addEventListener('click', () => { void desktop.openAccountManager(); });
+  }
+  if (!state.operator.token && typeof desktop.operatorToken === 'function') {
+    try {
+      const token = String((await desktop.operatorToken()) || '').trim();
+      if (/^[a-f0-9]{64}$/i.test(token)) {
+        state.operator.token = token;
+        void verifyOperator({ silent: true });
+      }
+    } catch { /* ignore */ }
+  }
+}
+
+void initElectronDesktop();
 void loadAll();

@@ -858,6 +858,16 @@ function applyToken(token) {
 async function init() {
   const input = $('org-admin-token');
   if (state.token) input.value = state.token;
+  try {
+    const desktop = window.campusDesktop;
+    if (!state.token && desktop && desktop.isDesktop === true && typeof desktop.operatorToken === 'function') {
+      const desktopToken = String((await desktop.operatorToken()) || '').trim();
+      if (/^[a-f0-9]{64}$/i.test(desktopToken)) {
+        state.token = desktopToken;
+        input.value = desktopToken;
+      }
+    }
+  } catch { /* ignore */ }
   const memberInput = $('org-member-token');
   if (state.memberToken) memberInput.value = state.memberToken;
   $('org-token-apply').addEventListener('click', () => {

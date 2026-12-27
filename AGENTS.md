@@ -24,7 +24,8 @@ Muse Creative Campus 是独立于旧「叠号 / MCC」的新一代本地优先�
 
 - **Node.js 24**（ESM，零第三方依赖，`node:sqlite`、`node:test`）：`campus/backend`、`campus/host`、`account-station`、根 `src/` 控制面、`scripts/`。
 - **3D 园区前端**：原生 JS + 离线 Three.js（`public/vendor/`、`public/assets/`），无构建步骤；位于 `campus/frontend/`。
-- **桌面端**：Tauri 2（Rust，`app/src-tauri/`）+ React / Vite / TypeScript（`app/src/`）。
+- **桌面端（主）**：Electron 45（Chromium 156，`desktop/`，`npm run desktop`）——主窗口直接加载本地 3D 园区，账号管理窗口 + 每个 Muse 账号独立 Chromium 会话（`persist:muse-<uuid>`）的 muse.ai 云端窗口；已去掉叠号旧界面（通讯录 / 代理池 / 笔记本 / 特别感谢 / 命令 / 登录 / 更新 / 团队分组等）。
+- **桌面端（历史遗留）**：Tauri 2（Rust `app/src-tauri/`）+ React / Vite / TS（`app/src/`），仅保留作参考，不再是主入口。
 - **测试**：`node --test`；部分测试在受限 Windows 沙箱需 `--import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none`。
 
 ## 目录速览
@@ -37,7 +38,8 @@ Muse Creative Campus 是独立于旧「叠号 / MCC」的新一代本地优先�
 | `src/` | 组织与调度核心：`office-scheduler.js`、`office-directory.js`、`office-meetings.js`、`office-collaboration.js`、`server.js` 等 |
 | `public/` | 3D 资产：离线 Three.js、GLB 家具 / 人物、`office-scene.js`、`office-geometry.js`、`office-org-view.js` |
 | `account-station/` | 共享账号站控制面 + 固定 IP 号机 runner |
-| `app/` | Tauri 2 桌面端（React / Vite / TS + Rust），含「Muse 执行端」与园区对话桥 |
+| `desktop/` | **Electron 桌面端（新）**：`main.mjs`（主进程：内置启动园区后端+Host、窗口与 IPC）、`accounts-store.mjs`（账号 UUID 存储）、`accounts.html/js`（账号管理窗口）、`preload-*.cjs`、`tests/` |
+| `app/` | 旧 Tauri 2 桌面端（历史遗留，不再作为主入口） |
 | `scripts/` | `start-campus.mjs` 一键启动、`seed-campus-org-demo.mjs` 合成演示数据、`office-worker.mjs` 等 |
 | `tests/`、`campus/backend/test/`、`campus/frontend/test/`、`app/tests/` | 测试 |
 | `docs/` | 交接、架构、交付说明与 `codex-evidence.md` 证据日志 |
@@ -67,20 +69,21 @@ node scripts/start-campus.mjs
 - 演示令牌写入数据目录 `tokens.json`（`campusAdmin` / `stationAdmin`）；**不要打印或提交**。
 - 只读样板工作室：`node campus/frontend/serve.mjs` → `http://127.0.0.1:47960/`。
 
-### 2) 桌面端（Tauri 2）
+### 2) 桌面端（Electron / Chromium 内核，主入口）
 
 ```powershell
-cd app
 npm install
-npm run dev        # 前端开发
-npm run build      # tsc + vite build
-npx tauri build --no-bundle   # 正式构建（必须：启用 tauri/custom-protocol，嵌入 dist）
+npm run desktop        # electron . 运行（DSH shell 内需先 env -u ELECTRON_RUN_AS_NODE）
+npm run test:desktop   # 账号存储单测
+npm run build:desktop  # electron-builder → dist-desktop/（portable + NSIS 安装包 + win-unpacked）
 ```
 
-- 已构建 exe：`app/src-tauri/target/release/muse-creative-campus.exe`（未打包 sing-box sidecar）。
-- **构建注意**：不要直接 `cargo build --release`——不启用 `tauri/custom-protocol` 时 tauri 会把 exe 当 dev 模式，运行时加载 `devUrl`（`http://localhost:1420`）而不是嵌入的 dist，窗口显示「localhost 拒绝连接」。本机默认 rustup 工具链是 GNU，需 `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc npx tauri build --no-bundle`（或 `cargo +stable-x86_64-pc-windows-msvc build --release --features tauri/custom-protocol`）。
-- 数据目录：`%APPDATA%\com.ldjx.musecampus` / `%LOCALAPPDATA%\com.ldjx.musecampus`；旧「叠号」目录不读取。
-- 桌面端「指挥中心 → 本地扩展 → 3D 园区」内嵌园区总景（地址 `mcc.campus.url`，默认 `http://127.0.0.1:49623/campus-overview.html`，可在连接设置修改）；点成员「对话」→「打开云端 Muse 对话页」会切换到该成员绑定的 Muse 账号并显示它的 muse.ai 云端页面（需 owner 凭证读取账号绑定；演示库的合成 UUID 在桌面端不存在，会明确提示）。
+- 主窗口 = 3D 园区：`desktop/main.mjs` 在 Electron 主进程里启动 `campus/backend`（`createServer`）和 `campus/host`（`createCampusHost`，端口从 47961 / 47962 起找空闲），首次自动在用户数据目录 seed 100 位合成演示成员；主窗口加载 `http://127.0.0.1:<host>/campus-overview.html`，`preload-campus.cjs` 暴露 `window.campusDesktop`（`openCloudChat` / `openAccountManager` / `operatorToken`）；本地桌面端自动以 owner 验证操作者，无需粘贴令牌。
+- 顶栏「账号管理」→ `desktop/accounts.html`：新增 Muse 账号（生成账号 UUID，独立分区 `persist:muse-<uuid>` 并打开 muse.ai 登录窗口）、打开云端对话页、重命名、删除（确认后清本机分区数据）；UUID 可用于园区组织页「登记待聘 Muse」的 `accountUuid` 绑定。园区点成员「对话」→「打开云端 Muse 对话页」→ `window.campusDesktop.openCloudChat({ providerId, accountUuid })` → 打开/聚焦该账号的 muse.ai 窗口；本机没有该账号时提示去账号管理添加。
+- 账号云端窗口剥离 UA 里的 `Electron/…` 与 `muse-creative-campus/…`，呈现普通 Chrome UA；分区 Cookie / 存储互相隔离（见 `desktop/tests/electron-walkthrough.mjs` 的隔离断言）。
+- 数据目录：`%APPDATA%\muse-creative-campus`（`accounts.json`、`campus-admin-token.txt`、`campus-data/`）；可用 `MUSE_CAMPUS_DESKTOP_USERDATA` 指定隔离目录。旧「叠号」目录不读取。
+- **本机两个坑**：① DSH shell 默认带 `ELECTRON_RUN_AS_NODE=1`，直接跑 `electron .` 会变成 Node 模式（`require('electron')` 返回路径字符串），需 `env -u ELECTRON_RUN_AS_NODE`；② 从 `D:\save_files\aDrive\...`（aDrive 虚拟盘）直接运行 Electron 会 0xc0000005 崩溃，开发测试请复制 app 文件 + electron dist 到本机盘运行，或使用 `dist-desktop/` 的 electron-builder 产物（安装/解压到本地盘运行）。
+- 历史 Tauri 端（`app/`，不再作为主入口）：构建必须启用 `tauri/custom-protocol`（`RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc npx tauri build --no-bundle`）；直接 `cargo build --release` 会以 dev 模式加载 `devUrl`（`http://localhost:1420`）导致「localhost 拒绝连接」。
 
 ## 测试与验证
 
@@ -107,8 +110,12 @@ node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none
 
 # 桌面端 office 模型 / 渲染 / 原生 worker / 园区对话桥（22 项）
 node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none \
-  app/tests/office-model.test.mjs app/tests/office-render.test.mjs \
+app/tests/office-model.test.mjs app/tests/office-render.test.mjs \
   app/tests/office-native-worker.test.mjs app/tests/office-campus-chat-bridge.test.mjs
+
+# Electron 桌面端账号存储（2 项）与真实 Chromium 走查（需先运行 Electron 并开 --remote-debugging-port=9336）
+npm run test:desktop
+ELECTRON_CDP_PORT=9336 node desktop/tests/electron-walkthrough.mjs   # 17/17
 
 cd app && npx tsc --noEmit
 

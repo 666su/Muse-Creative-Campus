@@ -34,15 +34,14 @@
 - 固定 IP 规则：1 账号 ↔ 1 号机 ↔ 1 固定静态出口 IP；四个 Google 账号的静态住宅/落地代理与真实凭据尚未录入（等待用户通过安全入口提供）。
 - 登录/2FA/验证码自动化、远程隧道未包含；Runner 不保存账号密码。
 
-### 4. 桌面端（Muse 多账号登录/切换/任务调度）
+### 4. 桌面端（Electron / Chromium 内核，2026-12-27 大改造）
 
-- 位置：`app/`
-- 已从自研 MCC 代码迁入并改版为 **Muse Creative Campus**：新应用标识/新数据目录/新窗口标题与主要品牌文案；Muse 多账号登录、切换、群聊、派单与任务调度核心保留。
-- 构建验证：`npm run build` 通过；`cargo +stable-x86_64-pc-windows-msvc check` 通过；`cargo +stable-x86_64-pc-windows-msvc build --release` 通过。
-- 可运行 exe：`app/src-tauri/target/release/muse-creative-campus.exe`（约 15.9 MB；未打包 sing-box sidecar）。
-- 身份隔离：数据写入 `%APPDATA%\com.ldjx.musecampus` / `%LOCALAPPDATA%\com.ldjx.musecampus`；未读取旧 `%APPDATA%\com.ldjx.accountmanager`。
-- 旧账号不会自动导入；需重新登录或使用旧应用 `.maam` 备份手动导入。
-- 注意：桌面端内嵌账号网页容器仍为 Tauri WebView2（Edge 内核）；浏览器任务/号机/园区预览已优先使用真实 Chrome。若要把桌面端内嵌网页也完全换成 Chrome，需要另行改为 Electron 或外接 Chrome。
+- 位置：`desktop/`（新版 Electron 45 / Chromium 156）；旧 Tauri 端 `app/` 保留为历史参考，不再是主入口。
+- 主窗口直接是 **3D 园区**：主进程内置启动园区后端 + Host（`campus/backend/src/app.js`、`campus/host/server.mjs`），首次运行自动 seed 100 位合成演示成员并自动以 owner 身份验证操作者。已去掉叠号旧界面的通讯录 / 代理池 / 笔记本 / 特别感谢 / 命令 / 登录 / 更新 / 团队分组。
+- 顶栏「账号管理」窗口：新增 Muse 账号（生成账号 UUID，使用独立 Chromium 会话分区 `persist:muse-<uuid>` 并打开 muse.ai 登录窗口）、打开云端对话页、重命名、删除（清理本机分区数据）。账号 UUID 用于园区组织页「登记待聘 Muse」的 `accountUuid` 绑定；点成员「对话」→「打开云端 Muse 对话页」会打开 / 聚焦该账号的 muse.ai 窗口，本机没有该账号会明确提示。
+- 运行 / 构建：`npm run desktop` 在开发机运行；`npm run build:desktop` 生成 `dist-desktop/`；`npm run test:desktop` 账号存储单测；`ELECTRON_CDP_PORT=9336 node desktop/tests/electron-walkthrough.mjs` 真实 Chromium 走查 17/17。
+- 数据目录：`%APPDATA%\muse-creative-campus`（`accounts.json`、`campus-admin-token.txt`、`campus-data/`）；可用 `MUSE_CAMPUS_DESKTOP_USERDATA` 指定隔离目录。旧「叠号」目录不读取。
+- 本机已装可用版本：`C:\Users\48699\AppData\Local\Programs\MuseCreativeCampus\Muse Creative Campus.exe`（桌面快捷方式「Muse Creative Campus」）。**不要**直接从 `D:\save_files\aDrive\...` 运行 Electron 应用（本机 aDrive 虚拟盘上会崩溃 / NSIS 报临时文件错误）；portable exe 也需先复制到本机磁盘再运行。
 
 ## 立即查看
 
@@ -53,12 +52,13 @@
     ```
     或 `node scripts/start-campus.mjs --open`（默认用真实 Chrome 应用窗口打开；本地数据在 `%LOCALAPPDATA%\Muse-Creative-Campus\dev`）。
   - 内容大厅写入令牌保存在本地 `%LOCALAPPDATA%\Muse-Creative-Campus\dev\tokens.json`（`campusAdmin`），不要发到聊天/日志。
-- **桌面端账号中心**：运行 `app/src-tauri/target/release/muse-creative-campus.exe`（全新空账号库）。
+- **桌面端（Electron/Chromium）**：运行本机 `C:\Users\48699\AppData\Local\Programs\MuseCreativeCampus\Muse Creative Campus.exe`（或桌面快捷方式「Muse Creative Campus」）；主窗口即 3D 园区，顶栏「账号管理」管理 Muse 账号。
 - 静态只读样板间单独运行：`node campus/frontend/serve.mjs` → `http://127.0.0.1:47960/`（无后端，面板显示离线说明）。
 
 ## 目录
 
-- `app/`：Tauri 桌面端（React/Vite + Rust）。
+- `desktop/`：Electron 桌面端（主入口）：主进程 / 账号管理窗口 / preload / 测试。
+- `app/`：旧 Tauri 桌面端（历史参考）。
 - `src/`：原有本地 Node 控制面与账号/任务核心（待继续接入新软件）。
 - `public/`：3D 资源（离线 Three.js、家具/人物资产与许可证）。
 - `campus/frontend/`：3D 样板工作室前端。
