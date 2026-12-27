@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>账号管理 · Muse Creative Campus</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: #0f1720;
+      color: #e6edf5;
+      font: 14px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 20px;
+      border-bottom: 1px solid rgba(255, 255, 255, .08);
+      background: #121c27;
+    }
+    header h1 { margin: 0; font-size: 16px; letter-spacing: .01em; }
+    header .spacer { flex: 1; }
+    header small { color: #7f93a8; }
+    button {
+      font: inherit;
+      cursor: pointer;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, .14);
+      background: #1a2733;
+      color: #e6edf5;
+      padding: 6px 12px;
+    }
+    button:hover { background: #223342; }
+    button:disabled { opacity: .5; cursor: default; }
+    button.primary { background: #1f8a74; border-color: #27a48a; color: #fff; font-weight: 600; }
+    button.primary:hover { background: #25a086; }
+    button.danger { border-color: rgba(224, 92, 92, .5); color: #ffb3b3; background: transparent; }
+    button.danger:hover { background: rgba(224, 92, 92, .15); }
+    main { flex: 1; overflow: auto; padding: 18px 20px 26px; }
+    .add-row { display: flex; gap: 8px; margin-bottom: 8px; }
+    .add-row input {
+      flex: 1;
+      min-width: 0;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, .14);
+      background: #0b131b;
+      color: #e6edf5;
+      font: inherit;
+    }
+    .add-row input:focus { outline: 2px solid rgba(39, 164, 138, .5); outline-offset: 1px; }
+    .hint { color: #8da2b6; font-size: 12.5px; margin: 0 0 16px; }
+    .list { display: grid; gap: 10px; }
+    .card {
+      border: 1px solid rgba(255, 255, 255, .09);
+      background: #131e29;
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: grid;
+      gap: 8px;
+    }
+    .card .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .card .alias { font-weight: 600; font-size: 15px; }
+    .card .meta { color: #7f93a8; font-size: 12px; }
+    .card .uuid-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .card code {
+      font: 12px/1.4 ui-monospace, Consolas, monospace;
+      color: #a9c3d8;
+      background: #0b131b;
+      border: 1px solid rgba(255, 255, 255, .08);
+      border-radius: 6px;
+      padding: 3px 7px;
+      user-select: all;
+    }
+    .card .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+    .card .rename-row { display: flex; gap: 8px; }
+    .card .rename-row input {
+      flex: 1;
+      min-width: 0;
+      padding: 6px 9px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, .16);
+      background: #0b131b;
+      color: #e6edf5;
+      font: inherit;
+    }
+    .empty {
+      border: 1px dashed rgba(255, 255, 255, .14);
+      border-radius: 12px;
+      padding: 28px 18px;
+      text-align: center;
+      color: #8da2b6;
+    }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      background: #1b2a37;
+      border: 1px solid rgba(255, 255, 255, .14);
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 13px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .18s ease;
+      max-width: 84vw;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Muse 账号管理</h1>
+    <small>每个账号使用独立的 Chromium 会话</small>
+    <div class="spacer"></div>
+    <button id="open-campus" type="button">打开 3D 园区</button>
+  </header>
+  <main>
+    <div class="add-row">
+      <input id="new-alias" type="text" maxlength="60" placeholder="账号名称，例如 muse7-TechCircuit" autocomplete="off" />
+      <button id="add-account" class="primary" type="button">＋ 新增并登录 Muse</button>
+    </div>
+    <p class="hint">新增后会在新窗口打开 muse.ai，请在该窗口登录。账号 UUID 用于园区成员绑定（组织页登记成员时填这个 UUID）；在园区里点成员「对话」就会打开这里对应账号的云端对话页。</p>
+    <div id="list" class="list"></div>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="accounts.js"></script>
+</body>
+</html>

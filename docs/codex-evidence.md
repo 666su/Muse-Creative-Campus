@@ -83,3 +83,22 @@
 - **改动文件**：`src/office-collaboration.js`、`campus/backend/src/office.js`、`campus/backend/src/app.js`、`campus/frontend/campus-overview.js`、`campus/frontend/campus-overview.css`、`app/src/extensions/local/index.ts`、`app/src/office-campus-chat-bridge.ts`、`app/src/office-native-panel.ts`、`campus/frontend/test/embed-harness.html`、`campus/frontend/test/campus-walkthrough.mjs`、`campus/backend/test/office-cloud-chat.test.js`、`app/tests/office-campus-chat-bridge.test.mjs`、`campus/frontend/test/campus-overview.test.mjs`、`docs/云端Muse对话跳转交付-2026-12-27.md`；重新构建 `app/dist` 与 `app/src-tauri/target/release/muse-creative-campus.exe`。
 - **怎么验证的**：`campus/backend` 5 文件全套 **21/21**（新增 `office-cloud-chat.test.js` 2/2）；`app/tests` **22/22**（新增云端打开 opened/failed/open_unsupported）；`cd app && npx tsc --noEmit` 通过、`npm run build` 通过、`cargo +stable-x86_64-pc-windows-msvc build --release` 通过（exe 22:08）；前端单测 `campus-overview` 8/8、`campus-overview-boot` 1/1、meeting-room 5/5 + 5/5、office-entry 2/2 + 3/3、muse-model 4/4；根套件 **41/41**；真实无头 Chrome 走查 `campus/frontend/test/campus-walkthrough.mjs all` **64/64 全部通过**（含 iframe postMessage 精确账号 + 独立浏览器桌面桥 opened / offline 提示）。
 - **未验证（不写成已通过）**：真实 Muse 账号在重建桌面端里的实际切号显示（本机新桌面端 `accounts.db` 0 个账号，旧叠号数据未触碰）；需要用户登录真实账号后点一次确认。
+
+## 2026-12-27 · 桌面端改用 Electron（Chromium 内核）大改造 + 精简界面
+
+- **完成者**：DSH（DeepSeek Harness），按用户明确要求「直接选 B，大改造」「没用的地方都删掉，只保留必要的东西」实现。
+- **做了什么**：
+  - 新增 Electron 45（Chromium 156 / Node 24.24）桌面端主进程 `desktop/main.mjs`：主窗口直接打开本地 3D 园区（主进程内启动 `campus/backend` `createServer` + `campus/host` `createCampusHost`，端口从 47961/47962 起找空闲；首次自动 seed 100 位合成演示成员；`preload-campus.cjs` 暴露 `window.campusDesktop`，仅对本地园区 origin 暴露，自动以 owner 验证操作者）。
+  - 新账号管理窗口 `desktop/accounts.html/js` + `preload-accounts.cjs`：新增 / 重命名 / 删除 / 打开云端对话页；每个 Muse 账号生成稳定 UUID（`desktop/accounts-store.mjs`，`accounts.json` 持久化），使用独立 Chromium 会话分区 `persist:muse-<uuid>` 打开 `https://muse.ai/` 登录/对话窗口，UA 去掉 `Electron/…` 与 `muse-creative-campus/…`；删除时确认并清本机分区数据。
+  - 园区总景接入桌面端：`campus/frontend/campus-overview.js` 新增 `window.campusDesktop.openCloudChat({providerId, accountUuid})` 优先路径（独立 Chromium 窗口打开/聚焦该账号 muse.ai；本机无该账号给出明确提示），顶栏新增仅桌面端可见的「账号管理」按钮，`org-preview.js` 在桌面端自动带入管理员令牌；`campus-overview.html` 新增按钮；`campus/host/server.mjs` 导出 `createCampusHost()` 供 Electron 进程内复用（CLI 行为不变）。
+  - 移除/不再迁移叠号旧 UI 与功能（通讯录 / 代理池 / 笔记本 / 特别感谢 / 命令 / 登录 / 更新 / 团队分组 / 图标栏等）；新主窗口只有 3D 园区，账号窗口只有账号管理。
+  - 修正上一轮 Tauri 构建失误的说明：`cargo build --release` 未启用 `tauri/custom-protocol` 会加载 `devUrl`（localhost:1420）导致「localhost 拒绝连接」；已改用 `tauri build --no-bundle` 重建并验证 `http://tauri.localhost/` 加载嵌入前端，AGENTS.md 补充构建注意（旧 Tauri 端现为历史参考）。
+  - 本机安装：`npm run build:desktop` 生成 `dist-desktop/`（win-unpacked + portable；NSIS setup 构建在 aDrive 盘失败已删除）；把 win-unpacked 复制到 `C:\Users\48699\AppData\Local\Programs\MuseCreativeCampus\` 并创建桌面快捷方式「Muse Creative Campus」。
+- **改动文件**：`desktop/main.mjs`（重写）、`desktop/accounts-store.mjs`、`desktop/accounts.html`、`desktop/accounts.js`、`desktop/preload-campus.cjs`、`desktop/preload-accounts.cjs`、`desktop/tests/accounts-store.test.mjs`、`desktop/tests/electron-walkthrough.mjs`、`campus/frontend/campus-overview.js`、`campus/frontend/campus-overview.html`、`campus/frontend/org-preview.js`、`campus/host/server.mjs`、`package.json`、`AGENTS.md`、`README.md`、`dist-desktop/README.txt`。
+- **怎么验证的**：
+  - `node --check` 全部新改文件通过；`node --test desktop/tests/accounts-store.test.mjs` **2/2** 通过。
+  - 前端单测 `campus-overview.test.mjs` 8/8、`campus-overview-boot.test.mjs` 1/1 通过（改动后复跑 0 fail）。
+  - 真实 Electron 应用（Chromium 156）通过 CDP 走查 `desktop/tests/electron-walkthrough.mjs` **17/17 全部通过**（开发态本机盘副本 + electron-builder portable 包各跑一次均 17/17）：主窗口 = `campus-overview.html`、UA 为 Chrome/156（非 WebView2）、100 位合成成员就绪、`window.campusDesktop.isDesktop=true`、自动 owner、主窗口无叠号旧 UI 文案（通讯录/代理池/笔记本/特别感谢/更新 均不存在）、账号管理窗口打开、新建 2 个账号各自打开 muse.ai 窗口、云端窗口 UA 无 Electron token、两个账号分区 Cookie 隔离（账号 1 写入探针 Cookie 在账号 2 不存在）、园区成员绑定账号 UUID 后点「打开云端 Muse 对话页」打开对应账号窗口（面板提示「已在桌面端打开该成员的云端 Muse 对话页（E2E 测试 Muse 1）」）、不重复开窗、未绑定本机账号的合成成员得到明确提示。
+  - 打包产物验证：`dist-desktop/win-unpacked` 复制到本机盘运行加载园区成功；portable 包复制到本机盘运行加载园区成功并 17/17 通过。
+- **未验证 / 已知边界（不写成已通过）**：真实 Muse 账号的登录/登录态不是自动完成（用户需在账号窗口里自行用 Muse 登录；未做真实账号登录 E2E）；NSIS 安装包构建未成功（win-unpacked 已可用）；Electron 从本机 aDrive（D:）盘直接运行会崩溃（0xc0000005）/ NSIS 报临时文件错误，需本机盘运行或安装；旧 Tauri 端不再维护。
+- **相关文档**：`docs/Electron桌面端改造交付-2026-12-27.md`。
