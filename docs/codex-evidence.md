@@ -339,3 +339,11 @@
 - **自动化单测复跑（DSH 自测，全部通过）**：
   - `node campus/frontend/test/campus-floors.test.mjs` **4/4**；`campus-overview.test.mjs` **9/9**（新增 hover-only 源码断言、无 `zoomedIn/alwaysVisible`、`pointerleave`/`lostpointercapture`/`wheel`、`#labels` 与 `.member-label` `pointer-events:none`）；`campus-overview-boot.test.mjs` **1/1**（新增：默认 0、4 次放大 0、选中 0、真实 hover 1、移开 0、wheel 0、pointerleave 0、点击 0、触屏 0、人才市场默认/放大/悬停 1/移开 0）；`office-entry.test.mjs` **3/3**；`office-entry-boot.test.mjs` **6/6**；`tests/office-scheduler.test.js` **21/21**；改动 JS / 测试全部 `node --check` 通过。
 - **未验证 / 已知边界（不写成已通过）**：悬停 / 移开 / 触屏 / 滚轮 / 滚动 / 失焦用真实页面派发事件验证，未以真实 OS 鼠标移动逐个悬停；返回工作室用浏览器返回路径实测，`pagehide` / bfcache 清空由代码与 listener 覆盖但未单独做 bfcache 深度验证；未操作正式 Electron 47964 与真实账号，未打包 / 发布；Codex 需在正常浏览器原页 reload 做最终独立复验。
+
+## 2026-12-28 · 重新打包 app.asar 部署到项目 local 运行时（纯悬停标签/代理修复生效）
+
+- **完成者**：DSH（DeepSeek Harness）排查与自测；Codex 独立验收待执行。
+- **做了什么**：用户截图显示运行中的 3D 总景仍出现批量成员标签。排查确认项目 `local/MuseCreativeCampus/resources/app.asar` 仍是 08:45 的候选包（sha256 前缀 `31ba0920`），早于 09:30 后的「纯悬停标签」与「代理地址导入」修复，运行版当然没有这些改动。按当前源码 + `package.json` `build.files` 排除规则重新生成 app.asar（sha256 前缀 `69308653`，155 项，不含 tests/preview），旧包备份到 `local/MuseCreativeCampusUpgradeBackup/20261228-1044-hover-fix/`，替换项目运行时并同步到本机启动缓存 `%LOCALAPPDATA%\MuseCreativeCampus\runtime`，随后经 `start-muse-campus.cmd` 重启应用。
+- **改动文件**：`docs/codex-evidence.md`；本机运行时 `local/MuseCreativeCampus/resources/app.asar`（gitignore，未入库；因 aDrive 无法直接运行 Electron，运行时由项目内 `local/` 镜像到本机缓存后启动）。
+- **怎么验证的**：真实 Electron 45 窗口 + 临时 CDP 端口 + 隔离 userData：默认 `.member-label.is-visible` **0**（hover=null）；连点 4 次放大 **0**；点击成员后已选中但标签 **0**；鼠标 `pointermove` 悬停候选成员 **1** 且 hover 正对该成员；移开 **0**、滚轮缩放 **0**、`pointerleave` **0**。部署后重新启动的进程 4 个在运行。
+- **未验证 / 已知边界**：未重跑完整 Electron E2E 套件；未重建 `dist-desktop/` 安装包；未触碰真实账号/登录态。
