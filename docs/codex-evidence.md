@@ -347,3 +347,11 @@
 - **改动文件**：`docs/codex-evidence.md`；本机运行时 `local/MuseCreativeCampus/resources/app.asar`（gitignore，未入库；因 aDrive 无法直接运行 Electron，运行时由项目内 `local/` 镜像到本机缓存后启动）。
 - **怎么验证的**：真实 Electron 45 窗口 + 临时 CDP 端口 + 隔离 userData：默认 `.member-label.is-visible` **0**（hover=null）；连点 4 次放大 **0**；点击成员后已选中但标签 **0**；鼠标 `pointermove` 悬停候选成员 **1** 且 hover 正对该成员；移开 **0**、滚轮缩放 **0**、`pointerleave` **0**。部署后重新启动的进程 4 个在运行。
 - **未验证 / 已知边界**：未重跑完整 Electron E2E 套件；未重建 `dist-desktop/` 安装包；未触碰真实账号/登录态。
+
+## 2026-12-28 · 从旧叠号迁移 Muse 账号名称/固定节点/时区/环境（不含登录态）
+
+- **完成者**：DSH（DeepSeek Harness）实现、迁移与自测；Codex 独立验收待执行。
+- **做了什么**：只读打开旧叠号 SQLite（`%APPDATA%\com.ldjx.accountmanager\accounts.db`），把其中 20 个 Muse 账号的名称（alias，按原样）、旧 UUID、创建时间、固定代理节点（HTTP 主机/端口 + Basic 认证）、时区（America/New_York）迁移到新桌面端 `local/userdata/muse-creative-campus/accounts.json`；浏览器环境按账号 UUID 用现有 `normalizeStoredBrowser` 自动派生（语言 auto → en-US、稳定屏幕/CPU/内存；沿用旧 FNV-1a `muse:<uuid>` 派生，未伪造新值）。代理凭据通过 Electron `safeStorage`（Windows DPAPI）加密写入 `account-proxy-secrets.json`，`accounts.json` 只写非机密元数据。**未迁移** Cookie/profile/登录态；2 个 Hark 账号新端暂不支持、未迁移；新端原有 2 个「Muse 账号 1/2」保留未删。
+- **改动文件**：本机 `local/userdata/muse-creative-campus/accounts.json`、`account-proxy-secrets.json`（均 gitignore）；备份与迁移摘要 `local/MuseCreativeCampusUpgradeBackup/20261228-3222-account-migration/`；`docs/codex-evidence.md`。临时 Electron 迁移助手（仅使用期间存在，已删除）。
+- **怎么验证的**：迁移助手逐一重读新端 `AccountStore` 与 `ProxySecretStore`：22 个账号总数（2 原有 + 20 迁入）、id/alias/timezone/network 各 20/20 一致、20 条凭据解密后与叠号库逐一相等、`accounts.json` 含明文凭据检查为 false。真实 Electron 隔离启动打开账号管理窗口，DOM 卡片计数 22；20 个迁入账号卡片显示「固定节点 http://固定节点（已脱敏）:<端口> · 时区 America/New_York · 语言 en-US · 分辨率」等。迁移后经启动器重启应用（4 个进程在运行）。
+- **未验证 / 已知边界**：未打开任何迁移账号的云端窗口/未触发真实 muse.ai 登录或代理连接（登录态由用户自行完成）；未迁移旧叠号的登录 Cookie、分组、Hark 账号、聊天记录或其他 provider 配置。
