@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from '../campus/backend/src/app.js';
 import { createCampusHost } from '../campus/host/server.mjs';
 import { inspectDemoDatabase, seedDemoDatabase } from '../scripts/seed-campus-org-demo.mjs';
+import { resolveRemoteCampusConfig } from './remote-campus.mjs';
 import { AccountStore, normalizeAccountId } from './accounts-store.mjs';
 import { DESKTOP_ACCOUNT_STATION_URL } from './station-endpoint.mjs';
 import { attachMinimizeToTray, createTrayController } from './tray.mjs';
@@ -326,6 +327,26 @@ async function startCampusChain() {
     }
   }
   adminToken = readOrCreateAdminToken(userData);
+  const remoteConfig = resolveRemoteCampusConfig(process.env);
+  if (remoteConfig) {
+    // Remote authority mode: no local campus backend, no local OfficeScheduler
+    // and no second office.sqlite3 writer. The VPS owner token stays in the
+    // main process; the renderer only sees the local desktop operator token,
+    // which the loopback host swaps server-side when proxying.
+    hostServer = createCampusHost({
+      frontendDir: path.join(APP_ROOT, 'campus', 'frontend'),
+      publicDir: path.join(APP_ROOT, 'public'),
+      backendUrl: remoteConfig.backendUrl,
+      backendToken: remoteConfig.ownerToken,
+      localOperatorToken: adminToken,
+      stationUrl: DESKTOP_ACCOUNT_STATION_URL,
+      remoteAuthority: true,
+    });
+    const remoteHostPort = await listenFirstFree(hostServer, 47962);
+    campusHostOrigin = `http://127.0.0.1:${remoteHostPort}`;
+    console.log(`[desktop] campus host: ${campusHostOrigin} (remote authority: ${remoteConfig.backendOrigin})`);
+    return;
+  }
   backendServer = createServer({
     adminToken,
     dataDir: dataRoot,

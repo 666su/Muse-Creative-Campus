@@ -72,26 +72,105 @@ async function proxyJson(res, target, { method = "GET", headers = {}, body, time
   }
 }
 
+function isLoopbackAddress(address) {
+  return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(String(address || ""));
+}
+
+/**
+ * Only a real local browser/desktop request to the valid loopback Host may
+ * receive server-side owner auth injection or the local-operator token swap.
+ * This blocks external pages from borrowing the loopback host via DNS
+ * rebinding, cross-site GETs, image/form navigations or cross-site writes.
+ */
+function isTrustedLocalRequest(req) {
+  if (!isLoopbackAddress(req.socket?.remoteAddress)) return false;
+  const hostHeader = String(req.headers.host || "").trim();
+  if (!hostHeader) return false;
+  let hostUrl;
+  try { hostUrl = new URL(`http://${hostHeader}`); } catch { return false; }
+  if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(hostUrl.hostname)) return false;
+  if (hostUrl.username || hostUrl.password || hostUrl.pathname !== "/" || hostUrl.search || hostUrl.hash) return false;
+  const localPort = Number(req.socket?.localPort);
+  const hostPort = hostUrl.port ? Number(hostUrl.port) : 80;
+  if (Number.isInteger(localPort) && localPort > 0 && hostPort !== localPort) return false;
+  const origin = req.headers.origin;
+  if (origin) {
+    let originUrl;
+    try { originUrl = new URL(String(origin)); } catch { return false; }
+    if (originUrl.origin !== hostUrl.origin) return false;
+  }
+  const referer = req.headers.referer;
+  if (referer) {
+    let refererUrl;
+    try { refererUrl = new URL(String(referer)); } catch { return false; }
+    if (refererUrl.origin !== hostUrl.origin) return false;
+  }
+  const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+  if (fetchSite && !["same-origin", "none"].includes(fetchSite)) return false;
+  return true;
+}
+
 /**
  * Create the loopback campus host server (not yet listening).
  * Options: frontendDir, publicDir, backendUrl, stationUrl.
+ * Optional remote-authority auth bridge: when backendToken and
+ * localOperatorToken are both set, a renderer request carrying the local
+ * desktop operator token is forwarded with the server-side backend token.
+ * The backend owner token is never returned to the renderer.
  */
 export function createCampusHost({
   frontendDir = defaultFrontendDir,
   publicDir = defaultPublicDir,
   backendUrl = defaultBackendUrl,
   stationUrl = defaultStationUrl,
+  backendToken = "",
+  localOperatorToken = "",
+  remoteAuthority = false,
 } = {}) {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
     const pathname = url.pathname;
     const method = req.method || "GET";
     try {
+      if (remoteAuthority && pathname.startsWith("/api/campus/") && !pathname.startsWith("/api/campus/org/")) {
+        if (pathname === "/api/campus/account-station") {
+          if (method !== "GET" && method !== "HEAD") {
+            res.writeHead(405, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+            res.end(JSON.stringify({ error: "method not allowed" }));
+            return;
+          }
+          // Shared account station stays a local desktop adapter in remote mode.
+          await proxyJson(res, stationUrl.replace(/\/+$/, "") + "/api/status", { method });
+          return;
+        }
+        res.writeHead(503, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        });
+        res.end(JSON.stringify({
+          error: "remote_campus_route_unavailable",
+          detail: "Remote office-authority mode only exposes /api/campus/org/* on the remote root server; content hall, Muse work status and other non-org campus APIs are not available. Shared account station remains local.",
+        }));
+        return;
+      }
       if (pathname.startsWith("/api/campus/") || pathname.startsWith("/api/office/")) {
         if (!["GET", "POST", "PATCH", "PUT", "DELETE", "HEAD"].includes(method)) { res.writeHead(405); res.end(); return; }
         const headers = {};
         for (const name of ["content-type", "authorization", "accept", "idempotency-key", "x-muse-id", "x-campus-actor"]) {
           if (req.headers[name]) headers[name] = req.headers[name];
+        }
+        const isOrgPath = pathname.startsWith("/api/campus/org/");
+        if (backendToken && isOrgPath && isTrustedLocalRequest(req)) {
+          if (!headers.authorization && (method === "GET" || method === "HEAD")) {
+            // Read-only organization projection: the loopback host authenticates
+            // server-side so the renderer never receives the remote owner token.
+            headers.authorization = `Bearer ${backendToken}`;
+          } else if (localOperatorToken && headers.authorization === `Bearer ${localOperatorToken}`) {
+            // Desktop operator credential: swap the local-only token for the
+            // server-side remote owner token only for the new org routes.
+            headers.authorization = `Bearer ${backendToken}`;
+          }
         }
         let body;
         if (!["GET", "HEAD"].includes(method)) {

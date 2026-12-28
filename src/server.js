@@ -9,6 +9,8 @@ import { claimVaultKeyFile, releaseVaultKeyFile } from './vault.js';
 import { TaskEngine } from './task-engine.js';
 import { OfficeScheduler } from './office-scheduler.js';
 import { createOfficeRoutes } from './office-routes.js';
+import { createOfficeAdapter } from '../campus/backend/src/office.js';
+import { createOfficeOrgRoutes } from './office-org-routes.js';
 import { PLATFORMS } from './platforms.js';
 import {
   listAccounts, getAccount, createAccount, updateAccount, deleteAccount,
@@ -118,9 +120,13 @@ export async function createApp(options = {}) {
   office.start();
 
   const officeRoutes = createOfficeRoutes(office);
+  const officeSource = options.officeSource || process.env.CAMPUS_ORG_SOURCE || 'unconfigured';
+  const officeAdapter = createOfficeAdapter({ office, dataKind: officeSource });
+  const officeOrgRoutes = createOfficeOrgRoutes(officeAdapter);
 
   const api = {
     ...officeRoutes,
+    ...officeOrgRoutes,
     // ---- health / meta ----
     'GET /api/health': async () => ({
       ok: true, name: 'multi-agent-command-center', version: '0.1.0', time: now(),
@@ -392,6 +398,29 @@ export async function createApp(options = {}) {
         // Worker bearer tokens are independently scoped. They never authorize legacy or owner APIs.
         const workerRoute = pathname.startsWith('/api/office/worker/');
         if (pathname.startsWith('/api/office/') && !token) return sendJson(res, 503, { error: 'office requires MCC_TOKEN configuration' });
+        if (pathname.startsWith('/api/campus/org/')) {
+          if (!token) return sendJson(res, 503, { error: 'office requires MCC_TOKEN configuration' });
+          const route = matchRoute(method, pathname);
+          if (!route) return sendJson(res, 404, { error: 'not found' });
+          let actor = null;
+          let owner = false;
+          // Organization reads are NOT public on the root/VPS server: the
+          // directory exposes real member names, org structure and desk
+          // locations. Authenticate with the owner token or a Worker Token,
+          // or let the trusted loopback host inject auth server-side.
+          const header = req.headers.authorization || '';
+          if (header === `Bearer ${token}`) {
+            actor = 'owner';
+            owner = true;
+          } else if (header.startsWith('Bearer ')) {
+            try { actor = office.authenticate(header); } catch { actor = null; }
+          }
+          if (!actor) return sendJson(res, 401, { error: 'unauthorized' });
+          const body = ['POST', 'PUT', 'PATCH'].includes(method) ? await readBody(req) : {};
+          const query = Object.fromEntries(url.searchParams.entries());
+          const result = await route.handler({ params: route.params, query, body, req, actor, owner });
+          return sendJson(res, 200, result ?? { ok: true });
+        }
         const actor = workerRoute ? office.authenticate(req.headers.authorization) : null;
         if (!workerRoute && !authorized(req, url)) return sendJson(res, 401, { error: 'unauthorized' });
         const route = matchRoute(method, pathname);
