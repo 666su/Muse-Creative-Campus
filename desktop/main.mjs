@@ -16,7 +16,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createServer } from '../campus/backend/src/app.js';
 import { createCampusHost } from '../campus/host/server.mjs';
-import { seedDemoDatabase } from '../scripts/seed-campus-org-demo.mjs';
+import { inspectDemoDatabase, seedDemoDatabase } from '../scripts/seed-campus-org-demo.mjs';
 import { AccountStore, normalizeAccountId } from './accounts-store.mjs';
 import { DESKTOP_ACCOUNT_STATION_URL } from './station-endpoint.mjs';
 import {
@@ -307,11 +307,20 @@ async function startCampusChain() {
   const dataRoot = path.join(userData, 'campus-data');
   fs.mkdirSync(dataRoot, { recursive: true });
   const officeDb = path.join(dataRoot, 'campus', 'office.sqlite3');
+  let officeSource = 'unconfigured';
   if (!fs.existsSync(officeDb)) {
     try {
       seedDemoDatabase({ dbPath: officeDb, total: 100 });
+      officeSource = 'demo';
     } catch (error) {
       console.error('[desktop] demo seed failed:', error?.message || error);
+      officeSource = 'unconfigured';
+    }
+  } else {
+    try {
+      officeSource = inspectDemoDatabase(officeDb).demo ? 'demo' : 'real';
+    } catch {
+      officeSource = 'unconfigured';
     }
   }
   adminToken = readOrCreateAdminToken(userData);
@@ -319,7 +328,7 @@ async function startCampusChain() {
     adminToken,
     dataDir: dataRoot,
     officeDbPath: officeDb,
-    officeSource: 'demo',
+    officeSource,
     accountStationUrl: DESKTOP_ACCOUNT_STATION_URL,
     stationCacheMs: 0,
     env: {},
