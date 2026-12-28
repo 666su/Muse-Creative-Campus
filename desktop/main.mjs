@@ -55,7 +55,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const electron = require('electron');
-const { app, BrowserWindow, Menu, dialog, ipcMain, net, session, shell, safeStorage } = electron;
+const { app, BrowserWindow, Menu, dialog, ipcMain, net, session, shell, safeStorage, webContents } = electron;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..');
 const CLOUD_URL = resolveCloudUrl(process.env.MUSE_CAMPUS_CLOUD_URL || CLOUD_URL_DEFAULT);
@@ -134,6 +134,8 @@ let accountsWindow = null;
 let settingsWindow = null;
 const cloudWindows = new Map(); // accountId -> BrowserWindow
 const cloudWindowSignatures = new Map(); // accountId -> applied env signature
+const webContentsAccount = new Map(); // webContents.id -> accountId (cloud windows + popups)
+const pendingPromptsByAccount = new Map(); // accountId -> { prompts, updatedAt, senderId }
 const accountErrors = new Map(); // accountId -> last actionable load/setup error
 const proxyAuthBySession = new WeakMap(); // Session -> fixed-node credentials
 const sessionEnvBySession = new WeakMap(); // Session -> non-secret applied env
@@ -174,6 +176,76 @@ function broadcastAutoApproveSetting() {
       if (win && !win.isDestroyed()) win.webContents.send('muse:auto-approve', appSettings.museAutoApprove === true);
     } catch { /* ignore */ }
   }
+}
+
+// ---- pending Muse prompts (choices / approvals) from cloud windows --------
+
+function normalizePromptsPayload(raw) {
+  const list = Array.isArray(raw?.prompts) ? raw.prompts.slice(0, 12) : [];
+  const clean = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const id = typeof item.id === 'string' ? item.id.slice(0, 80) : '';
+    const type = item.type === 'approval' ? 'approval' : 'choice';
+    const title = typeof item.title === 'string' ? item.title.slice(0, 300) : '';
+    const options = Array.isArray(item.options)
+      ? item.options.slice(0, 10)
+        .map((option) => ({ label: typeof option?.label === 'string' ? option.label.slice(0, 400) : '' }))
+        .filter((option) => option.label)
+      : [];
+    if (!id || !options.length) continue;
+    clean.push({ id, type, title, options });
+  }
+  return clean;
+}
+
+function buildPendingPromptList() {
+  const accounts = accountsStore ? accountsStore.list() : [];
+  const byId = new Map(accounts.map((account) => [account.id, account]));
+  const out = [];
+  for (const [accountId, entry] of pendingPromptsByAccount) {
+    const account = byId.get(accountId);
+    if (!account) continue;
+    const win = cloudWindows.get(accountId);
+    out.push({
+      accountId,
+      alias: account.alias,
+      providerId: account.providerId,
+      prompts: entry.prompts,
+      updatedAt: entry.updatedAt,
+      windowOpen: Boolean(win && !win.isDestroyed()),
+    });
+  }
+  out.sort((a, b) => b.updatedAt - a.updatedAt);
+  return out;
+}
+
+function notifyPromptsChanged() {
+  const list = buildPendingPromptList();
+  for (const target of [mainWindow, accountsWindow]) {
+    try {
+      if (target && !target.isDestroyed()) target.webContents.send('prompts:changed', list);
+    } catch { /* ignore */ }
+  }
+}
+
+function trackCloudWebContents(wc, accountId) {
+  if (!wc || !accountId) return;
+  webContentsAccount.set(wc.id, accountId);
+  wc.once('destroyed', () => {
+    webContentsAccount.delete(wc.id);
+    const entry = pendingPromptsByAccount.get(accountId);
+    if (entry && entry.senderId === wc.id) {
+      pendingPromptsByAccount.delete(accountId);
+      notifyPromptsChanged();
+    }
+  });
+}
+
+function clearAccountPrompts(accountId) {
+  if (!pendingPromptsByAccount.has(accountId)) return;
+  pendingPromptsByAccount.delete(accountId);
+  notifyPromptsChanged();
 }
 
 function openExternalUrl(url) {
@@ -827,6 +899,7 @@ function popupWebPreferences(partition, preloadArgs) {
 }
 
 function configureAccountPopup(child, { account, env, network, node, partition, preloadArgs }) {
+  trackCloudWebContents(child.webContents, account.id);
   try {
     child.webContents.setUserAgent(env.userAgent);
   } catch { /* session UA already applies */ }
@@ -892,6 +965,7 @@ async function openAccountWindowLocked(account) {
   });
   cloudWindows.set(account.id, win);
   cloudWindowSignatures.set(account.id, signature);
+  trackCloudWebContents(win.webContents, account.id);
   try {
     win.webContents.setUserAgent(env.userAgent);
   } catch { /* session UA already applies */ }
@@ -900,6 +974,7 @@ async function openAccountWindowLocked(account) {
     if (cloudWindows.get(account.id) === win) {
       cloudWindows.delete(account.id);
       cloudWindowSignatures.delete(account.id);
+      clearAccountPrompts(account.id);
     }
   });
   attachAccountLoadErrorHandler(win.webContents, { account, network, node });
@@ -1243,6 +1318,64 @@ function registerIpc() {
     } catch (error) {
       return { ok: false, error: sanitizeErrorText(error?.message || error) };
     }
+  });
+
+  // Pending Muse prompts (choices / approvals) reported by cloud-window preloads
+  ipcMain.on('muse:prompts-state', (event, payload) => {
+    const accountId = webContentsAccount.get(event.sender?.id);
+    if (!accountId) return;
+    const prompts = normalizePromptsPayload(payload);
+    if (prompts.length) {
+      pendingPromptsByAccount.set(accountId, {
+        prompts,
+        updatedAt: Date.now(),
+        senderId: event.sender.id,
+      });
+    } else {
+      pendingPromptsByAccount.delete(accountId);
+    }
+    notifyPromptsChanged();
+  });
+  ipcMain.handle('prompts:list', () => buildPendingPromptList());
+  ipcMain.handle('prompts:choose', async (_event, payload) => {
+    try {
+      const accountId = normalizeAccountId(payload?.accountId);
+      if (!accountId) return { ok: false, error: '账号标识无效。' };
+      const entry = pendingPromptsByAccount.get(accountId);
+      if (!entry) return { ok: false, error: '该账号当前没有待处理的提示。' };
+      const promptId = String(payload?.promptId || '');
+      const prompt = entry.prompts.find((item) => item.id === promptId);
+      if (!prompt) return { ok: false, error: '这个提示已经失效，请刷新后重试。' };
+      const optionIndex = Number(payload?.optionIndex);
+      if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= prompt.options.length) {
+        return { ok: false, error: '选项无效。' };
+      }
+      let wc = null;
+      try {
+        wc = webContents.fromId(entry.senderId);
+      } catch { /* ignore */ }
+      if (!wc || wc.isDestroyed()) {
+        const win = cloudWindows.get(accountId);
+        wc = win && !win.isDestroyed() ? win.webContents : null;
+      }
+      if (!wc) return { ok: false, error: '该账号的 Muse 窗口未打开。' };
+      const script = `(() => {
+        const bridge = window.__museCampusPromptBridge;
+        if (!bridge || typeof bridge.choose !== 'function') return { ok: false, error: '页面桥不可用（可能不是 Muse 页面）。' };
+        return bridge.choose(${JSON.stringify(promptId)}, ${optionIndex});
+      })()`;
+      const result = await wc.executeJavaScript(script);
+      return result && typeof result === 'object' ? result : { ok: false, error: '页面没有返回结果。' };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('prompts:focus', async (_event, accountId) => {
+    const id = normalizeAccountId(accountId);
+    const account = id && accountsStore ? accountsStore.find(id) : null;
+    if (!account) return { ok: false, error: '账号不存在或已被删除。' };
+    const opened = await openAccountWindow(account);
+    return opened.ok ? { ok: true } : { ok: false, error: opened.error || '无法打开账号窗口' };
   });
 }
 

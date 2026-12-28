@@ -3003,10 +3003,40 @@ updateAutoRefreshButton();
 initCanvasEvents();
 initControls();
 
+function updatePendingPromptBanner(list) {
+  const items = Array.isArray(list) ? list.filter((item) => item && Array.isArray(item.prompts) && item.prompts.length) : [];
+  const total = items.reduce((sum, item) => sum + item.prompts.length, 0);
+  const link = document.getElementById('ov-prompts-link');
+  const count = document.getElementById('ov-prompts-count');
+  const banner = document.getElementById('ov-prompt-banner');
+  if (link) link.hidden = total === 0;
+  if (count) count.textContent = String(total);
+  if (!banner) return;
+  if (!total) {
+    banner.hidden = true;
+    banner.innerHTML = '';
+    return;
+  }
+  const names = items.slice(0, 4).map((item) => item.alias).join('、');
+  banner.hidden = false;
+  banner.innerHTML = `<strong>待你处理：</strong>${esc(names)}${items.length > 4 ? ` 等 ${items.length} 个账号` : ''} 有 ${total} 个选择/授权在等您 → <a href="/campus-prompts.html">查看并选择</a>`;
+}
+
 async function initElectronDesktop() {
   const desktop = electronDesktop();
   if (!desktop) return;
   document.body.dataset.desktop = 'electron';
+  if (typeof desktop.listPrompts === 'function') {
+    const refreshPrompts = async (list) => {
+      let data = list;
+      if (!Array.isArray(data)) {
+        try { data = await desktop.listPrompts(); } catch { data = []; }
+      }
+      updatePendingPromptBanner(data);
+    };
+    if (typeof desktop.onPromptsChanged === 'function') desktop.onPromptsChanged((list) => { void refreshPrompts(list); });
+    void refreshPrompts();
+  }
   const button = document.getElementById('ov-accounts-btn');
   if (button) {
     button.hidden = false;

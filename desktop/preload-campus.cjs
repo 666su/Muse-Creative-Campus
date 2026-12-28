@@ -55,5 +55,15 @@ if (trusted) {
     openAccountManager: () => ipcRenderer.invoke('campus:open-accounts'),
     openSettings: () => ipcRenderer.invoke('campus:open-settings'),
     operatorToken: () => ipcRenderer.invoke('campus:operator-token'),
+    listPrompts: () => ipcRenderer.invoke('prompts:list'),
+    choosePrompt: (payload) => ipcRenderer.invoke('prompts:choose', payload),
+    focusPromptAccount: (accountId) => ipcRenderer.invoke('prompts:focus', accountId),
+    onPromptsChanged: (callback) => {
+      const listener = (_event, list) => {
+        try { callback(list); } catch { /* ignore */ }
+      };
+      ipcRenderer.on('prompts:changed', listener);
+      return () => ipcRenderer.removeListener('prompts:changed', listener);
+    },
   });
 }
