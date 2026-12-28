@@ -164,7 +164,7 @@ test('test IPC is accounts-main-frame only, renderer cannot supply URLs, and pro
   assert.match(mainSource, /`muse-proxy-test-\$\{randomUUID\(\)\}`/);
   assert.match(mainSource, /redirect: 'manual'/);
   assert.match(mainSource, /isAllowedProxyTestUrl\(details\.url, endpoint\)/);
-  assert.match(mainSource, /buildSessionProxyConfig\(testNetwork, credentials\)/);
+  assert.match(mainSource, /buildSessionProxyConfig\(network, credentials\)/);
   assert.doesNotMatch(mainSource, /remote-debugging-port/);
   const handlerStart = mainSource.indexOf('async function handleProxyTestConnection');
   const handlerEnd = mainSource.indexOf('function attachAccountLoadErrorHandler');

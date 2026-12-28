@@ -63,7 +63,7 @@ track of which account is where. Muse Creative Campus puts all of it in one plac
 
 - **Main window is the 3D campus.** The main process starts the campus backend and same-origin host in-process,
   seeds 100 synthetic demo members on first run, and verifies the operator locally as owner — no token pasting.
-- **Account manager (Ctrl+2):** add a Muse account → generates an account UUID, creates an isolated Chromium session
+- **Account manager (Ctrl+2):** reorder the account list with ↑ up / ↓ down buttons (order persisted); add a Muse account → generates an account UUID, creates an isolated Chromium session
   partition `persist:muse-<uuid>`, and opens the muse.ai login window; also open cloud chat, rename, or delete
   (which clears the partition data and encrypted proxy credentials). The account UUID is used to bind a talent-pool
   member to a real account.
@@ -81,6 +81,9 @@ track of which account is where. Muse Creative Campus puts all of it in one plac
     credentials when testing or opening the account window and uses the fastest working protocol (cached 10 minutes per
     node + credentials). Schemeless pasted addresses default to `auto`; explicit URL schemes are kept.
   - The connection test timeout is 20 s so slow residential gateway nodes are not misreported as unreachable.
+  - Auto mode only considers protocols Electron/Chromium can actually use: HTTP, HTTPS proxies and no-auth SOCKS5.
+    Credentialed SOCKS5 is rejected because Chromium does not pass SOCKS5 usernames/passwords (`app.on('login')` is
+    never fired for it). Transient probe drops are retried once, and HTTP is used as a safe fallback if probing fails.
   - Chromium `fixed_servers` routing; a broken fixed node **never falls back to direct**.
   - Proxy credentials are encrypted via Electron `safeStorage` in `account-proxy-secrets.json`; accounts.json, IPC,
     UI and logs never contain or echo plaintext credentials.

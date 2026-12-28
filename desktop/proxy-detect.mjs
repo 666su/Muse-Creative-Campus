@@ -9,7 +9,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 
 export const AUTO_DETECT_PROTOCOLS = ['http', 'https', 'socks5'];
-export const DEFAULT_PROTOCOL_PROBE_TIMEOUT_MS = 8000;
+export const DEFAULT_PROTOCOL_PROBE_TIMEOUT_MS = 15000;
 // Re-check the fastest protocol at most this often per account/node/credentials.
 export const PROTOCOL_DETECTION_TTL_MS = 10 * 60 * 1000;
 
@@ -139,9 +139,11 @@ function probeSocks5({ host, port, credentials, targetHost, targetPort, timeoutM
     let socket = null;
     let stage = 'greeting';
     let buf = Buffer.alloc(0);
-    const username = String(credentials?.username || '');
-    const password = String(credentials?.password || '');
-    const hasAuth = Boolean(username || password);
+    // Chromium/Electron does not supply user/password for SOCKS5 proxies
+    // (app 'login' is not fired; verified: ERR_SOCKS_CONNECTION_FAILED), so
+    // an auth-required SOCKS5 endpoint can never be used by an account window.
+    // Only offer "no authentication" (0x00); auth-required proxies are
+    // rejected as not Electron-compatible instead of being wrongly selected.
     const finish = (ok, error) => {
       if (settled) return;
       settled = true;
@@ -153,14 +155,10 @@ function probeSocks5({ host, port, credentials, targetHost, targetPort, timeoutM
     };
     const timer = setTimeout(() => finish(false, '超时'), timeoutMs);
     try {
-      if (hasAuth && (Buffer.byteLength(username) > 255 || Buffer.byteLength(password) > 255)) {
-        finish(false, '认证信息过长');
-        return;
-      }
       socket = connectTcp(host, port);
       socket.setNoDelay?.(true);
       socket.once('connect', () => {
-        socket.write(hasAuth ? Buffer.from([0x05, 0x02, 0x00, 0x02]) : Buffer.from([0x05, 0x01, 0x00]));
+        socket.write(Buffer.from([0x05, 0x01, 0x00]));
       });
       socket.on('error', (error) => finish(false, errorLabel(error)));
       socket.on('close', () => finish(false, stage === 'greeting' ? 'SOCKS5 握手被关闭' : '连接被关闭'));
@@ -173,24 +171,13 @@ function probeSocks5({ host, port, credentials, targetHost, targetPort, timeoutM
           if (method === 0x00) {
             stage = 'connect';
             sendConnect();
-          } else if (method === 0x02) {
-            if (!hasAuth) { finish(false, '需要认证'); return; }
-            stage = 'auth';
-            const user = Buffer.from(username, 'utf8');
-            const pass = Buffer.from(password, 'utf8');
-            socket.write(Buffer.concat([Buffer.from([0x01, user.length]), user, Buffer.from([pass.length]), pass]));
+          } else if (method === 0xff || method === 0x02) {
+            finish(false, '需要用户名密码认证（Electron 不支持 SOCKS5 认证）');
+            return;
           } else {
             finish(false, '握手被拒绝');
             return;
           }
-        }
-        if (stage === 'auth') {
-          if (buf.length < 2) return;
-          const status = buf[1];
-          buf = buf.subarray(2);
-          if (status !== 0x00) { finish(false, '认证失败'); return; }
-          stage = 'connect';
-          sendConnect();
         }
         if (stage === 'connect') {
           if (buf.length < 2) return;
@@ -260,7 +247,16 @@ export async function detectFastestProtocol({
   const results = [];
   for (const protocol of protocols) {
     // eslint-disable-next-line no-await-in-loop
-    results.push(await probeProxyProtocol({ protocol, host, port, credentials, targetHost, targetPort, timeoutMs }));
+    let result = await probeProxyProtocol({ protocol, host, port, credentials, targetHost, targetPort, timeoutMs });
+    if (!result.ok && (result.error === '超时' || result.error === '连接被关闭')) {
+      // Some residential gateways drop the first connection after a previous
+      // probe; retry transient failures once after a short pause.
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      // eslint-disable-next-line no-await-in-loop
+      result = await probeProxyProtocol({ protocol, host, port, credentials, targetHost, targetPort, timeoutMs });
+    }
+    results.push(result);
   }
   const working = results.filter((item) => item.ok).sort((a, b) => a.latencyMs - b.latencyMs);
   if (!working.length) {

@@ -9,13 +9,12 @@ const EXPECTED_AUTH = `Basic ${Buffer.from(`${USER}:${PASS}`).toString('base64')
 
 // Hybrid local proxy on ONE port speaking plain HTTP CONNECT and SOCKS5
 // (with user/pass auth) so protocol detection runs against a realistic node.
-function makeHybridProxy({ httpDelayMs = 0, socksDelayMs = 0 } = {}) {
+function makeHybridProxy({ httpDelayMs = 0, socksDelayMs = 0, requireSocksAuth = false } = {}) {
   const state = { http: 0, socks: 0 };
   const server = net.createServer((socket) => {
     let buf = Buffer.alloc(0);
     let mode = null;
     let stage = null;
-    let authBuf = Buffer.alloc(0);
     let socksTimer = null;
     const close = () => { if (socksTimer) clearTimeout(socksTimer); try { socket.destroy(); } catch { /* ignore */ } };
     socket.on('error', close);
@@ -26,23 +25,15 @@ function makeHybridProxy({ httpDelayMs = 0, socksDelayMs = 0 } = {}) {
         if (buf.length < 2 + nmethods) return;
         const offered = [...buf.subarray(2, 2 + nmethods)];
         buf = buf.subarray(2 + nmethods);
-        if (!offered.includes(0x02)) { socket.write(Buffer.from([5, 0xff])); close(); return; }
-        socket.write(Buffer.from([5, 0x02]));
-        stage = 'auth';
-        state.socks += 1;
-      }
-      if (stage === 'auth') {
-        if (buf.length < 2) return;
-        const ulen = buf[1];
-        if (buf.length < 2 + ulen + 1) return;
-        const plen = buf[2 + ulen];
-        if (buf.length < 2 + ulen + 1 + plen) return;
-        const user = buf.subarray(2, 2 + ulen).toString('utf8');
-        const pass = buf.subarray(2 + ulen + 1, 2 + ulen + 1 + plen).toString('utf8');
-        buf = buf.subarray(2 + ulen + 1 + plen);
-        if (user !== USER || pass !== PASS) { socket.write(Buffer.from([1, 1])); close(); return; }
-        socket.write(Buffer.from([1, 0]));
+        // Electron's SOCKS5 client never sends credentials (no-auth only).
+        if (requireSocksAuth || !offered.includes(0x00)) {
+          socket.write(Buffer.from([5, 0xff]));
+          close();
+          return;
+        }
+        socket.write(Buffer.from([5, 0x00]));
         stage = 'connect';
+        state.socks += 1;
       }
       if (stage === 'connect') {
         if (buf.length < 10) return;
@@ -118,12 +109,20 @@ test('probeProxyProtocol speaks HTTP CONNECT and SOCKS5 user/pass auth, maps fai
     assert.equal(badAuth.ok, false);
     assert.equal(badAuth.error, '代理认证失败');
     assert.ok(!String(badAuth.error).includes('wrong-secret'));
-    const badSocks = await probeProxyProtocol({ protocol: 'socks5', host: '127.0.0.1', port, credentials: { username: USER, password: 'wrong-secret' }, targetHost: 'api64.ipify.org', targetPort: 443, timeoutMs: 3000 });
-    assert.equal(badSocks.ok, false);
-    assert.equal(badSocks.error, '认证失败');
-    assert.ok(state.http >= 1 && state.socks >= 2);
+    assert.ok(state.http >= 1 && state.socks >= 1);
   } finally {
     server.close();
+  }
+  // A SOCKS5 port that requires user/pass auth is not usable by Electron and
+  // must be rejected instead of being selected by auto-detection.
+  const authOnly = makeHybridProxy({ requireSocksAuth: true });
+  const authPort = await listen(authOnly.server);
+  try {
+    const socks = await probeProxyProtocol({ protocol: 'socks5', host: '127.0.0.1', port: authPort, credentials: { username: USER, password: PASS }, targetHost: 'api64.ipify.org', targetPort: 443, timeoutMs: 3000 });
+    assert.equal(socks.ok, false);
+    assert.match(socks.error, /Electron 不支持 SOCKS5 认证/);
+  } finally {
+    authOnly.server.close();
   }
 });
 
@@ -154,7 +153,7 @@ test('detectFastestProtocol probes all protocols and picks the lowest-latency wo
 });
 
 test('detectFastestProtocol reports every failed protocol without leaking credentials', async () => {
-  const { server } = makeHybridProxy();
+  const { server } = makeHybridProxy({ requireSocksAuth: true });
   const port = await listen(server);
   try {
     const wrong = 'wrong-secret-value';
@@ -169,7 +168,7 @@ test('detectFastestProtocol reports every failed protocol without leaking creden
     assert.equal(result.ok, false);
     assert.match(result.error, /自动检测协议失败/);
     assert.match(result.error, /HTTP 代理认证失败/);
-    assert.match(result.error, /SOCKS5 认证失败/);
+    assert.match(result.error, /SOCKS5 需要用户名密码认证（Electron 不支持 SOCKS5 认证）/);
     assert.ok(!result.error.includes(wrong));
     assert.equal(result.results.length, 3);
   } finally {

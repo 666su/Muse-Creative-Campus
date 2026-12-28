@@ -156,6 +156,26 @@ export class AccountStore {
     return cloneAccount(account);
   }
 
+  move(id, move) {
+    const key = normalizeAccountId(id);
+    const index = key ? this.data.accounts.findIndex((item) => item.id === key) : -1;
+    if (index < 0) throw new Error('account not found');
+    const last = this.data.accounts.length - 1;
+    let target;
+    if (typeof move === 'number' && Number.isInteger(move)) target = move;
+    else if (move === 'up') target = index - 1;
+    else if (move === 'down') target = index + 1;
+    else if (move === 'top') target = 0;
+    else if (move === 'bottom') target = last;
+    else throw new Error('invalid move');
+    target = Math.max(0, Math.min(last, target));
+    if (target === index) return this.list();
+    const [account] = this.data.accounts.splice(index, 1);
+    this.data.accounts.splice(target, 0, account);
+    this.save();
+    return this.list();
+  }
+
   remove(id) {
     const key = normalizeAccountId(id);
     const index = key ? this.data.accounts.findIndex((item) => item.id === key) : -1;

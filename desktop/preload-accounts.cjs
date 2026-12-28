@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('campusAccounts', {
   parseProxyNode: (raw) => ipcRenderer.invoke('accounts:parse-proxy-node', raw),
   testConnection: (payload) => ipcRenderer.invoke('accounts:test-connection', payload),
   rename: (id, alias) => ipcRenderer.invoke('accounts:rename', id, alias),
+  moveAccount: (id, move) => ipcRenderer.invoke('accounts:move', id, move),
   remove: (id) => ipcRenderer.invoke('accounts:remove', id),
   open: (id) => ipcRenderer.invoke('accounts:open', id),
   runtimeStatus: () => ipcRenderer.invoke('accounts:runtime-status'),
