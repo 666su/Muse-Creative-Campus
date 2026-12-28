@@ -65,5 +65,14 @@ if (trusted) {
       ipcRenderer.on('prompts:changed', listener);
       return () => ipcRenderer.removeListener('prompts:changed', listener);
     },
+    getCloudAssistant: (payload) => ipcRenderer.invoke('campus:cloud-assistant-get', payload),
+    syncCloudAssistant: (payload) => ipcRenderer.invoke('campus:cloud-assistant-sync', payload),
+    onCloudAssistantChanged: (callback) => {
+      const listener = (_event, payload) => {
+        try { callback(payload); } catch { /* ignore */ }
+      };
+      ipcRenderer.on('cloud-assistant:changed', listener);
+      return () => ipcRenderer.removeListener('cloud-assistant:changed', listener);
+    },
   });
 }

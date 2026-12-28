@@ -54,6 +54,8 @@ import {
   resolveProxyTestDraft,
   resolveProxyTestEchoUrl,
 } from './proxy-test.mjs';
+import { registerCloudAssistantIpc } from './cloud-assistant.mjs';
+import { createHiddenReadOnlyCloudWindow } from './cloud-assistant-window.mjs';
 
 const require = createRequire(import.meta.url);
 const electron = require('electron');
@@ -545,11 +547,21 @@ function environmentPreloadArg(env) {
   return `--muse-env=${encodeURIComponent(JSON.stringify(payload))}`;
 }
 
-function cloudPreloadArgs(env) {
-  return [
+function cloudPreloadArgs(env, accountId, options = {}) {
+  const autoApproveArg = options.autoApprove === false
+    ? '--muse-auto-approve=0'
+    : `--muse-auto-approve=${appSettings.museAutoApprove === true ? '1' : '0'}`;
+  const args = [
     environmentPreloadArg(env),
-    `--muse-auto-approve=${appSettings.museAutoApprove === true ? '1' : '0'}`,
+    autoApproveArg,
+    `--muse-account-id=${accountId}`,
   ];
+  if (options.readonlyObserver === true) args.push('--muse-readonly-observer');
+  if (options.hiddenBackground === true) args.push('--muse-hidden-background');
+  // A local mock cloud target is only used by isolated preview/E2E runs.
+  // Real https://muse.ai pages never receive this test-scan flag.
+  if (/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(CLOUD_URL)) args.push('--muse-test-scan');
+  return args;
 }
 
 function ensureSessionRequestHeaderGuard(ses) {
@@ -1002,7 +1014,7 @@ async function openAccountWindowLocked(account) {
     return { ok: false, reason: 'open_failed', error: message };
   }
   const { env, network, node } = prepared;
-  const preloadArgs = cloudPreloadArgs(env);
+  const preloadArgs = cloudPreloadArgs(env, account.id);
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -1423,6 +1435,24 @@ function registerIpc() {
     if (!account) return { ok: false, error: '账号不存在或已被删除。' };
     const opened = await openAccountWindow(account);
     return opened.ok ? { ok: true } : { ok: false, error: opened.error || '无法打开账号窗口' };
+  });
+  // Read-only workstation cloud sync. The IPC handler validates the trusted
+  // local campus page and account UUID; message text never goes over HTTP.
+  registerCloudAssistantIpc({
+    ipcMain,
+    accountsStore,
+    cloudWindows,
+    getMainWindow: () => mainWindow,
+    getCampusOrigin: () => campusHostOrigin,
+    createHiddenReadOnlyCloudWindow: (account) => createHiddenReadOnlyCloudWindow(account, {
+      BrowserWindow,
+      session,
+      prepareAccountSession,
+      popupWebPreferences,
+      cloudPreloadArgs,
+      accountPartition,
+      cloudUrl: CLOUD_URL,
+    }),
   });
 }
 

@@ -141,6 +141,7 @@ if (env && typeof env === 'object') {
 
   function tick() {
     if (!wanted || !PAGE_SCAN_ENABLED) return;
+    if (process.argv.includes('--muse-readonly-observer') || process.argv.includes('--muse-hidden-background')) return;
     const now = Date.now();
     if (now - lastClickAt < 1200) return;
     if (!document.body) return;
@@ -434,5 +435,151 @@ if (env && typeof env === 'object') {
     } else {
       startScanning();
     }
+  } catch { /* ignore */ }
+})();
+
+// ---- read-only assistant message bridge (user-triggered sync) --------------
+// Only reads the latest visible assistant message from the already-authorized
+// account page DOM. It never calls a private API, reads cookies/credentials,
+// clicks, sends, enables auto-approve or changes the account environment. The main
+// process invokes readLatest() only from the trusted local campus page after
+// validating that page origin and the account UUID.
+(() => {
+  if (!PAGE_SCAN_ENABLED) return;
+  const ACCOUNT_ARG = '--muse-account-id=';
+  const ACCOUNT_ID = String(process.argv.find((arg) => typeof arg === 'string' && arg.startsWith(ACCOUNT_ARG)) || '')
+    .slice(ACCOUNT_ARG.length)
+    .trim()
+    .toLowerCase();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ACCOUNT_ID)) return;
+
+  // Selectors carried over from the legacy Muse site adapter (visible DOM
+  // only; no private endpoints). A local mock page may use the same attributes.
+  const ASSISTANT_SELECTORS = [
+    '[data-message-author-role="assistant"]',
+    '[data-testid*="assistant" i]',
+  ];
+  const TRANSIENT_STATUS_WORDS = [
+    '正在预热', '预热中', '空闲中', '已连接', '连接中', '正在连接', '仍在发送中', '发送中',
+    '努力工作中', '工作中', '努力思考中', '检索中', '正在检索', '正在回复', '回复中',
+    '正在分析', '分析中', '正在查询', '查询中', '正在处理', '处理中', '正在生成', '生成中',
+    '正在准备', '准备中', '搜索中', '正在搜索', '正在搜索网页', '正在联网搜索',
+    'Researching channels', 'Researching', 'Searching', '加载中', '待命中',
+  ];
+  const TRANSIENT_SET = new Set(TRANSIENT_STATUS_WORDS.map((word) => word.toLowerCase()));
+
+  function elementVisible(el) {
+    try {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.closest('[hidden]')) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) return false;
+      const style = window.getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function plainText(value) {
+    return String(value ?? '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/\u0000/g, '')
+      .replace(/[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+      .trim();
+  }
+
+  function isTransientOnly(text) {
+    const value = plainText(text).toLowerCase();
+    if (!value) return true;
+    if (TRANSIENT_SET.has(value)) return true;
+    const lines = value.split(/\n+/).map((line) => line.trim()).filter(Boolean);
+    return lines.length > 0 && lines.every((line) => TRANSIENT_SET.has(line));
+  }
+
+  function messageTimestamp(el) {
+    const nodes = [el, ...el.querySelectorAll('[datetime], [data-timestamp], [data-message-at], time')];
+    for (const node of nodes) {
+      const raw = node.getAttribute?.('datetime')
+        || node.getAttribute?.('data-timestamp')
+        || node.getAttribute?.('data-message-at')
+        || '';
+      if (!raw) continue;
+      const trimmed = String(raw).trim();
+      let ms = NaN;
+      if (/^\d{10,13}$/.test(trimmed)) ms = Number(trimmed) > 1e12 ? Number(trimmed) : Number(trimmed) * 1000;
+      else ms = Date.parse(trimmed);
+      if (Number.isFinite(ms) && ms > 0) return Math.floor(ms);
+    }
+    return null;
+  }
+
+  function visibleLoginPrompt() {
+    try {
+      if (/^\/(login|signin|sign-in)(\/|$)/i.test(String(window.location.pathname || ''))) return true;
+    } catch { /* ignore */ }
+    try {
+      const password = document.querySelector('input[type="password"]');
+      if (password && elementVisible(password)) return true;
+    } catch { /* ignore */ }
+    try {
+      const candidates = document.querySelectorAll('a, button, [role="button"], [role="link"]');
+      for (const el of candidates) {
+        if (!elementVisible(el)) continue;
+        const label = `${el.getAttribute('aria-label') || ''} ${el.innerText || el.textContent || ''}`
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (/^(log\s*in|login|sign\s*in|signin|登录|登入)$/i.test(label)) return true;
+      }
+    } catch { /* ignore */ }
+    return false;
+  }
+
+  function collectLatestAssistantMessage() {
+    const seen = new Set();
+    let latest = null;
+    for (const selector of ASSISTANT_SELECTORS) {
+      let nodes = [];
+      try { nodes = [...document.querySelectorAll(selector)]; } catch { nodes = []; }
+      for (const el of nodes) {
+        if (seen.has(el)) continue;
+        seen.add(el);
+        if (!elementVisible(el)) continue;
+        const text = plainText(el.innerText || el.textContent || '');
+        if (!text || isTransientOnly(text)) continue;
+        latest = { el, text };
+      }
+    }
+    return latest;
+  }
+
+  function readLatestAssistantMessage() {
+    try {
+      const found = collectLatestAssistantMessage();
+      if (found) {
+        return {
+          ok: true,
+          status: 'ready',
+          text: found.text,
+          messageAt: messageTimestamp(found.el),
+          source: 'cloud-assistant',
+          syncedAt: Date.now(),
+        };
+      }
+      if (visibleLoginPrompt()) {
+        return { ok: true, status: 'login_required', reason: 'login_page' };
+      }
+      return { ok: true, status: 'no_message', reason: 'no_visible_assistant_message' };
+    } catch {
+      return { ok: false, reason: 'read_failed' };
+    }
+  }
+
+  try {
+    contextBridge.exposeInMainWorld('__museCampusAssistantBridge', Object.freeze({
+      readonly: true,
+      readLatest: () => readLatestAssistantMessage(),
+    }));
   } catch { /* ignore */ }
 })();

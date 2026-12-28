@@ -24,6 +24,13 @@ import {
   officeStudioHref,
   zoneCameraSpec,
 } from './campus-overview-core.js';
+import {
+  CLOUD_STATUS,
+  cloudAssistantView,
+  cloudSourceLabel,
+  cloudStatusLabel,
+  normalizeCloudAssistantState,
+} from './cloud-assistant-core.js';
 
 const $ = id => document.getElementById(id);
 const AUTO_REFRESH_MS = 20000;
@@ -74,11 +81,17 @@ const state = {
   chatStatuses: new Map(),
   chatPoll: null,
   cloudChats: new Map(),
+  cloudAssistantByOfficeKey: new Map(),
+  cloudAssistantVersions: new Map(),
+  cloudAccountByOfficeKey: new Map(),
+  cloudDetailMemberId: null,
+  cloudRender: null,
 };
 
 const canvas = $('world');
 const scene = $('scene');
 const labels = $('labels');
+const cloudLayer = $('cloud-layer') || null;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const narrowViewport = matchMedia('(max-width: 920px)');
 const camera = { yaw: .55, pitch: .60, distance: 40, target: [0, 0, 0] };
@@ -89,6 +102,7 @@ let fitDistance = 40;
 let projected = [];
 let drag = null;
 let memberLabels = new Map();
+let cloudAnchors = new Map();
 let regionLabels = new Map();
 let floorHotspots = [];
 let managerHotspots = [];
@@ -591,6 +605,7 @@ async function verifyOperator({ silent = false } = {}) {
     if (state.selectedId) {
       void refreshTaskSummary(state.selectedId, { silent: true });
       if (state.panelView === 'chat') void refreshChatStatus(state.selectedId, { silent: true });
+      void refreshCloudAssistantForMember(state.selectedId, { silent: true });
     }
     return true;
   } catch (error) {
@@ -946,6 +961,400 @@ function electronDesktop() {
   return null;
 }
 
+// ---- Read-only workstation cloud assistant messages -----------------------
+//
+// The message text is read from the Electron main process over the trusted
+// preload IPC bridge (account UUID validated there). It is never fetched from
+// the campus HTTP API. Each office key keeps its own state so switching floors,
+// departments, members or accounts cannot show another account's message.
+
+function cloudAssistantState(person) {
+  if (!person) return null;
+  const stored = state.cloudAssistantByOfficeKey.get(person.officeKey);
+  if (stored) return stored;
+  if (person.accountLinked === false || (person.providerId && person.providerId !== 'muse')) {
+    return { status: CLOUD_STATUS.UNBOUND, reason: 'unbound', message: null, loading: false };
+  }
+  return { status: CLOUD_STATUS.NOT_SYNCED, reason: 'never_synced', message: null, loading: false };
+}
+
+function cloudAssistantFor(person) {
+  return cloudAssistantView(person, cloudAssistantState(person));
+}
+
+function setCloudAssistantState(officeKey, nextState) {
+  if (!officeKey) return;
+  const normalized = normalizeCloudAssistantState(nextState);
+  state.cloudAssistantByOfficeKey.set(officeKey, normalized);
+  const detailPerson = state.cloudDetailMemberId ? state.memberById.get(state.cloudDetailMemberId) : null;
+  if (detailPerson?.officeKey === officeKey) renderCloudDetail();
+  const selected = selectedMember();
+  if (selected?.officeKey === officeKey) renderSelected({ preserveFocus: true });
+  if (state.layout) draw();
+}
+
+function bumpCloudAssistantVersion(officeKey) {
+  const next = (state.cloudAssistantVersions.get(officeKey) || 0) + 1;
+  state.cloudAssistantVersions.set(officeKey, next);
+  return next;
+}
+
+function cloudAssistantVersion(officeKey) {
+  return state.cloudAssistantVersions.get(officeKey) || 0;
+}
+
+function cloudAccountUuidFromBinding(binding, person) {
+  if (!binding || typeof binding !== 'object') return null;
+  if (String(binding.providerId || '') !== 'muse') return null;
+  if (binding.memberId && person?.memberId && binding.memberId !== person.memberId) return null;
+  if (binding.officeKey && person?.officeKey && binding.officeKey !== person.officeKey) return null;
+  const raw = String(binding.accountUuid || '').trim().toLowerCase();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw) ? raw : null;
+}
+
+async function resolveCloudAccountUuid(person) {
+  if (!person) return { ok: false, reason: 'no_member' };
+  if (person.accountLinked === false) return { ok: false, reason: 'unbound' };
+  if (person.providerId && person.providerId !== 'muse') return { ok: false, reason: 'unbound' };
+  if (!(await ensureOperator())) return { ok: false, reason: 'operator_required' };
+  const token = operatorToken();
+  try {
+    const binding = await apiAuth(
+      `/api/campus/org/offices/${encodeURIComponent(person.officeKey)}/account-binding`,
+      token,
+      { timeout: 12000 },
+    );
+    if (operatorToken() !== token) return { ok: false, reason: 'operator_required' };
+    const accountUuid = cloudAccountUuidFromBinding(binding, person);
+    if (!accountUuid) return { ok: false, reason: 'unbound' };
+    state.cloudAccountByOfficeKey.set(person.officeKey, accountUuid);
+    return { ok: true, accountUuid };
+  } catch (error) {
+    if (error?.name === 'AbortError') return { ok: false, reason: 'aborted' };
+    if (error?.status === 401 || error?.status === 403) {
+      if (error.status === 401) resetOperatorVerification();
+      return { ok: false, reason: 'operator_required' };
+    }
+    return { ok: false, reason: 'binding_failed' };
+  }
+}
+
+async function refreshCloudAssistantForMember(memberId, { silent = false, force = false } = {}) {
+  const person = state.memberById.get(memberId);
+  if (!person) return null;
+  const officeKey = person.officeKey;
+  if (person.accountLinked === false || (person.providerId && person.providerId !== 'muse')) {
+    const unbound = { status: CLOUD_STATUS.UNBOUND, reason: 'unbound', message: null, loading: false };
+    state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState(unbound));
+    if (state.layout) draw();
+    return cloudAssistantFor(person);
+  }
+  const desktop = electronDesktop();
+  if (!desktop || typeof desktop.getCloudAssistant !== 'function') {
+    const offline = { status: CLOUD_STATUS.NOT_SYNCED, reason: 'desktop_required', message: null, loading: false };
+    state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState(offline));
+    if (state.layout) draw();
+    return cloudAssistantFor(person);
+  }
+  const current = state.cloudAssistantByOfficeKey.get(officeKey);
+  if (!force && current?.loading) return cloudAssistantFor(person);
+  const version = bumpCloudAssistantVersion(officeKey);
+  const loading = { ...(current || {}), loading: true };
+  state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState(loading));
+  if (!silent) {
+    const selected = selectedMember();
+    if (selected?.officeKey === officeKey) renderSelected({ preserveFocus: true });
+    if (state.cloudDetailMemberId && state.memberById.get(state.cloudDetailMemberId)?.officeKey === officeKey) renderCloudDetail();
+  }
+  if (state.layout) draw();
+  try {
+    const binding = await resolveCloudAccountUuid(person);
+    if (cloudAssistantVersion(officeKey) !== version) return cloudAssistantFor(person);
+    if (!binding.ok) {
+      if (binding.reason === 'unbound') {
+        state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState({
+          status: CLOUD_STATUS.UNBOUND, reason: 'unbound', message: null, loading: false,
+        }));
+      } else {
+        state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState({
+          status: CLOUD_STATUS.NOT_SYNCED, reason: binding.reason || 'binding_failed', message: null, loading: false,
+        }));
+      }
+    } else {
+      const result = await desktop.getCloudAssistant({ providerId: 'muse', accountUuid: binding.accountUuid });
+      if (cloudAssistantVersion(officeKey) !== version) return cloudAssistantFor(person);
+      if (result?.ok && result.state) {
+        state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState(result.state));
+      } else {
+        state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState({
+          status: CLOUD_STATUS.NOT_SYNCED, reason: result?.reason || 'ipc_failed', message: null, loading: false,
+        }));
+      }
+    }
+  } catch (error) {
+    if (cloudAssistantVersion(officeKey) !== version) return cloudAssistantFor(person);
+    state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState({
+      status: CLOUD_STATUS.NOT_SYNCED, reason: error?.status === 401 ? 'operator_required' : 'ipc_failed', message: null, loading: false,
+    }));
+  }
+  const selected = selectedMember();
+  if (selected?.officeKey === officeKey) renderSelected({ preserveFocus: true });
+  if (state.cloudDetailMemberId && state.memberById.get(state.cloudDetailMemberId)?.officeKey === officeKey) renderCloudDetail();
+  if (state.layout) draw();
+  return cloudAssistantFor(person);
+}
+
+async function syncCloudAssistantForMember(memberId) {
+  const person = state.memberById.get(memberId);
+  if (!person) return null;
+  const officeKey = person.officeKey;
+  if (person.accountLinked === false || (person.providerId && person.providerId !== 'muse')) {
+    setNotice('该成员尚未绑定 Muse 账号，无法同步助手消息。', 'warning');
+    return cloudAssistantFor(person);
+  }
+  const desktop = electronDesktop();
+  if (!desktop || typeof desktop.syncCloudAssistant !== 'function') {
+    setNotice('需在 Muse Creative Campus 桌面端中同步该账号的助手消息。', 'warning');
+    return cloudAssistantFor(person);
+  }
+  if (!(await ensureOperator())) {
+    setNotice(state.operator.error || '操作者凭证未通过验证，未同步助手消息。', 'warning');
+    return cloudAssistantFor(person);
+  }
+  const version = bumpCloudAssistantVersion(officeKey);
+  state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState({
+    ...(state.cloudAssistantByOfficeKey.get(officeKey) || {}), loading: true,
+  }));
+  if (selectedMember()?.officeKey === officeKey) renderSelected({ preserveFocus: true });
+  if (state.cloudDetailMemberId && state.memberById.get(state.cloudDetailMemberId)?.officeKey === officeKey) renderCloudDetail();
+  if (state.layout) draw();
+  try {
+    const binding = await resolveCloudAccountUuid(person);
+    if (cloudAssistantVersion(officeKey) !== version) return cloudAssistantFor(person);
+    if (!binding.ok) {
+      const reason = binding.reason === 'unbound' ? 'unbound' : (binding.reason || 'binding_failed');
+      state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState({
+        status: reason === 'unbound' ? CLOUD_STATUS.UNBOUND : CLOUD_STATUS.NOT_SYNCED,
+        reason,
+        message: null,
+        loading: false,
+      }));
+      setNotice(reason === 'unbound' ? '该成员尚未绑定 Muse 账号。' : '未能读取该成员的账号绑定，未同步助手消息。', 'warning');
+    } else {
+      const result = await desktop.syncCloudAssistant({ providerId: 'muse', accountUuid: binding.accountUuid });
+      if (cloudAssistantVersion(officeKey) !== version) return cloudAssistantFor(person);
+      if (result?.state) {
+        state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState(result.state));
+      } else {
+        state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState({
+          status: CLOUD_STATUS.NOT_SYNCED,
+          reason: result?.reason || 'sync_failed',
+          message: null,
+          loading: false,
+        }));
+      }
+      if (!result?.ok) {
+        setNotice(result?.error || '未能读取该账号页面上的可见助手消息；未伪造消息。', 'warning');
+      } else if (state.cloudAssistantByOfficeKey.get(officeKey)?.status === CLOUD_STATUS.LOGIN_REQUIRED) {
+        setNotice('该账号页面当前需要登录，尚未读取到助手消息。', 'warning');
+      } else if (state.cloudAssistantByOfficeKey.get(officeKey)?.status === CLOUD_STATUS.READY) {
+        setNotice('已同步最近一条可见助手消息（只读）。', '');
+      }
+    }
+  } catch (error) {
+    if (cloudAssistantVersion(officeKey) !== version) return cloudAssistantFor(person);
+    state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState({
+      status: CLOUD_STATUS.NOT_SYNCED, reason: 'sync_failed', message: null, loading: false,
+    }));
+    setNotice('同步助手消息失败；未伪造消息。', 'warning');
+  }
+  if (selectedMember()?.officeKey === officeKey) renderSelected({ preserveFocus: true });
+  if (state.cloudDetailMemberId && state.memberById.get(state.cloudDetailMemberId)?.officeKey === officeKey) renderCloudDetail();
+  if (state.layout) draw();
+  return cloudAssistantFor(person);
+}
+
+function openCloudDetailForMember(memberId) {
+  const person = state.memberById.get(memberId);
+  if (!person) return;
+  if (state.selectedId !== memberId) {
+    selectMember(memberId, { push: true });
+  }
+  state.cloudDetailMemberId = memberId;
+  renderCloudDetail();
+  void refreshCloudAssistantForMember(memberId, { silent: true });
+  try { $('cloud-detail')?.querySelector?.('[data-close-cloud-detail]')?.focus?.(); } catch { /* ignore */ }
+}
+
+function closeCloudDetail() {
+  if (!state.cloudDetailMemberId) return;
+  state.cloudDetailMemberId = null;
+  renderCloudDetail();
+}
+
+function renderCloudDetail() {
+  const modal = $('cloud-detail');
+  if (!modal) return;
+  const person = state.cloudDetailMemberId ? state.memberById.get(state.cloudDetailMemberId) : null;
+  if (!person) {
+    modal.hidden = true;
+    modal.innerHTML = '';
+    return;
+  }
+  const view = cloudAssistantFor(person);
+  const desktop = Boolean(electronDesktop()?.syncCloudAssistant);
+  const canSync = desktop && person.providerId === 'muse' && person.accountLinked !== false;
+  const statusTone = view.status === CLOUD_STATUS.READY ? 'ready' : view.status;
+  modal.hidden = false;
+  modal.innerHTML = `<div class="ov-cloud-dialog" role="document">
+    <div class="ov-cloud-dialog-head">
+      <div>
+        <span class="ov-cloud-kicker">工位云朵 · 园区内只读查看</span>
+        <h2>${esc(person.name)}</h2>
+      </div>
+      <button type="button" class="ov-cloud-close" data-close-cloud-detail aria-label="关闭全文与来源">×</button>
+    </div>
+    <div class="ov-cloud-status is-${esc(statusTone)}">${esc(view.statusLabel)}</div>
+    <div id="cloud-detail-body" class="ov-cloud-fulltext"></div>
+    <div class="ov-cloud-meta">
+      <div>来源：<strong id="cloud-detail-source"></strong></div>
+      <div id="cloud-detail-synced-row">同步时间：<span id="cloud-detail-synced"></span></div>
+      <div id="cloud-detail-message-time-row">消息时间：<span id="cloud-detail-message-at"></span></div>
+      <div id="cloud-detail-detail" class="ov-muted"></div>
+    </div>
+    <div class="ov-cloud-actions">
+      <button type="button" class="ov-primary" data-sync-cloud-assistant ${canSync ? '' : 'disabled'}>${desktop ? '同步最近助手消息' : '需在桌面端同步'}</button>
+      <button type="button" class="ov-secondary" data-close-cloud-detail>关闭</button>
+    </div>
+    <p class="ov-hint">点击同步时会在该账号自己的会话中短暂打开隐藏只读视图，读取已登录页面中可见的助手消息，完成后立即销毁；不会弹出可见云端窗口，不发送、不点击、不调用私有接口、不读取凭据。未登录会提示去登录。园区任务回执是独立来源，不会被标成云端聊天。</p>
+  </div>`;
+  const body = $('cloud-detail-body');
+  if (body) body.textContent = view.isMessage ? view.message.text : view.detail;
+  const sourceEl = $('cloud-detail-source');
+  if (sourceEl) sourceEl.textContent = view.isMessage ? view.sourceLabel : '无消息';
+  const syncedRow = $('cloud-detail-synced-row');
+  const syncedEl = $('cloud-detail-synced');
+  if (syncedEl) syncedEl.textContent = view.isMessage ? formatTime(view.message.syncedAt) : '—';
+  if (syncedRow) syncedRow.hidden = !view.isMessage;
+  const messageTimeRow = $('cloud-detail-message-time-row');
+  const messageAtEl = $('cloud-detail-message-at');
+  if (messageAtEl) messageAtEl.textContent = view.isMessage && view.message.messageAt ? formatTime(view.message.messageAt) : '页面未提供';
+  if (messageTimeRow) messageTimeRow.hidden = !view.isMessage;
+  const detailEl = $('cloud-detail-detail');
+  if (detailEl) detailEl.textContent = view.detail || '';
+}
+
+function renderCloudAssistantSection(person) {
+  const view = cloudAssistantFor(person);
+  const desktop = Boolean(electronDesktop()?.syncCloudAssistant);
+  const canSync = desktop && person.providerId === 'muse' && person.accountLinked !== false;
+  const sourceLine = view.isMessage
+    ? `来源：${esc(view.sourceLabel)} · 同步时间：${esc(formatTime(view.message.syncedAt))}${view.message.messageAt ? ` · 消息时间：${esc(formatTime(view.message.messageAt))}` : ''}`
+    : '';
+  const loginNote = view.isMessage && view.loginRequired
+    ? '<div class="ov-warn">该账号页面当前需要登录；以上为上次实际同步的消息。</div>'
+    : '';
+  return `<div class="ov-section ov-cloud-assistant">
+    <h3>工位云朵 · 最近助手消息</h3>
+    <div class="ov-cloud-summary is-${esc(view.status)}">
+      <span class="ov-cloud-badge">${esc(view.statusLabel)}</span>
+      ${view.isMessage ? `<p class="ov-cloud-preview">${esc(view.preview)}</p>` : `<p class="ov-hint">${esc(view.detail)}</p>`}
+      ${loginNote}
+      ${sourceLine ? `<p class="ov-hint">${sourceLine}</p>` : ''}
+    </div>
+    <div class="ov-form-row">
+      <button type="button" class="ov-secondary" data-open-cloud-detail ${person.accountLinked === false ? 'disabled' : ''}>查看全文 / 来源 / 时间</button>
+      <button type="button" class="ov-secondary" data-sync-cloud-assistant ${canSync ? '' : 'disabled'}>${desktop ? '同步最近助手消息' : '需在桌面端同步'}</button>
+    </div>
+    <p class="ov-hint">点击同步会在该账号自己的会话中短暂打开隐藏只读视图，读取已登录页面中可见的助手消息，完成后立即销毁；不会弹出可见云端窗口，不发送、不点击、不读取凭据。未登录会提示去登录。园区任务回执若作为来源会单独标注，绝不冒充云端聊天。</p>
+  </div>`;
+}
+
+function hasCloudBubbleFor(person) {
+  if (!person) return false;
+  const zone = activeZone();
+  return Boolean(focusedEmployeeZone(zone) && !person.inTalentPool && person.id === state.selectedId);
+}
+
+function clearCloudLayer() {
+  cloudAnchors = new Map();
+  state.cloudRender = null;
+  try { cloudLayer?.replaceChildren(); } catch { /* ignore */ }
+}
+
+function initCloudLayer() {
+  clearCloudLayer();
+  if (!cloudLayer || !state.layout) return;
+  for (const person of state.layout.people) {
+    if (person.inTalentPool) continue;
+    const anchor = document.createElement('div');
+    anchor.className = 'work-cloud-anchor';
+    anchor.dataset.memberId = person.id;
+    anchor.dataset.officeKey = person.officeKey || '';
+    anchor.hidden = true;
+    const bubble = document.createElement('button');
+    bubble.type = 'button';
+    bubble.className = 'cloud-bubble';
+    bubble.dataset.cloudBubbleMemberId = person.id;
+    bubble.hidden = true;
+    const bubbleText = document.createElement('span');
+    bubbleText.className = 'cloud-bubble-text';
+    bubble.append(bubbleText);
+    anchor.append(bubble);
+    cloudLayer.append(anchor);
+    cloudAnchors.set(person.id, { anchor, bubble, bubbleText, person });
+  }
+}
+
+function drawCloudLayer(matrix, width, height, visibleLayout) {
+  const focused = focusedEmployeeZone(activeZone());
+  const visibleIds = new Set(visibleLayout.people.map(person => person.id));
+  // Only the currently selected member shows a cloud bubble. Unselected
+  // workstations and the all-campus overview never stack persistent icons.
+  const snapshot = { focused, visibleIcons: 0, visibleBubbles: 0, bubble: null };
+  for (const [id, entry] of cloudAnchors) {
+    const person = entry.person;
+    const selected = person.id === state.selectedId;
+    if (!focused || !visibleIds.has(id) || person.inTalentPool || !selected) {
+      entry.anchor.hidden = true;
+      entry.bubble.hidden = true;
+      continue;
+    }
+    const ax = person.avatarX ?? person.x;
+    const az = person.avatarZ ?? person.z;
+    const tail = project(matrix, [ax, 1.95, az], width, height);
+    if (!tail) {
+      entry.anchor.hidden = true;
+      entry.bubble.hidden = true;
+      continue;
+    }
+    entry.anchor.hidden = false;
+    entry.anchor.style.left = tail.x + 'px';
+    entry.anchor.style.top = tail.y + 'px';
+    const view = cloudAssistantFor(person);
+    entry.bubble.hidden = false;
+    entry.bubble.className = `cloud-bubble is-${view.status}`;
+    entry.bubble.dataset.status = view.status;
+    entry.bubble.dataset.source = view.source || '';
+    entry.bubbleText.textContent = view.preview;
+    entry.bubble.title = view.isMessage ? `${view.statusLabel} · 点击在园区读全文、来源与时间` : `${view.statusLabel} · 点击查看详情`;
+    entry.bubble.setAttribute('aria-label', `${person.name}，${view.statusLabel}${view.isMessage ? '，点击读全文、来源与时间' : '，点击查看详情'}`);
+    snapshot.visibleBubbles += 1;
+    const avatar = project(matrix, [ax, 1.85, az], width, height);
+    snapshot.bubble = {
+      memberId: person.id,
+      officeKey: person.officeKey,
+      status: view.status,
+      source: view.source || null,
+      textLength: view.isMessage ? view.message.text.length : 0,
+      tail: { x: tail.x, y: tail.y },
+      avatar: avatar ? { x: avatar.x, y: avatar.y } : null,
+    };
+  }
+  state.cloudRender = snapshot;
+  return snapshot;
+}
+
 function cloudChatState(officeKey) {
   if (!state.cloudChats.has(officeKey)) state.cloudChats.set(officeKey, { loading: false, result: null });
   return state.cloudChats.get(officeKey);
@@ -997,6 +1406,7 @@ function renderChatSection(person, info) {
     ${pendingNote}
     ${operatorBoxMarkup()}
     ${renderCloudChatSection(person)}
+    ${renderCloudAssistantSection(person)}
     <details class="ov-chat-optional">
       <summary>通过桌面单聊发送文字（可选，不是云端对话页）</summary>
       ${bridgeBlock}
@@ -1041,6 +1451,7 @@ function renderSummarySection(person, info) {
       <button type="button" class="ov-secondary" data-focus-member>在 3D 中聚焦</button>
       <button type="button" class="ov-secondary" data-close-selected>关闭选择</button>
     </div>
+    ${renderCloudAssistantSection(person)}
   </div>`;
 }
 
@@ -1135,6 +1546,7 @@ function clearOverlayLabels() {
   labels.replaceChildren();
   memberLabels = new Map();
   regionLabels = new Map();
+  clearCloudLayer();
 }
 
 function createRegionLabel({ zoneKey, text, point, kind, level = 'group', parentZoneKey = null, title = '' }) {
@@ -1213,6 +1625,7 @@ function initOverlayLabels() {
     memberLabels.set(person.id, { el, person });
   }
   applyRegionLabelVisibility();
+  initCloudLayer();
 }
 
 function syncSceneDatasets() {
@@ -1367,7 +1780,8 @@ function drawOverlay(width, height) {
         || rect.y + rect.h + 2 < other.y || other.y + other.h + 2 < rect.y));
       if (!overlap) { chosen = lift; placed.push(rect); break; }
     }
-    item.label.el.style.setProperty('--lift', chosen + 'px');
+    const bubbleLift = hasCloudBubbleFor(item.person) ? -96 : 0;
+    item.label.el.style.setProperty('--lift', (chosen + bubbleLift) + 'px');
     item.label.el.classList.add('is-visible');
   }
   projected = [];
@@ -1385,6 +1799,7 @@ function drawOverlay(width, height) {
       }
     }
   }
+  drawCloudLayer(matrix, width, height, visibleLayout);
 }
 
 function nearbyFocusIds() {
@@ -1516,6 +1931,7 @@ function setZone(zoneKey, { push = true, clearMember = true } = {}) {
   state.viewVersion += 1;
   stopChatPoll();
   abortRefresh();
+  closeCloudDetail();
   state.zoneKey = zone.key;
   state.activeZone = zone;
   if (clearMember) state.selectedId = null;
@@ -1540,6 +1956,7 @@ function selectMember(memberId, { push = true, focusCamera = null } = {}) {
   const reopenedDetail = ensureDetailPanelVisible();
   state.viewVersion += 1;
   stopChatPoll();
+  if (state.cloudDetailMemberId && state.cloudDetailMemberId !== person.id) closeCloudDetail();
   state.hoverId = null;
   state.selectedId = person.id;
   state.panelView = 'summary';
@@ -1568,12 +1985,14 @@ function selectMember(memberId, { push = true, focusCamera = null } = {}) {
   } else {
     draw();
   }
+  void refreshCloudAssistantForMember(person.id, { silent: true });
   return true;
 }
 
 function clearSelected({ push = true, refit = false } = {}) {
   state.viewVersion += 1;
   stopChatPoll();
+  closeCloudDetail();
   state.selectedId = null;
   state.hoverId = null;
   state.panelView = 'summary';
@@ -1620,6 +2039,7 @@ function applyDeepLinkFromLocation({ initial = false } = {}) {
   if (!state.layout) return;
   state.viewVersion += 1;
   stopChatPoll();
+  closeCloudDetail();
   const parsed = parseCampusDeepLink(location.search);
   const notices = [];
   let zoneKey = ALL_ZONE;
@@ -1661,6 +2081,7 @@ function applyDeepLinkFromLocation({ initial = false } = {}) {
   renderScope();
   if (member && state.zoneKey === ALL_ZONE) focusMember(member);
   else fitCameraForZone(zoneKey);
+  if (member) void refreshCloudAssistantForMember(member.id, { silent: true });
   const canonical = urlWithEmbedHash(buildCampusDeepLink({
     zone: state.zoneKey,
     memberKey: member?.officeKey || null,
@@ -2335,6 +2756,17 @@ function handlePanelClick(event) {
     void openCloudChatForSelected();
     return;
   }
+  if (event.target.closest('[data-open-cloud-detail]')) {
+    event.preventDefault();
+    if (state.selectedId) openCloudDetailForMember(state.selectedId);
+    return;
+  }
+  if (event.target.closest('[data-sync-cloud-assistant]')) {
+    event.preventDefault();
+    const memberId = state.cloudDetailMemberId || state.selectedId;
+    if (memberId) void syncCloudAssistantForMember(memberId);
+    return;
+  }
   if (event.target.closest('[data-chat-recheck]')) {
     event.preventDefault();
     const memberId = state.selectedId;
@@ -2672,6 +3104,33 @@ function initControls() {
       void submitChat(event.target);
     }
   });
+  if (cloudLayer) {
+    cloudLayer.addEventListener('click', event => {
+      const cloud = event.target.closest?.('[data-cloud-member-id]');
+      const bubble = event.target.closest?.('[data-cloud-bubble-member-id]');
+      const target = cloud || bubble;
+      if (!target) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const memberId = cloud?.dataset.cloudMemberId || bubble?.dataset.cloudBubbleMemberId;
+      if (memberId) openCloudDetailForMember(memberId);
+    });
+  }
+  const cloudModal = $('cloud-detail');
+  if (cloudModal) {
+    cloudModal.addEventListener('click', event => {
+      if (event.target === cloudModal || event.target.closest?.('[data-close-cloud-detail]')) {
+        event.preventDefault();
+        closeCloudDetail();
+        return;
+      }
+      if (event.target.closest?.('[data-sync-cloud-assistant]')) {
+        event.preventDefault();
+        const memberId = state.cloudDetailMemberId || state.selectedId;
+        if (memberId) void syncCloudAssistantForMember(memberId);
+      }
+    });
+  }
   const toggleNav = $('ov-toggle-nav');
   if (toggleNav) toggleNav.addEventListener('click', () => toggleSidePanel('nav'));
   const toggleDetail = $('ov-toggle-detail');
@@ -2730,6 +3189,10 @@ function initControls() {
   $('retry-load').addEventListener('click', () => { void loadAll(); });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
+      if (state.cloudDetailMemberId) {
+        closeCloudDetail();
+        return;
+      }
       if (state.finder.open) {
         closeFinder({ focusToggle: true });
         return;
@@ -2994,6 +3457,19 @@ window.__CAMPUS_OVERVIEW__ = {
       } : null,
       pages: state.directory?.pages || null,
       taskSummaryCount: selected ? (state.taskSummaries.get(selected.officeKey)?.jobs?.length ?? 0) : 0,
+      cloudRender: state.cloudRender,
+      cloudDetailMemberId: state.cloudDetailMemberId || null,
+      cloudAssistant: selected ? (() => {
+        const view = cloudAssistantFor(selected);
+        return {
+          officeKey: selected.officeKey,
+          status: view.status,
+          source: view.source || null,
+          textLength: view.isMessage ? view.message.text.length : 0,
+          hasMessage: view.isMessage,
+          loginRequired: view.loginRequired === true,
+        };
+      })() : null,
       error: state.error ? String(state.error.message || state.error) : null,
     };
   },
@@ -3036,6 +3512,19 @@ async function initElectronDesktop() {
     };
     if (typeof desktop.onPromptsChanged === 'function') desktop.onPromptsChanged((list) => { void refreshPrompts(list); });
     void refreshPrompts();
+  }
+  if (typeof desktop.onCloudAssistantChanged === 'function') {
+    desktop.onCloudAssistantChanged((payload) => {
+      const accountUuid = String(payload?.accountUuid || '').trim().toLowerCase();
+      if (!accountUuid || !payload?.state) return;
+      for (const [officeKey, boundUuid] of state.cloudAccountByOfficeKey) {
+        if (boundUuid !== accountUuid) continue;
+        state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState(payload.state));
+        if (selectedMember()?.officeKey === officeKey) renderSelected({ preserveFocus: true });
+        if (state.cloudDetailMemberId && state.memberById.get(state.cloudDetailMemberId)?.officeKey === officeKey) renderCloudDetail();
+        if (state.layout) draw();
+      }
+    });
   }
   const button = document.getElementById('ov-accounts-btn');
   if (button) {

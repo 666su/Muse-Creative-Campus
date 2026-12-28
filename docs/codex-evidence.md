@@ -482,3 +482,36 @@
 - **做了什么**：保留真实工作记录并添加证据模板；明确小步验证、实际模型档位、疑似密钥处理和禁止提交真实账号信息。中英文 README 和第三方声明进一步区分叠号 Apache-2.0 代码、移植到 Electron 的账号环境逻辑与本项目新增的园区功能。
 - **改动文件**：`AGENTS.md`、`README.md`、`README.zh-CN.md`、`THIRD_PARTY_NOTICES.md`、`docs/codex-evidence.md`。
 - **怎么验证**：核对 `app/LICENSE`、`desktop/account-environment.mjs` 与 `desktop/preload-cloud.cjs` 的上游说明；`git diff --check`；按文件名和常见私钥格式扫描当前已跟踪文件，未匹配到密钥文件或私钥。检查已知账号标识与代理地址已从现行证据移除。历史提交未重写，公开前仍需审计。
+
+## 2026-12-28 · 对照 GitHub 已推代码与本地交付
+
+- **完成者与分工**：Codex 在 GitHub 连接器中只读核对公开仓库、默认分支提交与参赛文件，同时用 `git ls-remote` 交叉确认。
+- **做了什么**：核实检查时公开的 `main` 为 `bb9455c`，已经包含 Electron 园区、账号独立会话与节点设置、五层园区、选择/授权提醒及真实组织来源。远端已有 `AGENTS.md`、证据日志、八阶段证据包和第三方署名；本轮规则补充、托盘与迁移工具尚未推送。云朵和 ZIP 审批当时仍在本机验证。
+- **改动文件**：仅本日志。
+- **怎么验证**：远端提交与 `origin/main` SHA 一致；逐个确认参赛文件与本地新增模块是否存在。公开证据仍含实际账号标识和代理地址；指定常见私钥/令牌模式与仓库敏感文件名检查未匹配。未改远端分支、提交或发布记录。
+
+## 2026-12-28 · 工位白色小云朵：只读同步最近助手消息、园区全文与隐藏只读视图
+
+- **完成者**：DSH（DeepSeek Harness）实现与自测；Codex 独立验收待执行。模型 `deepseek-v4-1-flash-261214`；本轮推理档位未由工具回传。
+- **用户能感知的变化**：公司/部门近景中，点击某位 Muse 后，只在该成员头顶显示白色云朵气泡，最多 3 行显示最近实际已同步的一条助手消息；气泡尾尖锚定头像投影并随镜头旋转移动。点击气泡在园区内打开纯文本全文、来源与同步/消息时间。未选中的工位和全部总景不显示任何常驻云朵图标；保留原有仅悬停显示姓名。没有消息时明确区分「未绑定 Muse 账号」「尚未同步助手消息」「需登录 Muse 账号」；园区任务回执是独立来源，标为「园区任务回执（独立来源，非云端聊天）」，不冒充云端聊天。
+- **实现要点**：
+  - 前端新增 `campus/frontend/cloud-assistant-core.js`（状态/来源标签/纯文本预览），`campus-overview.js/html/css` 增加云朵层、当前成员气泡、园区全文弹层、成员面板只读同步区；切换楼层、部门、成员时清理旧气泡/弹层；100 成员合成场景由 boot 测试覆盖；`snapshot()` 只暴露状态/位置/长度，不包含回复文本或预览。
+  - `desktop/cloud-assistant.mjs` 新增进程内存缓存（按账号 UUID 隔离，不写明文到 userData/云盘目录）、来源标签、严格 IPC 校验（`event.sender === mainWindow.webContents`、`senderFrame === mainWindow.webContents.mainFrame`、精确 campus origin 与 `/campus-overview.html` 路径）、账号 UUID 校验、同 UUID 单 in-flight 合并、同步中删除账号不写回；消息仅走受信任 preload IPC，不新增 HTTP API。
+  - `desktop/cloud-assistant-window.mjs` 在无可见账号窗口时，按用户点击同步创建 `show:false` 的短寿命只读视图：复用账号原 `persist:muse-<uuid>` 会话与 `prepareAccountSession`（固定节点/代理认证、时区、UA、登录态），参数含 `--muse-readonly-observer`、`--muse-hidden-background`、`--muse-task-approval=0`、`--muse-auto-approve=0`；拒绝所有弹窗和站外导航；同步结束或异常在 `finally` 中销毁。可见账号窗口已打开时复用现有窗口，不新开窗口。
+  - `desktop/preload-cloud.cjs` 只读提取可见助手消息：沿用旧 Muse site adapter 的 `[data-message-author-role="assistant"]` / `[data-testid*="assistant" i]` 选择器，跳过 transient 状态词，读取 `<time>`/`data-timestamp`，识别登录页；不调用私有 API、不 fetch、不点击、不发送、不读 Cookie/凭据、不启用自动允许。`desktop/preload-campus.cjs` 仅向受信任本地页面暴露 get/sync/onChanged。
+  - 共享文件 `desktop/main.mjs`、`desktop/preload-cloud.cjs` 仅加入云朵最小 hook 与只读/隐藏参数；未修改托盘事件或 `startCampusChain`。审批/托盘并行改动留在工作区，未整文件暂存。
+- **改动文件**：`desktop/cloud-assistant.mjs`（新增）、`desktop/cloud-assistant-window.mjs`（新增）、`desktop/main.mjs`（最小 hook）、`desktop/preload-campus.cjs`、`desktop/preload-cloud.cjs`、`desktop/tests/cloud-assistant.test.mjs`（新增）、`desktop/tests/cloud-assistant-e2e.mjs`（新增）、`campus/frontend/cloud-assistant-core.js`（新增）、`campus/frontend/campus-overview.html`、`campus/frontend/campus-overview.css`、`campus/frontend/campus-overview.js`、`campus/frontend/test/campus-overview-boot.test.mjs`、`campus/frontend/test/cloud-assistant.test.mjs`（新增）、`campus/frontend/test/cloud-assistant-boot.test.mjs`（新增）、`campus/frontend/test/cloud-assistant-browser-shot.mjs`（新增）、`docs/evidence/cloud-assistant-2026-12-28/*.png`、`docs/codex-evidence.md`。
+- **怎么验证的**：
+  - `node --test desktop/tests/cloud-assistant.test.mjs` **8/8**：纯文本/来源标签、内存缓存不落盘、未绑定/未同步/需登录/保留旧消息、严格 IPC sender/origin/path 与 UUID 校验、可见窗口复用、隐藏视图 `show:false`/popup deny/站外导航拒绝/审批参数关闭/同 UUID 单 in-flight/删除账号不写回。
+  - `node --test desktop/tests/*.test.mjs` **48/48**（含并行任务审批、托盘、代理等桌面单测）。
+  - `node --test campus/frontend/test/cloud-assistant.test.mjs campus/frontend/test/cloud-assistant-boot.test.mjs` **5/5**（100 位合成成员；总景/未选中无云朵；切楼层、部门、账号不串；悬停仅姓名；2–3 行预览；尾尖随相机投影变化；全文弹层纯文本/来源/时间；未绑定/未同步/需登录；任务回执独立来源；无 HTTP 消息接口）。
+  - `node campus/frontend/test/campus-overview.test.mjs` **9/9**、`campus-overview-boot.test.mjs` **1/1**、`campus-floors.test.mjs` **4/4**、`office-entry.test.mjs` **3/3**。
+  - `node desktop/tests/cloud-assistant-e2e.mjs` **28/28**（真实 Electron 45，隔离本机盘副本/临时 userData/临时 CDP，仅合成账号 A/B 与本地 mock 页面，未触碰正式程序）：两个 mock session 均从园区点击同步；无可见云端窗口（前后 cloud page target=0，结束后隐藏视图已销毁）；A 的 `ja-JP` 会话读到 A 消息，B 的 `en-US` 会话读到登录页并显示「需登录 Muse 账号」；隐藏视图加载期间无 click/send/fetch；A→B→A 切换不串；`accounts.json` 哈希不变；无 `cloud-assistant-sync.json` 或顶层明文消息；`snapshot()` 不含消息/预览；未选中工位云朵图标数为 0、仅选中气泡可见。日志 `.campus-runtime/cloud-assistant-e2e.log`。
+  - `node campus/frontend/test/cloud-assistant-browser-shot.mjs`：真实无头 Chrome 隔离 profile + 合成 100 成员演示后端/真实前端，注入 mock 桌面桥，产出 `browser-cloud-bubble.png`、`browser-cloud-fulltext.png`；Electron E2E 产出 `electron-cloud-bubble.png`、`electron-cloud-fulltext.png`、`electron-cloud-login-required.png`。截图在 `docs/evidence/cloud-assistant-2026-12-28/`。
+- **未验证 / 已知边界**：
+  - 未用真实 muse.ai 登录态验证真实 DOM；选择器沿用旧 Muse 站点适配器，若真实页面结构不同可能读不到可见助手消息（会如实显示尚未同步，不伪造）。未调用任何私有 API。
+  - 隐藏只读视图加载账号配置的 `CLOUD_URL` 根页，不保证等于用户之前打开的某个具体线程；若根页没有可见助手消息，需在已打开的具体线程窗口同步。
+  - 缓存只在主进程内存，重启后清空需重新同步；未实现常驻后台观察，只有明确用户点击同步。
+  - 隐藏视图为 `show:false` 且 `paintWhenInitiallyHidden:true`，Chromium 在隐藏窗口内可能仍报告 `visibilityState=visible`（用于 DOM 布局读取）；E2E 以无可见页面 target/窗口选项单测验证隐藏与销毁，未做 OS 级窗口可见性断言。
+  - 任务回执仅完成数据模型/来源标签/展示隔离，尚无实际任务回执生产路径；不会把任务回执称为云端聊天。
+  - 未重建安装版/未推送/未发布；真实账号与正式运行程序未操作。

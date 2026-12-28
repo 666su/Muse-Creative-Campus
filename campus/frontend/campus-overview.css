@@ -901,3 +901,174 @@ code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size
 .ov-chat-optional { margin-top: 12px; border-top: 1px dashed rgba(255,255,255,.12); padding-top: 8px; }
 .ov-chat-optional > summary { cursor: pointer; color: #9fb4c7; font-size: 12px; }
 .ov-cloud-chat .ov-form-row { align-items: flex-start; }
+
+/* ---- Workstation cloud: small white cloud + selected member message bubble */
+#cloud-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 4;
+}
+.work-cloud-anchor {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.cloud-bubble {
+  position: absolute;
+  left: 0;
+  bottom: 6px;
+  transform: translateX(-50%);
+  min-width: 108px;
+  max-width: min(260px, 34vw);
+  padding: 8px 10px;
+  border: 1px solid #c9d8e0;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #152934;
+  box-shadow: 0 8px 22px rgba(2, 14, 22, .46);
+  pointer-events: auto;
+  cursor: pointer;
+  text-align: left;
+  font: 11.5px/1.38 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  z-index: 5;
+}
+.cloud-bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border: 7px solid transparent;
+  border-top-color: #ffffff;
+  border-bottom: 0;
+  filter: drop-shadow(0 1px 1px rgba(5, 18, 26, .28));
+}
+.cloud-bubble:hover { border-color: #6fbfae; box-shadow: 0 0 0 2px rgba(111, 191, 174, .28), 0 9px 24px rgba(2, 14, 22, .5); }
+.cloud-bubble:focus-visible { outline: 2px solid #a5e4d3; outline-offset: 2px; }
+.cloud-bubble-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  max-height: calc(1.38em * 3);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cloud-bubble.is-ready { background: #ffffff; }
+.cloud-bubble.is-not_synced,
+.cloud-bubble.is-unbound,
+.cloud-bubble.is-login_required {
+  background: #f7fafb;
+  color: #405766;
+  border-style: dashed;
+}
+.cloud-bubble.is-login_required { border-color: #c79a52; color: #6f4a16; }
+.cloud-bubble.is-unbound { border-color: #9aaab5; }
+
+/* ---- In-campus full message modal (plain text, source/time) --------------- */
+.ov-cloud-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(4, 14, 22, .68);
+  backdrop-filter: blur(4px);
+}
+.ov-cloud-modal[hidden] { display: none; }
+.ov-cloud-dialog {
+  width: min(680px, 94vw);
+  max-height: 86vh;
+  overflow: auto;
+  padding: 18px 20px;
+  border: 1px solid #3d6275;
+  border-radius: 16px;
+  background: #102430;
+  color: #e6f1f6;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .55);
+}
+.ov-cloud-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ov-cloud-kicker { color: #8fb9c9; font-size: 11px; letter-spacing: .04em; }
+.ov-cloud-dialog h2 { margin: 4px 0 8px; font-size: 18px; overflow-wrap: anywhere; }
+.ov-cloud-close {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid #456b7f;
+  border-radius: 9px;
+  background: #173342;
+  color: #dcebf1;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ov-cloud-close:hover { background: #23485b; }
+.ov-cloud-status {
+  display: inline-block;
+  margin: 0 0 10px;
+  padding: 3px 9px;
+  border: 1px solid #4d7284;
+  border-radius: 999px;
+  background: #16313f;
+  color: #cfe6ee;
+  font-size: 11px;
+}
+.ov-cloud-status.is-ready { border-color: #6fbfae; color: #dff6ef; }
+.ov-cloud-status.is-login_required { border-color: #c79a52; color: #ffe3b6; }
+.ov-cloud-status.is-unbound { border-color: #8b9ba6; color: #d4dde3; }
+.ov-cloud-fulltext {
+  margin: 0 0 12px;
+  padding: 12px 13px;
+  max-height: 42vh;
+  overflow: auto;
+  border: 1px solid #2e4b5b;
+  border-radius: 11px;
+  background: #0a1b25;
+  color: #edf7fa;
+  font-size: 13px;
+  line-height: 1.68;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ov-cloud-meta { display: grid; gap: 4px; margin-bottom: 12px; color: #c5d9e2; font-size: 12px; }
+.ov-cloud-meta strong { color: #f3fbfd; font-weight: 650; }
+.ov-cloud-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.ov-cloud-actions button { cursor: pointer; }
+.ov-cloud-actions button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ---- Member panel summary -------------------------------------------------- */
+.ov-cloud-assistant { border-top: 1px solid #284555; padding-top: 10px; }
+.ov-cloud-summary { display: grid; gap: 5px; margin-bottom: 8px; }
+.ov-cloud-badge {
+  justify-self: start;
+  padding: 2px 8px;
+  border: 1px solid #46697b;
+  border-radius: 999px;
+  background: #173342;
+  color: #d6eaf2;
+  font-size: 10.5px;
+}
+.ov-cloud-summary.is-ready .ov-cloud-badge { border-color: #6fbfae; color: #dff6ef; }
+.ov-cloud-summary.is-login_required .ov-cloud-badge { border-color: #c79a52; color: #ffe3b6; }
+.ov-cloud-preview {
+  margin: 0;
+  padding: 8px 9px;
+  border: 1px solid #31505f;
+  border-radius: 9px;
+  background: #0c1d27;
+  color: #e7f2f6;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: 6em;
+  overflow: hidden;
+}

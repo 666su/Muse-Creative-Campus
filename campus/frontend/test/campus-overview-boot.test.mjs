@@ -83,6 +83,7 @@ function installDom({ search = '' } = {}) {
     'ov-floor-nav', 'ov-quick-roster',
     'ov-finder', 'ov-finder-toggle', 'ov-finder-panel', 'ov-finder-input', 'ov-finder-results', 'ov-finder-note',
     'ov-account-station-link', 'ov-accounts-btn', 'ov-settings-btn',
+    'cloud-layer', 'cloud-detail',
   ];
   const elements = new Map(ids.map(id => [id, makeElement(id)]));
   elements.get('ov-finder-panel').hidden = true;
@@ -295,6 +296,7 @@ test('real overview controller boots, enters a zone close-up, opens the member p
     .replace("from '/preview/office-geometry.js'", `from '${toUrl(path.join(projectRoot, 'public/office-geometry.js'))}'`)
     .replace("from '/preview/office-org-view.js'", `from '${toUrl(path.join(projectRoot, 'public/office-org-view.js'))}'`)
     .replace("from './campus-overview-core.js'", `from '${toUrl(path.join(frontendDir, 'campus-overview-core.js'))}'`)
+    .replace("from './cloud-assistant-core.js'", `from '${toUrl(path.join(frontendDir, 'cloud-assistant-core.js'))}'`)
     .replace("import('/preview/office-scene.js')", `import('${toUrl(stub)}')`);
   const controllerPath = path.join(scratchDir, 'campus-overview.js');
   fs.writeFileSync(controllerPath, source, 'utf8');
