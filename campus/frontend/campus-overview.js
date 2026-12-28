@@ -3,6 +3,7 @@ import { orgEscape as esc, orgMemberRoleLabel } from '/preview/office-org-view.j
 import {
   ALL_ZONE,
   DIRECT_ZONE,
+  PUBLIC_ZONE,
   TALENT_ZONE,
   MEETING_ZONE,
   DIRECTORY_PAGE_LIMIT,
@@ -11,14 +12,16 @@ import {
   loadCampusDirectory,
   fetchZoneMembers,
   buildCampusLayout,
+  floorForZone,
   sceneLayoutForZone,
   parseCampusDeepLink,
   buildCampusDeepLink,
   resolveCampusZone,
   zoneForMember,
   findMemberByOfficeKey,
+  findCampusMembers,
   officeRouteForMember,
-  office3dUrlForMember,
+  officeStudioHref,
   zoneCameraSpec,
 } from './campus-overview-core.js';
 
@@ -26,6 +29,7 @@ const $ = id => document.getElementById(id);
 const AUTO_REFRESH_MS = 20000;
 const CHAT_POLL_MS = 2000;
 const CHAT_POLL_MAX = 20;
+const PANEL_PREFS_KEY = 'mcc.campusOverview.panels.v1';
 const jobStateLabels = {
   queued: '排队中', leased: '已接单', running: '执行中', uncertain: '待核实',
   succeeded: '已完成', failed: '失败', cancelled: '已取消',
@@ -61,6 +65,8 @@ const state = {
   refreshInFlight: false,
   refreshController: null,
   panelView: 'summary',
+  sidePanels: { nav: true, detail: true },
+  finder: { open: false, query: '', activeIndex: 0 },
   jobDrafts: new Map(),
   chatDrafts: new Map(),
   operator: { token: '', verified: false, legacy: false, identity: null, checking: false, error: '' },
@@ -84,6 +90,8 @@ let projected = [];
 let drag = null;
 let memberLabels = new Map();
 let regionLabels = new Map();
+let floorHotspots = [];
+let managerHotspots = [];
 
 function newRequestId() {
   try {
@@ -312,11 +320,184 @@ function urlWithEmbedHash(url) {
 
 function updateUrl({ replace = false } = {}) {
   const selected = selectedMember();
-  const url = buildCampusDeepLink({ zone: state.zoneKey, memberKey: selected?.officeKey || null });
+  const url = buildCampusDeepLink({
+    zone: state.zoneKey,
+    memberKey: selected?.officeKey || null,
+    panel: selected ? state.panelView : 'summary',
+  });
   const target = urlWithEmbedHash(url);
   if (location.pathname + location.search + String(location.hash || '') === target) return;
   if (replace) history.replaceState({}, '', target);
   else history.pushState({}, '', target);
+}
+
+// ---- Side panel preference + expand/collapse (never touches member data) ----
+
+function readSidePanelPrefs() {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage || typeof storage.getItem !== 'function') return null;
+    const raw = storage.getItem(PANEL_PREFS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return { nav: parsed.nav !== false, detail: parsed.detail !== false };
+  } catch {
+    return null;
+  }
+}
+
+function saveSidePanelPrefs() {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage || typeof storage.setItem !== 'function') return;
+    storage.setItem(PANEL_PREFS_KEY, JSON.stringify({
+      nav: state.sidePanels.nav !== false,
+      detail: state.sidePanels.detail !== false,
+    }));
+  } catch { /* local preference only */ }
+}
+
+function applySidePanelsDom() {
+  const layout = $('ov-layout');
+  const navPane = $('ov-nav-pane');
+  const detailPane = $('ov-detail-pane');
+  const navBtn = $('ov-toggle-nav');
+  const detailBtn = $('ov-toggle-detail');
+  const navOpen = state.sidePanels.nav !== false;
+  const detailOpen = state.sidePanels.detail !== false;
+  if (layout && layout.classList) {
+    layout.classList.toggle('is-nav-collapsed', !navOpen);
+    layout.classList.toggle('is-detail-collapsed', !detailOpen);
+  }
+  if (navPane) navPane.hidden = !navOpen;
+  if (detailPane) detailPane.hidden = !detailOpen;
+  if (navBtn) {
+    navBtn.setAttribute('aria-expanded', String(navOpen));
+    navBtn.textContent = navOpen ? '隐藏导航' : '显示导航';
+    navBtn.title = navOpen ? '隐藏总景导航' : '显示总景导航';
+  }
+  if (detailBtn) {
+    detailBtn.setAttribute('aria-expanded', String(detailOpen));
+    detailBtn.textContent = detailOpen ? '隐藏成员面板' : '显示成员面板';
+    detailBtn.title = detailOpen ? '隐藏成员操作面板与当前分区名单' : '显示成员操作面板与当前分区名单';
+  }
+}
+
+function resizeSceneForLayout() {
+  if (!state.layout) return;
+  if (cameraAutomatic) fitCameraForZone(state.zoneKey);
+  else draw();
+}
+
+function setSidePanel(which, open, { persist = true, resize = true } = {}) {
+  if (which !== 'nav' && which !== 'detail') return false;
+  const next = Boolean(open);
+  if (state.sidePanels[which] === next) return false;
+  state.sidePanels[which] = next;
+  applySidePanelsDom();
+  if (persist) saveSidePanelPrefs();
+  if (resize) resizeSceneForLayout();
+  return true;
+}
+
+function toggleSidePanel(which) {
+  setSidePanel(which, !state.sidePanels[which]);
+}
+
+function ensureDetailPanelVisible() {
+  if (state.sidePanels.detail !== false) return false;
+  state.sidePanels.detail = true;
+  applySidePanelsDom();
+  saveSidePanelPrefs();
+  return true;
+}
+
+function restoreSidePanelPrefs() {
+  const prefs = readSidePanelPrefs();
+  if (prefs) state.sidePanels = { nav: prefs.nav, detail: prefs.detail };
+  applySidePanelsDom();
+}
+
+// ---- Whole-group studio finder (filters already-loaded directory only) ------
+
+function finderMembers() {
+  return findCampusMembers(state.directory, state.finder.query, { limit: 20 });
+}
+
+function renderFinderResults() {
+  const resultsEl = $('ov-finder-results');
+  const note = $('ov-finder-note');
+  const input = $('ov-finder-input');
+  if (!resultsEl) return;
+  if (!state.directory) {
+    resultsEl.innerHTML = '';
+    if (note) note.textContent = state.error ? '目录未加载，暂时无法查找成员。' : '正在加载组织目录…';
+    if (input) input.setAttribute('aria-expanded', String(state.finder.open));
+    return;
+  }
+  const { total, items } = finderMembers();
+  if (state.finder.activeIndex >= items.length) state.finder.activeIndex = Math.max(0, items.length - 1);
+  if (state.finder.activeIndex < 0) state.finder.activeIndex = 0;
+  resultsEl.innerHTML = items.map((person, index) => {
+    const info = statusInfoFor(person);
+    const active = index === state.finder.activeIndex;
+    return `<button type="button" class="ov-finder-result${active ? ' is-active' : ''}${person.inTalentPool ? ' is-talent' : ''}" id="ov-finder-option-${index}" role="option" aria-selected="${active}" data-finder-member="${esc(person.id)}" data-office-key="${esc(person.officeKey || '')}">
+      <strong>${esc(person.name)}</strong>
+      <small>${esc(roleLabelFor(person))} · ${esc(memberContext(person))} · ${esc(info.label)}</small>
+    </button>`;
+  }).join('');
+  if (note) {
+    note.textContent = total
+      ? `共 ${total} 位匹配${total > items.length ? `，显示前 ${items.length} 位，请继续输入缩小范围` : ''} · 回车打开成员面板，再点「进入 3D 工作室」`
+      : '没有匹配的成员（仅在已加载目录内按姓名/显示名称过滤，包含待聘）';
+  }
+  if (input) {
+    input.setAttribute('aria-expanded', String(state.finder.open));
+    if (items.length) input.setAttribute('aria-activedescendant', `ov-finder-option-${state.finder.activeIndex}`);
+    else input.removeAttribute('aria-activedescendant');
+  }
+}
+
+function openFinder() {
+  state.finder.open = true;
+  const panel = $('ov-finder-panel');
+  const toggle = $('ov-finder-toggle');
+  if (panel) panel.hidden = false;
+  if (toggle) toggle.setAttribute('aria-expanded', 'true');
+  renderFinderResults();
+  const input = $('ov-finder-input');
+  if (input) {
+    try { input.focus(); } catch { /* ignore */ }
+  }
+}
+
+function closeFinder({ focusToggle = false } = {}) {
+  state.finder.open = false;
+  const panel = $('ov-finder-panel');
+  const toggle = $('ov-finder-toggle');
+  if (panel) panel.hidden = true;
+  if (toggle) toggle.setAttribute('aria-expanded', 'false');
+  const input = $('ov-finder-input');
+  if (input) input.setAttribute('aria-expanded', 'false');
+  if (focusToggle && toggle) {
+    try { toggle.focus(); } catch { /* ignore */ }
+  }
+}
+
+function chooseFinderMember(memberId) {
+  closeFinder();
+  if (!state.memberById.has(memberId)) return;
+  selectMember(memberId, { push: true });
+}
+
+function managerStudioHref(floor, person) {
+  if (!floor || !person || !person.officeKey) return null;
+  return officeStudioHref({
+    officeKey: person.officeKey,
+    zone: floor.zoneKey,
+    memberKey: person.officeKey,
+  }) || person.officeRoute || `/office/${encodeURIComponent(person.officeKey)}`;
 }
 
 // ---- Member drafts and authenticated operator ------------------------------
@@ -450,12 +631,13 @@ function renderNav() {
   if (!state.directory || !state.layout) {
     summary.textContent = state.error ? '目录未加载' : '加载中…';
     nav.innerHTML = state.error ? '<p class="ov-empty">组织目录不可用，未显示任何成员。</p>' : '';
+    renderFloorNav();
     return;
   }
   const t = state.directory.totals;
   summary.innerHTML = `<strong>${t.members}</strong> 位成员 · 在岗 <strong>${t.employees}</strong> 人<br>
     <span class="talent-count">${t.talentPool} 位应聘中（非在岗）</span><br>
-    ${t.companies} 品牌 · ${t.departments} 部门 · ${state.directory.pages.total} 页目录`;
+    ${t.companies} 品牌 · ${t.departments} 部门 · ${state.layout.floors?.length || 0} 层 · ${state.directory.pages.total} 页目录`;
   const zoneCount = key => state.layout.zones.get(key)?.memberIds.length ?? 0;
   const button = (key, label, { sub = false, talent = false, meeting = false } = {}) => {
     const active = state.zoneKey === key;
@@ -464,30 +646,63 @@ function renderNav() {
     return `<button type="button" class="${classes}" data-zone="${esc(key)}" aria-pressed="${active}">
       <span class="nav-label">${esc(label)}</span><span class="nav-count">${esc(count)}</span></button>`;
   };
+  const floorButton = floor => {
+    const active = state.zoneKey === floor.zoneKey;
+    const count = floor.kind === 'public' ? `${floor.memberCount} 位待聘` : `${floor.memberCount} 人`;
+    return `<button type="button" class="ov-nav-btn ov-floor-row-btn${active ? ' is-active' : ''}" data-zone="${esc(floor.zoneKey)}" data-floor-id="${esc(floor.id)}" aria-pressed="${active}">
+      <span class="nav-label">${esc(floor.code)} · ${esc(floor.name)}</span><span class="nav-count">${esc(count)}</span></button>`;
+  };
   const parts = [];
-  parts.push('<p class="ov-nav-group-title">品牌公司</p>');
-  for (const company of state.directory.companies) {
-    parts.push('<div class="ov-nav-group">');
-    parts.push(button(`company:${company.id}`, company.name));
-    for (const department of company.departments) {
-      parts.push(button(`department:${department.id}`, department.name, { sub: true }));
+  const floors = state.layout.floors || [];
+  for (const floor of floors) {
+    parts.push(`<div class="ov-nav-floor" data-floor-id="${esc(floor.id)}">`);
+    parts.push(floorButton(floor));
+    if (floor.kind === 'public') {
+      parts.push(`<p class="ov-nav-floor-note">${esc(floor.subtitle || '')}</p>`);
+      parts.push('<div class="ov-nav-floor-sub">');
+      parts.push(button(TALENT_ZONE, '人才市场（待聘）', { sub: true, talent: true }));
+      parts.push(button(MEETING_ZONE, '共享会议区', { sub: true, meeting: true }));
+      parts.push('</div>');
+      parts.push('<a class="ov-nav-floor-link" href="/campus-account-station.html">共享账号站入口 →</a>');
+    } else {
+      const manager = floor.managerRoom;
+      if (!manager || manager.vacant) {
+        parts.push(`<p class="ov-nav-manager is-vacant">${esc(manager?.title || '经理室')} · ${esc(manager?.note || '未指定（空置）')}</p>`);
+      } else if (manager.kind === 'direct_coordination') {
+        parts.push(`<div class="ov-nav-manager"><span>${esc(manager.title)} · ${esc(manager.subtitle || '现有部门负责人入口')}</span>${(manager.links || []).map(link => `<a href="${esc(managerStudioHref(floor, link))}" data-manager-office="${esc(link.officeKey)}">${esc(link.displayName)}${link.departmentName ? `（${esc(link.departmentName)}）` : ''} · 个人办公室 →</a>`).join('')}</div>`);
+      } else {
+        parts.push(`<div class="ov-nav-manager"><span>${esc(manager.title)}</span><a href="${esc(managerStudioHref(floor, manager))}" data-manager-office="${esc(manager.officeKey)}">${esc(manager.displayName)} · 个人办公室 →</a></div>`);
+      }
+      parts.push('<div class="ov-nav-floor-sub">');
+      for (const department of floor.departments || []) {
+        parts.push(button(`department:${department.id}`, department.name, { sub: true }));
+      }
+      parts.push('</div>');
     }
     parts.push('</div>');
   }
-  if (!state.directory.companies.length) parts.push('<p class="ov-empty">暂无品牌公司。</p>');
-  parts.push('<p class="ov-nav-group-title">集团直属</p>');
-  parts.push('<div class="ov-nav-group">');
-  parts.push(button(DIRECT_ZONE, '集团直属'));
-  for (const department of state.directory.directDepartments) {
-    parts.push(button(`department:${department.id}`, department.name, { sub: true }));
-  }
-  parts.push('</div>');
-  parts.push('<p class="ov-nav-group-title">人才市场</p>');
-  parts.push(button(TALENT_ZONE, '人才市场 · 应聘中', { talent: true }));
-  parts.push('<p class="ov-nav-group-title">共享会议区</p>');
-  parts.push(button(MEETING_ZONE, '共享会议区', { meeting: true }));
   nav.innerHTML = parts.join('');
   $('ov-nav-home').classList.toggle('is-active', state.zoneKey === ALL_ZONE);
+  renderFloorNav();
+}
+
+function renderFloorNav() {
+  const el = $('ov-floor-nav');
+  if (!el) return;
+  if (!state.directory || !state.layout?.floors?.length) {
+    el.innerHTML = '';
+    return;
+  }
+  const activeFloor = floorForZone(state.layout, state.zoneKey);
+  const parts = [
+    `<button type="button" class="ov-floor-btn${state.zoneKey === ALL_ZONE ? ' is-active' : ''}" data-zone="${ALL_ZONE}" aria-pressed="${state.zoneKey === ALL_ZONE}"><strong>总景</strong><span>全部 ${state.layout.floors.length} 层</span></button>`,
+  ];
+  for (const floor of state.layout.floors) {
+    const active = Boolean(activeFloor && activeFloor.id === floor.id);
+    const count = floor.kind === 'public' ? `${floor.memberCount} 位待聘` : `${floor.memberCount} 人`;
+    parts.push(`<button type="button" class="ov-floor-btn${active ? ' is-active' : ''}" data-zone="${esc(floor.zoneKey)}" data-floor-id="${esc(floor.id)}" aria-pressed="${active}" title="${esc(floor.subtitle || floor.name)}"><strong>${esc(floor.code)}</strong><span>${esc(floor.name)}</span><em>${esc(count)}</em></button>`);
+  }
+  el.innerHTML = parts.join('');
 }
 
 function rosterMembers() {
@@ -510,16 +725,26 @@ function renderRoster() {
   }
   const zone = activeZone();
   const members = rosterMembers();
-  title.textContent = zone.name;
-  count.textContent = zone.kind === 'talent' ? `${members.length} 位应聘中` : zone.kind === 'meeting' ? '入口' : `${members.length} 人`;
+  renderQuickRoster(zone, members);
+  const floor = floorForZone(state.layout, state.zoneKey);
+  title.textContent = floor ? `${floor.code} · ${zone.name}` : zone.name;
+  count.textContent = zone.kind === 'public'
+    ? `${floor?.memberCount ?? 0} 位待聘`
+    : zone.kind === 'talent'
+      ? `${members.length} 位应聘中`
+      : zone.kind === 'meeting'
+        ? '入口'
+        : `${members.length} 人`;
   if (zone.kind === 'all') {
     note.textContent = `全部 ${members.length} 位成员：在岗 ${state.directory.totals.employees} 人，人才市场 ${state.directory.totals.talentPool} 位（应聘中，不按在岗员工计）。点击成员打开操作面板。`;
+  } else if (zone.kind === 'public') {
+    note.textContent = '1F 公共层：人才市场（待聘，非在岗）、共享会议区（shared-a / shared-b）与共享账号站入口；点击楼层导航进入品牌层或集团直属层。';
   } else if (zone.kind === 'company') {
-    note.textContent = `品牌公司 · ${zone.roomIds.length} 个部门 · ${members.length} 人。当前近景只突出本公司的成员与工位。`;
+    note.textContent = `${floor?.code || ''} 品牌公司层 · ${floor?.departments?.length ?? 0} 个部门 + 经理室 · ${members.length} 人。当前近景只突出本层成员与工位。`;
   } else if (zone.kind === 'department') {
-    note.textContent = `${zone.companyName || '集团直属'} / ${zone.name} · 当前部门 ${members.length} 人。当前近景只突出本部门成员与工位。`;
+    note.textContent = `${floor?.code || ''} ${zone.companyName || '集团直属'} / ${zone.name} · 当前部门 ${members.length} 人。当前近景只突出本部门成员与工位。`;
   } else if (zone.kind === 'direct') {
-    note.textContent = `集团直属 · ${zone.roomIds.length} 个部门 · ${members.length} 人。当前近景只突出集团直属成员与工位。`;
+    note.textContent = `${floor?.code || ''} 集团直属层 · ${floor?.departments?.length ?? 0} 个部门 + 统筹办公室 · ${members.length} 人。当前近景只突出本层成员与工位。`;
   } else if (zone.kind === 'talent') {
     note.textContent = '应聘中 · 非在岗 · 未分配部门；不参与普通派单、借调或会议，也不具备经理权限。';
   } else if (zone.kind === 'meeting') {
@@ -536,6 +761,13 @@ function renderRoster() {
     </div>`;
     return;
   }
+  if (zone.kind === 'public') {
+    const features = floor?.features || [];
+    roster.innerHTML = `<div class="ov-public-links">${features.map(feature => feature.zoneKey
+      ? `<button type="button" class="ov-nav-btn" data-roster-zone="${esc(feature.zoneKey)}"><span class="nav-label">${esc(feature.label)}</span><span class="nav-count">${esc(feature.detail || '')}</span></button>`
+      : `<a class="ov-nav-btn" href="${esc(feature.href)}"><span class="nav-label">${esc(feature.label)}</span><span class="nav-count">${esc(feature.detail || '')}</span></a>`).join('')}</div>`;
+    return;
+  }
   if (!members.length) {
     roster.innerHTML = '<div class="ov-empty">当前分区没有成员。</div>';
     return;
@@ -548,6 +780,21 @@ function renderRoster() {
       <small>${esc(roleLabelFor(person))}${zone.kind === 'all' ? ` · ${esc(memberContext(person))}` : ''}</small>
     </button>`;
   }).join('');
+}
+
+function renderQuickRoster(zone, members) {
+  const host = $('ov-quick-roster');
+  if (!host) return;
+  if (!state.directory || !state.layout || zone.kind === 'public' || zone.kind === 'meeting' || !members.length) {
+    host.innerHTML = '';
+    host.hidden = true;
+    return;
+  }
+  host.hidden = false;
+  host.innerHTML = `<span class="ov-quick-label">${zone.kind === 'all' ? '全部名单' : '名单'}</span>${members.map(person => {
+    const info = statusInfoFor(person);
+    return `<button type="button" class="ov-quick-member${state.selectedId === person.id ? ' is-selected' : ''}" data-member-id="${esc(person.id)}" data-office-key="${esc(person.officeKey || '')}" title="${esc(person.name)} · ${esc(info.label)}"><span class="ov-quick-dot is-${esc(info.tone)}"></span>${esc(person.name)}</button>`;
+  }).join('')}`;
 }
 
 function capturePanelFocus() {
@@ -786,7 +1033,7 @@ function renderSummarySection(person, info) {
       <div>身份：${esc(roleLabelFor(person))}</div>
       <div>状态证据：组织目录 status / available${person.statusUpdatedAt ? ` · 状态时间 ${esc(statusAt)}` : ''}${person.available ? ' · 当前可接单' : ' · 当前不可接单'}</div>
       <div>提供者：${esc(person.providerId || '—')} · 已登记组织账号：${person.accountLinked ? '是（不代表桌面绑定）' : '否'}</div>
-      <div>${person.inTalentPool ? '应聘中成员不参与普通派单、借调或会议；可进入专属办公室。' : '状态来自现有组织目录与任务状态，不由 3D 动作推断。'}</div>
+      <div>${person.inTalentPool ? '应聘中成员不参与普通派单、借调或会议；可进入 3D 工作室。' : '状态来自现有组织目录与任务状态，不由 3D 动作推断。'}</div>
       <div class="ov-key">officeKey：${esc(person.officeKey || '—')}</div>
     </div>
     <p class="ov-hint">目录生成 ${esc(generated)} · 本页刷新 ${esc(formatTime(state.lastRefreshAt))} · 自动刷新${state.autoRefresh ? '开启' : '已停止'}。任务正文、其他成员私聊、账号 UUID 与凭据不会在本面板显示。</p>
@@ -802,21 +1049,30 @@ function renderSelected({ preserveFocus = true } = {}) {
   const focus = preserveFocus ? capturePanelFocus() : null;
   const person = selectedMember();
   if (!person) {
-    el.innerHTML = '<h2>成员操作面板</h2><p class="ov-muted">单击人物、工位或当前分区列表中的成员，先打开操作面板，再选择「对话」「派活」或「进入专属办公室」。</p>';
+    el.innerHTML = '<h2>成员操作面板</h2><p class="ov-muted">单击人物、工位或当前分区列表中的成员，先打开操作面板，再选择「对话」「派活」或「进入 3D 工作室」（原资料页作为「成员资料」次级入口）。</p>';
     return;
   }
   const info = statusInfoFor(person);
-  const route = officeRouteForMember(person);
-  const office3d = office3dUrlForMember(person);
+  const profileRoute = officeRouteForMember(person);
+  const studioHref = officeStudioHref({
+    officeKey: person.officeKey,
+    zone: state.zoneKey,
+    memberKey: person.officeKey,
+  });
   const view = state.panelView;
   const tabs = [
     { key: 'summary', label: '详情' },
     { key: 'chat', label: '对话' },
     { key: 'job', label: '派活' },
   ];
-  const actionButtons = tabs.map(tab =>
-    `<button type="button" class="${view === tab.key ? 'is-active' : ''}" data-panel-view="${tab.key}" aria-pressed="${view === tab.key}">${tab.label}</button>`).join('')
-    + (route ? `<a class="ov-primary" data-enter-office href="${esc(route)}">进入专属办公室</a>` : '<span class="ov-block">缺少稳定办公室地址</span>');
+  const tabButtons = tabs.map(tab =>
+    `<button type="button" class="${view === tab.key ? 'is-active' : ''}" data-panel-view="${tab.key}" aria-pressed="${view === tab.key}">${tab.label}</button>`).join('');
+  const primaryAction = studioHref
+    ? `<a class="ov-primary ov-enter-studio" data-enter-studio href="${esc(studioHref)}">进入 3D 工作室</a>`
+    : '<span class="ov-block">缺少稳定办公室地址</span>';
+  const secondaryAction = profileRoute
+    ? `<a class="ov-secondary ov-member-profile" data-open-profile href="${esc(profileRoute)}">成员资料</a>`
+    : '';
   const body = view === 'chat' ? renderChatSection(person, info)
     : view === 'job' ? renderJobSection(person, info)
       : renderSummarySection(person, info);
@@ -829,8 +1085,10 @@ function renderSelected({ preserveFocus = true } = {}) {
         ${person.inTalentPool ? '<span class="ov-selected-badge">应聘中 · 非在岗</span>' : ''}
       </div>
     </div>
-    <div class="ov-selected-actions ov-panel-actions">${actionButtons}</div>
-    ${office3d && view === 'summary' ? `<p class="ov-hint"><a href="${esc(office3d)}">打开 3D 专属办公室</a></p>` : ''}
+    <div class="ov-selected-actions ov-panel-actions">
+      <div class="ov-panel-tabs" role="tablist" aria-label="成员面板页签">${tabButtons}</div>
+      <div class="ov-panel-cta">${primaryAction}${secondaryAction}</div>
+    </div>
     <div class="ov-panel-body">${body}</div>`;
   // Keep the typed credential only in the live password input / in-memory state,
   // never as a serialized HTML attribute.
@@ -850,22 +1108,26 @@ function renderScope() {
   }
   const zone = activeZone();
   const count = zone.memberIds.length;
+  const floor = floorForZone(state.layout, state.zoneKey);
   document.body.dataset.zone = zone.key;
   applyRegionLabelVisibility();
   if (zone.kind === 'all') {
-    title.textContent = `全部员工总景 · ${state.directory.totals.members} 位成员`;
-    note.textContent = `在岗 ${state.directory.totals.employees} 人 · 人才市场 ${state.directory.totals.talentPool} 位应聘中（非在岗） · 总景用轻量标记显示全部成员；进入公司或部门后只突出当前分区的人与工位`;
+    title.textContent = `全部员工总景 · ${state.directory.totals.members} 位成员 · ${state.layout.floors?.length || 0} 层`;
+    note.textContent = `在岗 ${state.directory.totals.employees} 人 · 人才市场 ${state.directory.totals.talentPool} 位应聘中（非在岗） · 每层含经理室/统筹办公室与部门，品牌层与直属层分开；总景显示全部楼层与轻量标记，进入楼层或部门后只突出当前分区的人与工位`;
+  } else if (zone.kind === 'public') {
+    title.textContent = `${floor?.code || '1F'} ${floor?.name || '公共层'} · 人才市场 ${state.directory.totals.talentPool} 位待聘 · 共享会议区 · 共享账号站`;
+    note.textContent = '公共层：人才市场（待聘，非在岗）、共享会议区（shared-a / shared-b）与共享账号站入口（/campus-account-station.html）；点击楼层导航进入品牌层或集团直属层';
   } else if (zone.kind === 'talent') {
-    title.textContent = `人才市场 · ${count} 位应聘中（非在岗）`;
-    note.textContent = '独立区域 · 只显示待聘成员与工位；显眼琥珀标记 · 未分配部门，不按在岗员工计';
+    title.textContent = `${floor?.code || '1F'} 人才市场 · ${count} 位应聘中（非在岗）`;
+    note.textContent = '公共层 · 只显示待聘成员与工位；显眼琥珀标记 · 未分配部门，不按在岗员工计';
   } else if (zone.kind === 'meeting') {
-    title.textContent = '共享会议区 · 导航';
-    note.textContent = '仅定位到中央共享会议区；可进入 /campus-meeting-room.html 总入口与 shared-a / shared-b 会议室（由独立会议页提供）';
+    title.textContent = `${floor?.code || '1F'} 共享会议区 · 导航`;
+    note.textContent = '公共层 · 仅定位到中央共享会议区；可进入 /campus-meeting-room.html 总入口与 shared-a / shared-b 会议室（由独立会议页提供）';
   } else {
-    title.textContent = `${zone.name} · ${count} 人`;
+    title.textContent = `${floor?.code ? floor.code + ' · ' : ''}${floor?.kind === 'direct' ? floor.name : zone.name} · ${count} 人`;
     note.textContent = zone.kind === 'department'
-      ? `${zone.companyName || '集团直属'} · 部门近景：只突出本部门 ${count} 位成员与工位；其他分区不在当前场景显示`
-      : `${zone.kind === 'direct' ? '集团直属' : '品牌公司'}近景：只突出本分区 ${count} 位成员与工位；其他分区不在当前场景显示`;
+      ? `${floor?.code ? floor.code + ' · ' : ''}${zone.companyName || '集团直属'} / ${zone.name} · 部门近景：只突出本部门 ${count} 位成员与工位；同层经理室与部门工位区在楼层视图区分`
+      : `${floor?.code ? floor.code + ' · ' : ''}${zone.kind === 'direct' ? '集团直属层' : '品牌公司层'}近景：含经理室与 ${floor?.departments?.length ?? 0} 个部门；只突出本分区 ${count} 位成员与工位；其他分区不在当前场景显示`;
   }
 }
 
@@ -925,68 +1187,9 @@ function initOverlayLabels() {
   clearOverlayLabels();
   if (!state.layout || !state.directory) return;
   const layout = state.layout;
-  const zoneMemberCount = key => layout.zones.get(key)?.memberIds.length ?? 0;
-  for (const company of state.directory.companies) {
-    const rooms = company.departments.map(department => layout.roomById.get(department.id)).filter(Boolean);
-    if (!rooms.length) continue;
-    const midX = rooms.reduce((sum, room) => sum + room.x, 0) / rooms.length;
-    const topZ = Math.min(...rooms.map(room => room.z - room.depth / 2));
-    const zoneKey = `company:${company.id}`;
-    createRegionLabel({
-      zoneKey,
-      kind: 'company',
-      level: 'group',
-      text: `${company.name} · ${zoneMemberCount(zoneKey)} 人`,
-      point: [midX, 4.1, topZ - 1.0],
-      title: `${company.name}（点击聚焦品牌公司）`,
-    });
-  }
-  for (const department of state.directory.departments) {
-    const room = layout.roomById.get(department.id);
-    if (!room) continue;
-    const zoneKey = `department:${department.id}`;
-    createRegionLabel({
-      zoneKey,
-      kind: room.kind === 'direct' ? 'direct' : 'department',
-      level: 'department',
-      text: `${department.name} · ${zoneMemberCount(zoneKey)} 人`,
-      point: [room.x, 2.95, room.z - room.depth / 2],
-      parentZoneKey: department.companyId ? `company:${department.companyId}` : DIRECT_ZONE,
-      title: `${department.companyName || '集团直属'} / ${department.name}（点击聚焦部门）`,
-    });
-  }
-  const directRooms = state.directory.directDepartments.map(department => layout.roomById.get(department.id)).filter(Boolean);
-  if (directRooms.length) {
-    const midX = directRooms.reduce((sum, room) => sum + room.x, 0) / directRooms.length;
-    const topZ = Math.min(...directRooms.map(room => room.z - room.depth / 2));
-    createRegionLabel({
-      zoneKey: DIRECT_ZONE,
-      kind: 'direct',
-      level: 'group',
-      text: `集团直属 · ${zoneMemberCount(DIRECT_ZONE)} 人`,
-      point: [midX, 4.1, topZ - 1.0],
-      title: '集团直属（点击聚焦）',
-    });
-  }
-  const talentRoom = layout.roomById.get(TALENT_ZONE);
-  if (talentRoom) {
-    createRegionLabel({
-      zoneKey: TALENT_ZONE,
-      kind: 'talent',
-      level: 'group',
-      text: `人才市场 · ${state.directory.totals.talentPool} 位应聘中（非在岗）`,
-      point: [talentRoom.x, 4.35, talentRoom.z - talentRoom.depth / 2 - .3],
-      title: '人才市场（应聘中 / 非在岗；点击聚焦）',
-    });
-  }
-  createRegionLabel({
-    zoneKey: MEETING_ZONE,
-    kind: 'meeting',
-    level: 'group',
-    text: '共享会议区 · 进入',
-    point: [0, 2.9, -7],
-    title: '共享会议区（点击聚焦；会议入口见导航）',
-  });
+  // Region names live on 3D wall / floor / standing signs in the scene; the
+  // fixed floor nav and selected detail carry counts, so no floating region
+  // text overlays cover workstations by default.
 
   for (const person of layout.people) {
     const info = statusInfoFor(person);
@@ -1033,6 +1236,52 @@ function focusedEmployeeZone(zone = activeZone()) {
   return Boolean(zone && ['company', 'department', 'direct'].includes(zone.kind));
 }
 
+function projectSignRect(matrix, sign, width, height) {
+  if (!sign) return null;
+  const leftTop = project(matrix, [sign.x - sign.width / 2, sign.y + sign.height / 2, sign.z], width, height);
+  const rightBottom = project(matrix, [sign.x + sign.width / 2, sign.y - sign.height / 2, sign.z], width, height);
+  if (!leftTop || !rightBottom) return null;
+  return {
+    x0: Math.min(leftTop.x, rightBottom.x),
+    x1: Math.max(leftTop.x, rightBottom.x),
+    y0: Math.min(leftTop.y, rightBottom.y),
+    y1: Math.max(leftTop.y, rightBottom.y),
+  };
+}
+
+function hitHotspot(list, x, y) {
+  for (const item of list) {
+    const rect = item.rect;
+    if (x >= rect.x0 - 4 && x <= rect.x1 + 4 && y >= rect.y0 - 4 && y <= rect.y1 + 4) return item;
+  }
+  return null;
+}
+
+function openManagerRoom(floor, room) {
+  const info = room?.managerRoom;
+  if (!floor || !info) return;
+  if (info.vacant) {
+    setNotice(`${info.title}：${info.note || '未指定负责人（空置）'}`, 'warning');
+    return;
+  }
+  if (info.kind === 'direct_coordination') {
+    const links = info.links || [];
+    if (links.length === 1) {
+      const href = managerStudioHref(floor, links[0]);
+      if (href) window.location.assign(href);
+      return;
+    }
+    if (links.length > 1) {
+      setNotice('直属层含多位部门负责人：请在左侧楼层导航选择具体负责人的个人办公室入口。', 'warning');
+      return;
+    }
+    setNotice(`${info.title}：未指定负责人（空置）`, 'warning');
+    return;
+  }
+  const href = managerStudioHref(floor, info);
+  if (href) window.location.assign(href);
+}
+
 function drawOverlay(width, height) {
   if (!state.layout) return;
   const matrix = cameraMatrix(camera, width, height);
@@ -1055,6 +1304,19 @@ function drawOverlay(width, height) {
     region.el.classList.toggle('is-active', Boolean(active));
   }
   const visibleLayout = sceneLayoutForZone(state.layout, state.zoneKey);
+  floorHotspots = [];
+  managerHotspots = [];
+  for (const floor of visibleLayout.floors || []) {
+    const rect = projectSignRect(matrix, floor.sign, width, height);
+    if (rect) floorHotspots.push({ rect, floor });
+  }
+  for (const room of visibleLayout.rooms || []) {
+    if (room.roomType !== 'manager' || !room.sign) continue;
+    const rect = projectSignRect(matrix, room.sign, width, height);
+    const floor = state.layout.floorById?.get?.(room.floorId)
+      || (state.layout.floors || []).find(item => item.id === room.floorId);
+    if (rect && floor) managerHotspots.push({ rect, room, floor });
+  }
   const visibleIds = new Set(visibleLayout.people.map(person => person.id));
   labels.classList.toggle('is-dense', visibleLayout.people.length > 24);
   for (const [id, label] of memberLabels) {
@@ -1065,7 +1327,9 @@ function drawOverlay(width, height) {
     }
   }
   const zone = activeZone();
-  const alwaysVisible = focusedEmployeeZone(zone);
+  // Floating name/status labels are hover-only. Selection, zoom level, touch
+  // taps and view changes never open them; the accessible roster in the
+  // detail panel (and the narrow-screen quick roster) carry the names instead.
   const shown = [];
   for (const person of visibleLayout.people) {
     const ax = person.avatarX ?? person.x;
@@ -1081,7 +1345,7 @@ function drawOverlay(width, height) {
     }
     label.el.style.left = p.x + 'px';
     label.el.style.top = p.y + 'px';
-    const want = alwaysVisible || person.id === state.hoverId || person.id === state.selectedId;
+    const want = person.id === state.hoverId;
     if (want) shown.push({ person, label, p, info: statusInfoFor(person) });
     else {
       label.el.classList.remove('is-visible');
@@ -1105,7 +1369,6 @@ function drawOverlay(width, height) {
     }
     item.label.el.style.setProperty('--lift', chosen + 'px');
     item.label.el.classList.add('is-visible');
-    item.label.el.classList.toggle('is-selected', item.person.id === state.selectedId);
   }
   projected = [];
   for (const person of visibleLayout.people) {
@@ -1144,6 +1407,8 @@ function drawModels() {
   if (bounds.bottom < 0 || bounds.top > window.innerHeight) return;
   const width = Math.max(1, scene.clientWidth);
   const height = Math.max(1, scene.clientHeight);
+  canvas.dataset.drawWidth = String(width);
+  canvas.dataset.drawHeight = String(height);
   const visibleLayout = sceneLayoutForZone(state.layout, state.zoneKey);
   const zone = activeZone();
   const focused = focusedEmployeeZone(zone);
@@ -1194,6 +1459,7 @@ function syncAnimation() {
 
 function fitCameraForZone(zoneKey) {
   if (!state.layout) return;
+  state.hoverId = null;
   const spec = zoneCameraSpec(state.layout, zoneKey);
   camera.yaw = spec.yaw;
   camera.pitch = spec.pitch;
@@ -1216,7 +1482,7 @@ function fitCameraForZone(zoneKey) {
   const width = Math.max(1, scene.clientWidth);
   const height = Math.max(1, scene.clientHeight);
   camera.distance = fitCameraDistance(
-    { rooms: spec.rooms, includeLobby: spec.includeLobby },
+    { rooms: spec.rooms, includeLobby: spec.includeLobby, floors: spec.floors },
     { ...camera, distance: state.layout.extent * 2 },
     width,
     height,
@@ -1229,6 +1495,7 @@ function fitCameraForZone(zoneKey) {
 
 function focusMember(person) {
   if (!person) return;
+  state.hoverId = null;
   cameraAutomatic = false;
   const x = person.avatarX ?? person.x;
   const z = person.avatarZ ?? person.z;
@@ -1270,8 +1537,10 @@ function selectMember(memberId, { push = true, focusCamera = null } = {}) {
   if (!state.layout) return false;
   const person = state.memberById.get(memberId);
   if (!person) return false;
+  const reopenedDetail = ensureDetailPanelVisible();
   state.viewVersion += 1;
   stopChatPoll();
+  state.hoverId = null;
   state.selectedId = person.id;
   state.panelView = 'summary';
   const current = activeZone();
@@ -1294,7 +1563,7 @@ function selectMember(memberId, { push = true, focusCamera = null } = {}) {
   renderScope();
   if (focusCamera === true || (focusCamera == null && state.zoneKey === ALL_ZONE)) {
     focusMember(person);
-  } else if (zoneChanged) {
+  } else if (zoneChanged || (reopenedDetail && cameraAutomatic)) {
     fitCameraForZone(state.zoneKey);
   } else {
     draw();
@@ -1328,6 +1597,9 @@ function hoverAt(x, y) {
   const hit = hitPerson(projected, x, y, hitRadius());
   if (hit) {
     setHover(hit.id);
+    canvas.style.cursor = 'pointer';
+  } else if (hitHotspot(managerHotspots, x, y) || hitHotspot(floorHotspots, x, y)) {
+    setHover(null);
     canvas.style.cursor = 'pointer';
   } else {
     setHover(null);
@@ -1365,6 +1637,7 @@ function applyDeepLinkFromLocation({ initial = false } = {}) {
     member = findMemberByOfficeKey(state.layout, parsed.memberKey);
     if (!member) notices.push(`未找到成员 ${parsed.memberKey}，已回到全部总景。`);
   }
+  if (parsed.panelError) notices.push(`${parsed.panelError}，已回到详情页签。`);
   if (member) {
     const requestedZone = resolveCampusZone(state.layout, zoneKey);
     const inZone = requestedZone?.memberIds?.includes(member.id);
@@ -1376,7 +1649,8 @@ function applyDeepLinkFromLocation({ initial = false } = {}) {
   state.zoneKey = zoneKey;
   state.activeZone = resolveCampusZone(state.layout, zoneKey) || resolveCampusZone(state.layout, ALL_ZONE);
   state.selectedId = member ? member.id : null;
-  state.panelView = 'summary';
+  state.panelView = member ? (parsed.panel || 'summary') : 'summary';
+  if (member) ensureDetailPanelVisible();
   state.hoverId = null;
   state.notice = notices.join(' ');
   state.noticeKind = notices.length ? 'warning' : '';
@@ -1387,7 +1661,11 @@ function applyDeepLinkFromLocation({ initial = false } = {}) {
   renderScope();
   if (member && state.zoneKey === ALL_ZONE) focusMember(member);
   else fitCameraForZone(zoneKey);
-  const canonical = urlWithEmbedHash(buildCampusDeepLink({ zone: state.zoneKey, memberKey: member?.officeKey || null }));
+  const canonical = urlWithEmbedHash(buildCampusDeepLink({
+    zone: state.zoneKey,
+    memberKey: member?.officeKey || null,
+    panel: member ? state.panelView : 'summary',
+  }));
   if (location.pathname + location.search + String(location.hash || '') !== canonical) history.replaceState({}, '', canonical);
 }
 
@@ -1953,16 +2231,23 @@ function initCanvasEvents() {
       if (hit) {
         const person = state.memberById.get(hit.id);
         // Single click always opens the member operation panel first. Navigation
-        // happens only from the explicit "进入专属办公室" action.
+        // happens only from the explicit "进入 3D 工作室" action.
         if (person) selectMember(person.id, { push: true, focusCamera: state.zoneKey === ALL_ZONE });
-      } else if (state.selectedId) {
-        clearSelected({ push: true, refit: false });
+      } else {
+        const managerHit = hitHotspot(managerHotspots, x, y);
+        const floorHit = managerHit ? null : hitHotspot(floorHotspots, x, y);
+        if (managerHit) {
+          openManagerRoom(managerHit.floor, managerHit.room);
+        } else if (floorHit) {
+          setZone(floorHit.floor.zoneKey, { push: true, clearMember: true });
+        } else if (state.selectedId) {
+          clearSelected({ push: true, refit: false });
+        }
       }
     }
-    if (event.pointerType !== 'touch') {
-      const rect = canvas.getBoundingClientRect();
-      hoverAt(event.clientX - rect.left, event.clientY - rect.top);
-    }
+    // A click/tap selects but never opens a floating label by itself. The next
+    // deliberate mouse move re-evaluates true hover.
+    setHover(null);
     canvas.style.cursor = '';
   });
   canvas.addEventListener('pointercancel', () => {
@@ -1970,13 +2255,19 @@ function initCanvasEvents() {
     setHover(null);
     canvas.style.cursor = '';
   });
-  canvas.addEventListener('pointerleave', event => {
-    if (drag || event.pointerType === 'touch') return;
+  canvas.addEventListener('lostpointercapture', () => {
+    drag = null;
+    setHover(null);
+    canvas.style.cursor = '';
+  });
+  canvas.addEventListener('pointerleave', () => {
+    if (drag) return;
     setHover(null);
     canvas.style.cursor = '';
   });
   canvas.addEventListener('wheel', event => {
     event.preventDefault();
+    setHover(null);
     cameraAutomatic = false;
     camera.distance = clamp(camera.distance * (event.deltaY > 0 ? 1.12 : .89), 3, 3000);
     draw();
@@ -2016,6 +2307,7 @@ function handlePanelClick(event) {
     const previous = state.panelView;
     if (previous === 'chat' && next !== 'chat') stopChatPoll();
     state.panelView = next;
+    updateUrl({ replace: true });
     renderSelected({ preserveFocus: false });
     const memberId = state.selectedId;
     if (!memberId) return;
@@ -2311,21 +2603,25 @@ async function submitChat(form) {
 
 function initControls() {
   $('rotate-left').addEventListener('click', () => {
+    setHover(null);
     cameraAutomatic = false;
     camera.yaw -= .3;
     draw();
   });
   $('rotate-right').addEventListener('click', () => {
+    setHover(null);
     cameraAutomatic = false;
     camera.yaw += .3;
     draw();
   });
   $('zoom-in').addEventListener('click', () => {
+    setHover(null);
     cameraAutomatic = false;
     camera.distance = clamp(camera.distance * .8, 3, 3000);
     draw();
   });
   $('zoom-out').addEventListener('click', () => {
+    setHover(null);
     cameraAutomatic = false;
     camera.distance = clamp(camera.distance * 1.25, 3, 3000);
     draw();
@@ -2339,11 +2635,32 @@ function initControls() {
     if (!button) return;
     setZone(button.dataset.zone, { push: true, clearMember: true });
   });
+  const floorNav = $('ov-floor-nav');
+  if (floorNav) {
+    floorNav.addEventListener('click', event => {
+      const button = event.target.closest('[data-zone]');
+      if (!button) return;
+      setZone(button.dataset.zone, { push: true, clearMember: true });
+    });
+  }
   $('ov-roster').addEventListener('click', event => {
+    const zoneButton = event.target.closest('[data-roster-zone]');
+    if (zoneButton) {
+      setZone(zoneButton.dataset.rosterZone, { push: true, clearMember: true });
+      return;
+    }
     const button = event.target.closest('[data-member-id]');
     if (!button) return;
     selectMember(button.dataset.memberId, { push: true });
   });
+  const quickRoster = $('ov-quick-roster');
+  if (quickRoster) {
+    quickRoster.addEventListener('click', event => {
+      const button = event.target.closest('[data-member-id]');
+      if (!button) return;
+      selectMember(button.dataset.memberId, { push: true });
+    });
+  }
   $('ov-selected').addEventListener('click', handlePanelClick);
   $('ov-selected').addEventListener('input', handlePanelInput);
   $('ov-selected').addEventListener('submit', event => {
@@ -2355,9 +2672,68 @@ function initControls() {
       void submitChat(event.target);
     }
   });
+  const toggleNav = $('ov-toggle-nav');
+  if (toggleNav) toggleNav.addEventListener('click', () => toggleSidePanel('nav'));
+  const toggleDetail = $('ov-toggle-detail');
+  if (toggleDetail) toggleDetail.addEventListener('click', () => toggleSidePanel('detail'));
+  const finderToggle = $('ov-finder-toggle');
+  if (finderToggle) {
+    finderToggle.addEventListener('click', () => {
+      if (state.finder.open) closeFinder();
+      else openFinder();
+    });
+  }
+  const finderInput = $('ov-finder-input');
+  if (finderInput) {
+    finderInput.addEventListener('input', () => {
+      state.finder.query = finderInput.value;
+      state.finder.activeIndex = 0;
+      renderFinderResults();
+    });
+    finderInput.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeFinder({ focusToggle: true });
+        return;
+      }
+      const { items } = finderMembers();
+      if (!items.length) return;
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        state.finder.activeIndex = (state.finder.activeIndex + 1) % items.length;
+        renderFinderResults();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        state.finder.activeIndex = (state.finder.activeIndex - 1 + items.length) % items.length;
+        renderFinderResults();
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        const person = items[state.finder.activeIndex];
+        if (person) chooseFinderMember(person.id);
+      }
+    });
+  }
+  const finderResults = $('ov-finder-results');
+  if (finderResults) {
+    finderResults.addEventListener('click', event => {
+      const item = event.target.closest('[data-finder-member]');
+      if (!item) return;
+      event.preventDefault();
+      chooseFinderMember(item.dataset.finderMember);
+    });
+  }
+  document.addEventListener('click', event => {
+    if (!state.finder.open) return;
+    const finder = $('ov-finder');
+    if (finder && typeof finder.contains === 'function' && !finder.contains(event.target)) closeFinder();
+  });
   $('retry-load').addEventListener('click', () => { void loadAll(); });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
+      if (state.finder.open) {
+        closeFinder({ focusToggle: true });
+        return;
+      }
       if (state.hoverId) setHover(null);
       else if (state.selectedId) clearSelected({ push: true, refit: false });
     }
@@ -2371,6 +2747,7 @@ function initControls() {
     if (state.layout) draw();
   });
   document.addEventListener('visibilitychange', () => {
+    setHover(null);
     syncAnimation();
     if (document.hidden) {
       clearRefreshTimer();
@@ -2387,6 +2764,14 @@ function initControls() {
   };
   window.addEventListener('pagehide', stopBackground);
   window.addEventListener('beforeunload', stopBackground);
+  window.addEventListener('pageshow', () => {
+    setHover(null);
+    if (state.layout) draw();
+  });
+  window.addEventListener('blur', () => setHover(null));
+  window.addEventListener('resize', () => setHover(null));
+  window.addEventListener('scroll', () => setHover(null), true);
+  restoreSidePanelPrefs();
   new ResizeObserver(() => {
     if (!state.layout) return;
     if (cameraAutomatic) fitCameraForZone(state.zoneKey);
@@ -2460,6 +2845,7 @@ async function loadAll({ preserve = null, fromRefresh = false } = {}) {
     state.layout = layout;
     state.memberById = new Map(layout.people.map(person => [person.id, person]));
     state.memberByOfficeKey = new Map(layout.people.map(person => [person.officeKey, person]));
+    renderFinderResults();
     state.directoryGeneratedAt = directory.directoryGeneratedAt || directory.generatedAt || null;
     state.zoneGeneratedAt = state.directoryGeneratedAt;
     state.lastRefreshAt = Date.now();
@@ -2500,6 +2886,7 @@ async function loadAll({ preserve = null, fromRefresh = false } = {}) {
       state.activeZone = zone || resolveCampusZone(layout, ALL_ZONE);
       state.selectedId = member ? member.id : null;
       state.panelView = 'summary';
+      if (member) ensureDetailPanelVisible();
       state.notice = '';
       state.noticeKind = '';
       renderSource();
@@ -2509,7 +2896,11 @@ async function loadAll({ preserve = null, fromRefresh = false } = {}) {
       renderScope();
       if (member && state.zoneKey === ALL_ZONE) focusMember(member);
       else fitCameraForZone(state.zoneKey);
-      const canonical = urlWithEmbedHash(buildCampusDeepLink({ zone: state.zoneKey, memberKey: member?.officeKey || null }));
+      const canonical = urlWithEmbedHash(buildCampusDeepLink({
+        zone: state.zoneKey,
+        memberKey: member?.officeKey || null,
+        panel: member ? state.panelView : 'summary',
+      }));
       if (location.pathname + location.search + String(location.hash || '') !== canonical) history.replaceState({}, '', canonical);
     } else {
       applyDeepLinkFromLocation({ initial: true });
@@ -2524,6 +2915,7 @@ async function loadAll({ preserve = null, fromRefresh = false } = {}) {
     state.layout = null;
     state.memberById = new Map();
     state.memberByOfficeKey = new Map();
+    renderFinderResults();
     state.lastRefreshError = '';
     document.body.dataset.state = 'error';
     document.body.dataset.memberCount = '0';
@@ -2554,7 +2946,38 @@ window.__CAMPUS_OVERVIEW__ = {
       zoneKind: zone?.kind || null,
       selectedOfficeKey: selected?.officeKey || null,
       selectedMemberId: selected?.memberId || null,
+      hoverMemberId: state.hoverId || null,
+      hoverOfficeKey: state.hoverId ? (state.memberById.get(state.hoverId)?.officeKey || null) : null,
       panelView: state.panelView,
+      panels: { nav: state.sidePanels.nav !== false, detail: state.sidePanels.detail !== false },
+      floors: (state.layout?.floors || []).map(floor => ({
+        id: floor.id,
+        code: floor.code,
+        name: floor.name,
+        kind: floor.kind,
+        zoneKey: floor.zoneKey,
+        memberCount: floor.memberCount,
+        managerTitle: floor.managerRoom?.title || null,
+        managerName: floor.managerRoom?.displayName || null,
+        managerVacant: floor.managerRoom?.vacant === true,
+        managerLinks: (floor.managerRoom?.links || []).map(link => link.officeKey),
+        departments: (floor.departments || []).map(dept => dept.name),
+      })),
+      currentFloor: floorForZone(state.layout || { floors: [] }, state.zoneKey)?.code || null,
+      floorNavHtml: $('ov-floor-nav')?.innerHTML || '',
+      finder: {
+        open: state.finder.open,
+        query: state.finder.query,
+        activeIndex: state.finder.activeIndex,
+        total: finderMembers().total,
+        shown: finderMembers().items.length,
+      },
+      sceneSize: {
+        width: Number(scene.clientWidth) || 0,
+        height: Number(scene.clientHeight) || 0,
+        drawnWidth: Number(canvas.dataset.drawWidth) || 0,
+        drawnHeight: Number(canvas.dataset.drawHeight) || 0,
+      },
       autoRefresh: state.autoRefresh,
       lastRefreshAt: state.lastRefreshAt,
       operatorKind: state.operator.verified ? (state.operator.identity?.kind || (state.operator.legacy ? 'legacy' : 'unknown')) : null,

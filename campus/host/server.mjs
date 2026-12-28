@@ -102,6 +102,15 @@ export function createCampusHost({
         return;
       }
       if (pathname === "/api/account-station/status") {
+        if (method !== "GET" && method !== "HEAD") {
+          res.writeHead(405, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          res.end(JSON.stringify({ error: "method not allowed" }));
+          return;
+        }
         await proxyJson(res, stationUrl.replace(/\/+$/, "") + "/api/status");
         return;
       }

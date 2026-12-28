@@ -26,6 +26,7 @@ import {
   buildCampusDeepLink,
   buildCampusLayout,
   fetchZoneMembers,
+  findCampusMembers,
   findMemberByOfficeKey,
   loadCampusDirectory,
   memberStatusInfo,
@@ -244,10 +245,12 @@ async function startSeededApp() {
 test('deep links canonicalize region/member targets and report invalid input honestly', () => {
   assert.deepEqual(parseCampusDeepLink(''), {
     zone: 'all', rawZone: 'all', zoneError: '', memberKey: null, rawMember: '', memberError: '',
+    panel: 'summary', rawPanel: '', panelError: '',
   });
   assert.equal(parseCampusDeepLink('?zone=talent').zone, TALENT_ZONE);
   assert.equal(parseCampusDeepLink('?zone=direct').zone, DIRECT_ZONE);
   assert.equal(parseCampusDeepLink('?zone=meeting').zone, MEETING_ZONE);
+  assert.equal(parseCampusDeepLink('?zone=public').zone, 'public');
   assert.equal(parseCampusDeepLink('?zone=company:abc').zone, 'company:abc');
   assert.equal(parseCampusDeepLink('?zone=dept:dept-1').zone, 'department:dept-1');
   assert.equal(parseCampusDeepLink('?zone=department:dept-1').zone, 'department:dept-1');
@@ -256,13 +259,41 @@ test('deep links canonicalize region/member targets and report invalid input hon
   assert.equal(parseCampusDeepLink(`?member=${key}`).memberKey, key);
   assert.equal(parseCampusDeepLink(`?officeKey=${key}`).memberKey, key);
   assert.match(parseCampusDeepLink('?member=not-a-key').memberError, /格式无效/);
+  assert.equal(parseCampusDeepLink('?panel=job').panel, 'job');
+  assert.equal(parseCampusDeepLink(`?member=${key}&panel=chat`).panel, 'chat');
+  assert.match(parseCampusDeepLink('?panel=bogus').panelError, /面板页签参数无效/);
   assert.equal(buildCampusDeepLink({ zone: ALL_ZONE }), '/campus-overview.html');
   assert.equal(buildCampusDeepLink({ zone: 'dept:dept-1' }), '/campus-overview.html?zone=department%3Adept-1');
   assert.equal(
     buildCampusDeepLink({ zone: TALENT_ZONE, memberKey: key }),
     `/campus-overview.html?zone=talent&member=${key}`,
   );
+  assert.equal(
+    buildCampusDeepLink({ zone: TALENT_ZONE, memberKey: key, panel: 'job' }),
+    `/campus-overview.html?zone=talent&member=${key}&panel=job`,
+  );
+  assert.equal(buildCampusDeepLink({ zone: 'all', memberKey: key, panel: 'bogus' }), `/campus-overview.html?member=${key}`);
   assert.equal(buildCampusDeepLink({ zone: 'all', memberKey: 'bad' }), '/campus-overview.html');
+});
+
+test('campus finder filters the single loaded directory by name/display name without a second roster', async () => {
+  const fixture = makeFixture();
+  const { api, requests } = fakeApi(fixture);
+  const directory = await loadCampusDirectory(api);
+  const before = requests.length;
+  const staffHit = findCampusMembers(directory, 'Muse 001');
+  assert.equal(staffHit.total, 1);
+  assert.equal(staffHit.items[0].memberId, 'member-001');
+  assert.equal(staffHit.items[0], directory.members.find(member => member.memberId === 'member-001'));
+  const poolHit = findCampusMembers(directory, 'Muse 025');
+  assert.equal(poolHit.total, 1);
+  assert.equal(poolHit.items[0].inTalentPool, true, 'talent-pool members remain findable');
+  assert.equal(findCampusMembers(directory, '  muse 00 ').total, 9);
+  const capped = findCampusMembers(directory, '', { limit: 20 });
+  assert.equal(capped.total, 100);
+  assert.equal(capped.items.length, 20);
+  assert.equal(findCampusMembers(directory, 'no-such-member').total, 0);
+  assert.equal(requests.length, before, 'finder must not fetch a second roster');
 });
 
 test('loader follows scoped pages to all 100 members and layout places 100 unique markers in 8 rooms + talent hall', async () => {
@@ -288,9 +319,15 @@ test('loader follows scoped pages to all 100 members and layout places 100 uniqu
   assert.equal(layout.people.length, 100);
   assert.equal(new Set(layout.people.map(person => person.id)).size, 100);
   assert.equal(new Set(layout.people.map(person => `${person.avatarX.toFixed(3)},${person.avatarZ.toFixed(3)}`)).size, 100);
-  assert.equal(layout.rooms.length, 9, '8 department rooms + 1 independent talent hall');
+  assert.equal(layout.rooms.length, 13, '8 department rooms + 4 manager/coordination rooms + 1 independent talent hall');
   assert.equal(layout.rooms.filter(room => room.kind === 'talent').length, 1);
   assert.equal(layout.rooms.filter(room => room.kind === 'direct').length, 2);
+  assert.equal(layout.rooms.filter(room => room.kind === 'manager').length, 4);
+  assert.equal(layout.floors.length, 5);
+  assert.deepEqual(layout.floors.map(floor => floor.code), ['1F', '2F', '3F', '4F', '5F']);
+  assert.equal(layout.floors[0].kind, 'public');
+  assert.equal(layout.floors.at(-1).kind, 'direct');
+  assert.equal(layout.zones.get('public').kind, 'public');
   assert.equal(layout.people.filter(person => person.inTalentPool).length, 76);
   assert.equal(layout.people.filter(person => !person.inTalentPool).length, 24);
   const talentRoom = layout.roomById.get(TALENT_ZONE);
@@ -331,7 +368,7 @@ test('loader follows scoped pages to all 100 members and layout places 100 uniqu
   assert.equal(resolveCampusZone(layout, 'meeting')?.kind, 'meeting');
 
   const allSpec = zoneCameraSpec(layout, ALL_ZONE);
-  assert.equal(allSpec.rooms.length, 9);
+  assert.equal(allSpec.rooms.length, 13);
   assert.equal(allSpec.includeLobby, true);
   const talentSpec = zoneCameraSpec(layout, TALENT_ZONE);
   assert.equal(talentSpec.rooms.length, 1);
@@ -423,6 +460,11 @@ test('static overview and copied scene assets are served from the host-compatibl
     assert.equal(fs.existsSync(file), true, `${relative} should exist`);
     assert.ok(fs.statSync(file).size > 0);
   }
+  for (const relative of ['campus-floors.js', 'campus-floor-layout.js']) {
+    const file = path.join(frontendDir, relative);
+    assert.equal(fs.existsSync(file), true, `${relative} should exist`);
+    assert.ok(fs.statSync(file).size > 0);
+  }
   const sceneSource = fs.readFileSync(path.join(projectRoot, 'public/office-scene.js'), 'utf8');
   assert.match(sceneSource, /buildTalentHall/);
   assert.match(sceneSource, /TALENT_MARKER/);
@@ -435,6 +477,16 @@ test('static overview and copied scene assets are served from the host-compatibl
   assert.match(controller, /narrowViewport/);
   assert.match(controller, /applyRegionLabelVisibility/);
   assert.match(controller, /is-dept-label/);
+  assert.match(controller, /renderFloorNav/);
+  assert.match(controller, /managerStudioHref/);
+  assert.match(controller, /openManagerRoom/);
+  assert.match(controller, /floorForZone/);
+  assert.match(controller, /data-roster-zone/);
+  assert.match(controller, /const want = person\.id === state\.hoverId/);
+  assert.doesNotMatch(controller, /zoomedIn|alwaysVisible/);
+  assert.match(controller, /pointerleave/);
+  assert.match(controller, /lostpointercapture/);
+  assert.match(controller, /canvas\.addEventListener\('wheel'/);
   assert.doesNotMatch(controller, /\/api\/office\/snapshot/);
   assert.doesNotMatch(controller, /\/api\/campus\/overview/);
   // Account UUIDs only flow through the owner-authenticated account-binding
@@ -449,6 +501,13 @@ test('static overview and copied scene assets are served from the host-compatibl
   const css = fs.readFileSync(path.join(frontendDir, 'campus-overview.css'), 'utf8');
   assert.match(css, /grid-template-areas:\s*"nav stage detail"/);
   assert.match(css, /grid-template-areas:\s*"stage"\s*"nav"\s*"detail"/);
+  assert.match(css, /\.ov-layout\.is-nav-collapsed/);
+  assert.match(css, /\.ov-layout\.is-detail-collapsed/);
+  assert.match(css, /\.ov-floor-btn/);
+  assert.match(css, /\.ov-nav-manager/);
+  assert.match(css, /\.ov-quick-member/);
+  assert.match(css, /\.member-label\s*\{[^}]*pointer-events:\s*none/s);
+  assert.match(css, /#labels\s*\{[^}]*pointer-events:\s*none/s);
   assert.match(css, /\.zone-label\.is-zone-hidden/);
 });
 
@@ -485,7 +544,9 @@ test('zone close-up scene keeps only the active zone people/workstations while a
   assert.equal(allScene, layout, 'all-view reuses the full layout');
   assert.equal(allScene.people.length, 100);
   const companyScene = sceneLayoutForZone(layout, companyKey);
-  assert.equal(companyScene.rooms.length, 2);
+  assert.equal(companyScene.rooms.length, 3);
+  assert.equal(companyScene.rooms.filter(room => room.kind === 'manager').length, 1);
+  assert.equal(companyScene.floors.length, 1, 'company close-up shows only its own floor');
   assert.equal(companyScene.people.length, 6);
   assert.ok(companyScene.people.every(person => person.companyZoneKey === companyKey));
   assert.ok(companyScene.rooms.every(room => room.companyId === company.id));
@@ -497,15 +558,26 @@ test('zone close-up scene keeps only the active zone people/workstations while a
   assert.equal(deptScene.people.length, 3);
   assert.ok(deptScene.people.every(person => person.roomId === department.id));
   const directScene = sceneLayoutForZone(layout, DIRECT_ZONE);
-  assert.equal(directScene.rooms.length, 2);
+  assert.equal(directScene.rooms.length, 3);
+  assert.equal(directScene.rooms.filter(room => room.kind === 'manager').length, 1);
+  assert.equal(directScene.floors.length, 1);
   assert.equal(directScene.people.length, 6);
+  const publicScene = sceneLayoutForZone(layout, 'public');
+  assert.equal(publicScene.rooms.length, 1);
+  assert.equal(publicScene.rooms[0].id, TALENT_ZONE);
+  assert.equal(publicScene.floors.length, 1);
+  assert.equal(publicScene.floors[0].kind, 'public');
+  assert.equal(publicScene.includeLobby, true);
+  assert.equal(publicScene.people.length, 76);
   const talentScene = sceneLayoutForZone(layout, TALENT_ZONE);
   assert.equal(talentScene.rooms.length, 1);
   assert.equal(talentScene.people.length, 76);
+  assert.equal(talentScene.floors.length, 1);
   assert.ok(talentScene.people.every(person => person.inTalentPool));
   const meetingScene = sceneLayoutForZone(layout, MEETING_ZONE);
   assert.equal(meetingScene.rooms.length, 0);
   assert.equal(meetingScene.people.length, 0);
+  assert.equal(meetingScene.floors.length, 1);
   assert.equal(meetingScene.includeLobby, true);
   // Geometry/positions are reused from the one layout, never re-derived.
   const staff = layout.people.find(person => person.roomId === department.id);
@@ -525,17 +597,32 @@ test('zone close-up scene keeps only the active zone people/workstations while a
 
 test('overview HTML exposes member actions, refresh controls and visible meeting-room links', () => {
   const html = fs.readFileSync(path.join(frontendDir, 'campus-overview.html'), 'utf8');
-  for (const text of ['对话', '派活', '进入专属办公室', '成员操作面板', '暂停自动刷新', '刷新', '在线', '空闲', '忙碌', '执行中', '离线', '待聘']) {
+  for (const text of ['对话', '派活', '进入 3D 工作室', '成员资料', '成员操作面板', '暂停自动刷新', '刷新', '在线', '空闲', '忙碌', '执行中', '离线', '待聘', '找工作室', '共享账号站', '隐藏导航', '隐藏成员面板']) {
     assert.ok(html.includes(text), `overview HTML missing ${text}`);
   }
   assert.match(html, /href="\/campus-meeting-room\.html"[^>]*>进入共享会议区/);
   assert.match(html, /href="\/campus-meeting-room\.html\?room=shared-a"/);
   assert.match(html, /href="\/campus-meeting-room\.html\?room=shared-b"/);
+  assert.match(html, /href="\/campus-account-station\.html"[^>]*>共享账号站/);
+  assert.match(html, /id="ov-accounts-btn"/);
+  assert.match(html, /id="ov-finder-input"/);
+  assert.match(html, /id="ov-toggle-nav"[^>]*aria-controls="ov-nav-pane"[^>]*aria-expanded="true"/);
+  assert.match(html, /id="ov-toggle-detail"[^>]*aria-controls="ov-detail-pane"[^>]*aria-expanded="true"/);
+  assert.match(html, /id="ov-floor-nav"[^>]*aria-label="楼层导航"/);
+  assert.match(html, /id="ov-quick-roster"[^>]*aria-label="当前分区成员名单"/);
   assert.match(html, /id="ov-auto-toggle"/);
   assert.match(html, /id="ov-updated"/);
   const controller = fs.readFileSync(path.join(frontendDir, 'campus-overview.js'), 'utf8');
   assert.match(controller, /data-panel-view="\$\{tab\.key\}"|data-panel-view/);
-  assert.match(controller, /进入专属办公室/);
+  assert.match(controller, /进入 3D 工作室/);
+  assert.match(controller, /成员资料/);
+  assert.match(controller, /data-enter-studio/);
+  assert.match(controller, /officeStudioHref/);
+  assert.match(controller, /findCampusMembers/);
+  assert.match(controller, /is-nav-collapsed/);
+  assert.match(controller, /is-detail-collapsed/);
+  assert.match(controller, /aria-expanded/);
+  assert.match(controller, /localStorage/);
   assert.match(controller, /\/api\/campus\/org\/operator/);
   assert.match(controller, /\/api\/campus\/org\/tasks\/summary/);
   assert.match(controller, /\/api\/campus\/org\/chat\/status/);

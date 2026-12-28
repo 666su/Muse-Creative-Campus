@@ -16,18 +16,27 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from '../../backend/src/app.js';
 import {
+  buildCampusReturnUrl,
   buildOfficeChatState,
   buildOfficeIdentity,
   deriveOfficeAppearance,
+  isValidMuseAccountUuid,
   isOfficeEntryLocation,
   isValidOfficeKey,
+  normalizeAccountBinding,
   normalizeOfficePayload,
   officeAffiliationLabel,
   officeApiPath,
   officeEntryUrl,
   officeKeyFromLocation,
+  officeMemberPanelUrl,
+  officeReturnHrefFromLocation,
   officeRoleLabel,
+  officeStudioHref,
+  officeZoneKey,
+  resolveOfficeParkTarget,
   resolveOfficeAppearance,
+  sanitizeOfficeReturnUrl,
 } from '../src/office-identity.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -232,8 +241,14 @@ test('org detail API -> single-member 3D office identity for two offices, hire s
     assert.match(officeCss, /office-doorplate/);
     assert.match(officeCss, /office-failure/);
     const orgPreviewSource = fs.readFileSync(path.join(frontendDir, 'org-preview.js'), 'utf8');
-    assert.match(orgPreviewSource, /进入 3D 办公室/);
-    assert.match(orgPreviewSource, /\/office3d\.html\?officeKey=\$\{encodeURIComponent\(office\.officeKey\)\}/);
+    assert.match(orgPreviewSource, /进入 3D 工作室/);
+    assert.match(orgPreviewSource, /成员资料/);
+    assert.match(orgPreviewSource, /officeStudioHref/);
+    assert.match(orgPreviewSource, /data-enter-studio3d/);
+    assert.match(officeHtml, /id="officeReturnBtn"/);
+    assert.match(officeHtml, /返回园区/);
+    assert.match(officeHtml, /id="officeJobLink"/);
+    assert.match(officeHtml, /id="officeFailureReturn"/);
     const serveSource = fs.readFileSync(path.join(frontendDir, 'serve.mjs'), 'utf8');
     const hostSource = fs.readFileSync(path.join(projectRoot, 'campus/host/server.mjs'), 'utf8');
     assert.match(serveSource, /pathname\.startsWith\('\/office\/'\)[\s\S]*org-preview\.html/);
@@ -244,4 +259,105 @@ test('org detail API -> single-member 3D office identity for two offices, hire s
     fs.rmSync(scratchRoot, { recursive: true, force: true });
     try { fs.rmdirSync(path.dirname(scratchRoot)); } catch {}
   }
+});
+
+test('studio return URLs accept only the fixed same-origin campus path with zone/member params', () => {
+  const keyA = `muse_${'a'.repeat(24)}`;
+  const keyB = `muse_${'b'.repeat(24)}`;
+  const href = officeStudioHref({ officeKey: keyA, zone: 'department:d1', memberKey: keyA });
+  const parsed = new URL(href, 'http://127.0.0.1:49623');
+  assert.equal(parsed.pathname, '/office3d.html');
+  assert.equal(parsed.searchParams.get('officeKey'), keyA);
+  const rawReturn = parsed.searchParams.get('return');
+  assert.ok(rawReturn && !rawReturn.includes('token'));
+  assert.equal(rawReturn, `/campus-overview.html?zone=department%3Ad1&member=${keyA}`);
+  assert.equal(sanitizeOfficeReturnUrl(rawReturn, { origin: 'http://127.0.0.1:49623' }), rawReturn);
+  assert.equal(officeStudioHref({ officeKey: keyA }), `/office3d.html?officeKey=${keyA}`);
+  assert.equal(officeStudioHref({ officeKey: 'bad' }), null);
+  assert.equal(
+    buildCampusReturnUrl({ zone: 'talent', memberKey: keyA, panel: 'job' }),
+    `/campus-overview.html?zone=talent&member=${keyA}&panel=job`,
+  );
+  assert.equal(
+    officeMemberPanelUrl({ officeKey: keyA, inTalentPool: false, affiliation: { departmentId: 'd1' } }, 'chat'),
+    `/campus-overview.html?zone=department%3Ad1&member=${keyA}&panel=chat`,
+  );
+
+  const origin = 'http://127.0.0.1:49623';
+  assert.equal(sanitizeOfficeReturnUrl('/campus-overview.html', { origin }), '/campus-overview.html');
+  assert.equal(
+    sanitizeOfficeReturnUrl(`/campus-overview.html?member=${keyA}`, { origin }),
+    `/campus-overview.html?member=${keyA}`,
+  );
+  assert.equal(
+    sanitizeOfficeReturnUrl('/campus-overview.html?zone=dept:dept-1&member=' + keyA, { origin }),
+    `/campus-overview.html?zone=department%3Adept-1&member=${keyA}`,
+  );
+  const rejected = [
+    `https://evil.example/campus-overview.html?member=${keyA}`,
+    `//evil.example/campus-overview.html?member=${keyA}`,
+    `http://127.0.0.1:49623/campus-overview.html?member=${keyA}`,
+    '/org-preview.html',
+    `/office3d.html?officeKey=${keyA}`,
+    `/campus-overview.html?token=secret&member=${keyA}`,
+    `/campus-overview.html?member=${keyA}&officeParentOrigin=http://evil.example`,
+    '/campus-overview.html?zone=department:..%2Fx',
+    '/campus-overview.html?zone=bogus',
+    '/campus-overview.html?member=bad',
+    `/campus-overview.html?zone=talent&zone=talent&member=${keyA}`,
+    `/campus-overview.html?member=${keyA}&panel=job`,
+    '/%63ampus-overview.html',
+    '/campus-overview.html#fragment',
+    'javascript:alert(1)',
+    ' /campus-overview.html',
+  ];
+  for (const bad of rejected) {
+    assert.equal(sanitizeOfficeReturnUrl(bad, { origin }), null, `must reject ${bad}`);
+  }
+
+  const officeA = {
+    officeKey: keyA,
+    inTalentPool: false,
+    affiliation: { type: 'brand', companyId: 'c1', departmentId: 'd1' },
+  };
+  assert.equal(officeZoneKey(officeA), 'department:d1');
+  assert.equal(officeZoneKey({ officeKey: keyA, inTalentPool: true, affiliation: { type: 'talent_pool' } }), 'talent');
+  const direct = officeReturnHrefFromLocation({ href: `${origin}/office3d.html?officeKey=${keyB}` }, { ...officeA, officeKey: keyB });
+  assert.equal(direct.source, 'fallback');
+  assert.equal(direct.href, `/campus-overview.html?zone=department%3Ad1&member=${keyB}`);
+  const fromReturn = officeReturnHrefFromLocation({
+    href: `${origin}/office3d.html?officeKey=${keyA}&return=${encodeURIComponent(`/campus-overview.html?zone=company:c1&member=${keyA}`)}`,
+  }, officeA);
+  assert.equal(fromReturn.source, 'return');
+  assert.equal(fromReturn.href, `/campus-overview.html?zone=company%3Ac1&member=${keyA}`);
+  const malicious = resolveOfficeParkTarget({
+    returnRaw: 'https://evil.example/campus-overview.html',
+    office: { officeKey: keyA, inTalentPool: true },
+    origin,
+  });
+  assert.equal(malicious.source, 'fallback');
+  assert.equal(malicious.href, `/campus-overview.html?zone=talent&member=${keyA}`);
+  assert.equal(
+    resolveOfficeParkTarget({ returnRaw: null, office: null, origin }).href,
+    '/campus-overview.html',
+  );
+
+  const uuid = '123e4567-e89b-12d3-a456-426614174000';
+  assert.equal(isValidMuseAccountUuid(uuid), true);
+  assert.equal(isValidMuseAccountUuid('not-a-uuid'), false);
+  assert.deepEqual(
+    normalizeAccountBinding({ providerId: 'muse', accountUuid: uuid, officeKey: keyA }, { officeKey: keyA }),
+    { providerId: 'muse', accountUuid: uuid },
+  );
+  assert.throws(() => normalizeAccountBinding({ providerId: 'muse', accountUuid: 'bad' }), /账号绑定/);
+  assert.throws(() => normalizeAccountBinding({ providerId: 'other', accountUuid: uuid }), /提供者/);
+  assert.throws(
+    () => normalizeAccountBinding({ providerId: 'muse', accountUuid: uuid, officeKey: keyB }, { officeKey: keyA }),
+    /不一致/,
+  );
+  const mainSource = fs.readFileSync(path.join(frontendDir, 'src/main.js'), 'utf8');
+  assert.doesNotMatch(mainSource, /「消息」/, 'outdated desktop 消息 guidance must be removed');
+  assert.match(mainSource, /打开云端 Muse 对话页/);
+  assert.match(mainSource, /officeReturnHrefFromLocation/);
+  assert.match(mainSource, /normalizeAccountBinding/);
 });

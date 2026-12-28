@@ -5,6 +5,7 @@ import {
   orgPersonName,
   orgMemberRoleLabel,
 } from '/preview/office-org-view.js';
+import { officeStudioHref } from '/src/office-identity.js';
 
 const $ = id => document.getElementById(id);
 const TOKEN_KEY = 'campus.org.adminToken';
@@ -87,7 +88,7 @@ function renderSummary() {
     <span>未完结任务 <strong>${t.openJobs}</strong></span>
     <span>进行中会议 <strong>${t.activeMeetings}</strong></span>
   </div>
-  <p class="help">总览接口只返回计数与部门摘要；进入部门才按页加载成员，进入专属办公室才加载单个成员。</p>`;
+  <p class="help">总览接口只返回计数与部门摘要；进入部门才按页加载成员，进入 3D 工作室才加载单个成员。</p>`;
 }
 
 function allDepartments() {
@@ -135,8 +136,14 @@ function deptRowMarkup(dept, companyName) {
 function managerLine(company) {
   const manager = company.manager;
   if (!manager) return '<small class="org-manager org-manager-missing">公司经理：未指定</small>';
+  const studio = officeStudioHref({
+    officeKey: manager.officeKey,
+    zone: `company:${company.id}`,
+    memberKey: manager.officeKey,
+  }) || `/office3d.html?officeKey=${encodeURIComponent(manager.officeKey)}`;
   return `<small class="org-manager">公司经理：${esc(manager.displayName)}
-    <a class="org-manager-link" href="/office/${encodeURIComponent(manager.officeKey)}" data-open-office="${esc(manager.officeKey)}">进入经理办公室</a>
+    <a class="org-studio-link" href="${esc(studio)}" data-enter-studio3d="${esc(manager.officeKey)}">进入 3D 工作室</a>
+    <a class="org-manager-link" href="/office/${encodeURIComponent(manager.officeKey)}" data-open-office="${esc(manager.officeKey)}">成员资料</a>
   </small>`;
 }
 
@@ -186,8 +193,16 @@ function memberRowMarkup(member, department) {
     homeNote = `来自 ${member.departmentName || '—'}${member.effectiveDepartmentId === department.id ? '（借调中）' : ''}`;
   }
   const providerNote = member.providerId !== 'muse' ? ` · ${member.providerId}（本批仅 Muse 可执行）` : '';
+  let zone = 'all';
+  if (member.inTalentPool) zone = 'talent';
+  else if (department?.id) zone = `department:${department.id}`;
+  else if (member.effectiveDepartmentId || member.departmentId) zone = `department:${member.effectiveDepartmentId || member.departmentId}`;
+  else if (member.companyId) zone = `company:${member.companyId}`;
+  const studio = officeStudioHref({ officeKey: member.officeKey, zone, memberKey: member.officeKey })
+    || `/office3d.html?officeKey=${encodeURIComponent(member.officeKey)}`;
   const actions = [
-    `<a class="org-office-link" href="/office/${encodeURIComponent(member.officeKey)}" data-open-office="${esc(member.officeKey)}">进入专属办公室</a>`,
+    `<a class="org-studio-link" href="${esc(studio)}" data-enter-studio3d="${esc(member.officeKey)}">进入 3D 工作室</a>`,
+    `<a class="org-office-link" href="/office/${encodeURIComponent(member.officeKey)}" data-open-office="${esc(member.officeKey)}">成员资料</a>`,
   ];
   if (state.token && member.role === 'manager' && member.companyId) {
     if (member.isCompanyManager) {
@@ -308,7 +323,16 @@ function renderOffice() {
   const managed = (office.managedDepartments || []).map(dept => dept.name).join('、') || '无';
   const caps = Object.entries(office.capabilities || {}).map(([key, value]) =>
     `<span class="capability ${value ? '' : 'is-off'}">${esc(capabilityLabels[key] || key)}：${value ? '可用' : '不可用'}</span>`).join('');
-  const enter3d = `<a data-enter-office3d="${esc(office.officeKey)}" href="/office3d.html?officeKey=${encodeURIComponent(office.officeKey)}" style="display:inline-block;padding:6px 11px;border:1px solid #68a99b;border-radius:8px;background:#246b60;color:#eef8f4;text-decoration:none;font-weight:600">进入 3D 办公室</a>`;
+  let officeZone = 'all';
+  if (office.inTalentPool || affiliation.type === 'talent_pool') officeZone = 'talent';
+  else if (office.effectiveDepartmentId || office.departmentId || affiliation.departmentId) {
+    officeZone = `department:${office.effectiveDepartmentId || office.departmentId || affiliation.departmentId}`;
+  } else if (office.companyId || affiliation.companyId) {
+    officeZone = `company:${office.companyId || affiliation.companyId}`;
+  }
+  const studioHref = officeStudioHref({ officeKey: office.officeKey, zone: officeZone, memberKey: office.officeKey })
+    || `/office3d.html?officeKey=${encodeURIComponent(office.officeKey)}`;
+  const enter3d = `<a data-enter-office3d="${esc(office.officeKey)}" href="${esc(studioHref)}" style="display:inline-block;padding:6px 11px;border:1px solid #68a99b;border-radius:8px;background:#246b60;color:#eef8f4;text-decoration:none;font-weight:600">进入 3D 工作室</a>`;
   const actions = [];
   if (state.token) {
     if (office.inTalentPool) {

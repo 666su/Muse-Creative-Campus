@@ -21,9 +21,37 @@ const trusted = allowedOrigin
   ? currentOrigin === allowedOrigin
   : /^http:\/\/127\.0\.0\.1:\d+$/.test(currentOrigin);
 if (trusted) {
+  function showDesktopNotice(message) {
+    try {
+      if (!message || !document || !document.body) return;
+      let node = document.getElementById('mcc-desktop-notice');
+      if (!node) {
+        node = document.createElement('div');
+        node.id = 'mcc-desktop-notice';
+        node.setAttribute('role', 'alert');
+        node.style.cssText = [
+          'position:fixed', 'left:50%', 'bottom:22px', 'transform:translateX(-50%)',
+          'z-index:2147483647', 'max-width:min(720px,86vw)', 'padding:12px 16px',
+          'border-radius:10px', 'background:#3a1f24', 'color:#ffe4e4',
+          'border:1px solid rgba(255,140,140,.55)', 'font:13px/1.55 sans-serif',
+          'box-shadow:0 8px 28px rgba(0,0,0,.45)', 'white-space:pre-wrap',
+        ].join(';');
+        document.body.appendChild(node);
+      }
+      node.textContent = message;
+      clearTimeout(showDesktopNotice._timer);
+      showDesktopNotice._timer = setTimeout(() => {
+        try { node.remove(); } catch { /* ignore */ }
+      }, 9000);
+    } catch { /* ignore */ }
+  }
   contextBridge.exposeInMainWorld('campusDesktop', {
     isDesktop: true,
-    openCloudChat: (payload) => ipcRenderer.invoke('campus:open-cloud-chat', payload),
+    openCloudChat: async (payload) => {
+      const result = await ipcRenderer.invoke('campus:open-cloud-chat', payload);
+      if (!result?.ok && result?.error) showDesktopNotice(result.error);
+      return result;
+    },
     openAccountManager: () => ipcRenderer.invoke('campus:open-accounts'),
     openSettings: () => ipcRenderer.invoke('campus:open-settings'),
     operatorToken: () => ipcRenderer.invoke('campus:operator-token'),

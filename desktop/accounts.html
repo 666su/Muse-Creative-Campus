@@ -41,20 +41,35 @@
     button.primary:hover { background: #25a086; }
     button.danger { border-color: rgba(224, 92, 92, .5); color: #ffb3b3; background: transparent; }
     button.danger:hover { background: rgba(224, 92, 92, .15); }
-    main { flex: 1; overflow: auto; padding: 18px 20px 26px; }
+    input, select {
+      font: inherit;
+      color: #e6edf5;
+      background: #0b131b;
+      border: 1px solid rgba(255, 255, 255, .14);
+      border-radius: 7px;
+      padding: 6px 9px;
+      min-width: 0;
+    }
+    input:focus, select:focus { outline: 2px solid rgba(39, 164, 138, .5); outline-offset: 1px; }
+    input::placeholder { color: #657a8d; }
+    select:disabled, input:disabled { opacity: .55; }
+    main { flex: 1; overflow: auto; padding: 18px 20px 28px; }
+    .new-account-panel {
+      border: 1px solid rgba(255, 255, 255, .09);
+      background: #111b25;
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+    }
     .add-row { display: flex; gap: 8px; margin-bottom: 8px; }
     .add-row input {
       flex: 1;
       min-width: 0;
       padding: 9px 11px;
       border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, .14);
-      background: #0b131b;
-      color: #e6edf5;
-      font: inherit;
     }
-    .add-row input:focus { outline: 2px solid rgba(39, 164, 138, .5); outline-offset: 1px; }
-    .hint { color: #8da2b6; font-size: 12.5px; margin: 0 0 16px; }
+    .hint { color: #8da2b6; font-size: 12.5px; margin: 8px 0 0; }
+    .hint-small { color: #8da2b6; font-size: 12px; margin: 8px 0 0; }
     .list { display: grid; gap: 10px; }
     .card {
       border: 1px solid rgba(255, 255, 255, .09);
@@ -68,27 +83,19 @@
     .card .alias { font-weight: 600; font-size: 15px; }
     .card .meta { color: #7f93a8; font-size: 12px; }
     .card .uuid-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .card code {
+    .card code, .env-readout code {
       font: 12px/1.4 ui-monospace, Consolas, monospace;
       color: #a9c3d8;
       background: #0b131b;
       border: 1px solid rgba(255, 255, 255, .08);
       border-radius: 6px;
-      padding: 3px 7px;
+      padding: 2px 6px;
       user-select: all;
+      word-break: break-all;
     }
     .card .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
     .card .rename-row { display: flex; gap: 8px; }
-    .card .rename-row input {
-      flex: 1;
-      min-width: 0;
-      padding: 6px 9px;
-      border-radius: 7px;
-      border: 1px solid rgba(255, 255, 255, .16);
-      background: #0b131b;
-      color: #e6edf5;
-      font: inherit;
-    }
+    .card .rename-row input { flex: 1; }
     .empty {
       border: 1px dashed rgba(255, 255, 255, .14);
       border-radius: 12px;
@@ -96,6 +103,101 @@
       text-align: center;
       color: #8da2b6;
     }
+    .env-panel {
+      border: 1px solid rgba(255, 255, 255, .08);
+      border-radius: 9px;
+      background: #0f1821;
+      padding: 8px 10px;
+    }
+    .env-panel > summary {
+      cursor: pointer;
+      color: #b9cee1;
+      font-weight: 600;
+      font-size: 13px;
+      user-select: none;
+    }
+    .env-panel > summary .env-summary {
+      color: #7f93a8;
+      font-weight: 400;
+      font-size: 12px;
+      margin-left: 6px;
+    }
+    .env-form { margin-top: 10px; display: grid; gap: 10px; }
+    .env-node-fields { display: grid; gap: 8px; }
+    .env-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 10px;
+    }
+    .node-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .paste-row { display: flex; gap: 8px; align-items: flex-end; }
+    .paste-row .paste-field { flex: 1; }
+    .paste-row button { flex: 0 0 auto; }
+    input[data-env-paste-input].masked { -webkit-text-security: disc; }
+    .field { display: grid; gap: 4px; min-width: 0; }
+    .field > span { color: #8da2b6; font-size: 12px; }
+    .field input, .field select { width: 100%; }
+    .inline-inputs { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 6px; }
+    .check-row { display: flex; align-items: center; gap: 6px; color: #b9cee1; font-size: 12.5px; }
+    .check-row input { width: auto; }
+    [hidden] { display: none !important; }
+    .env-error, .form-error {
+      color: #ffb3b3;
+      background: rgba(224, 92, 92, .12);
+      border: 1px solid rgba(224, 92, 92, .35);
+      border-radius: 7px;
+      padding: 7px 9px;
+      font-size: 12.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .last-error {
+      color: #ffd0d0;
+      border: 1px solid rgba(224, 92, 92, .35);
+      background: rgba(224, 92, 92, .1);
+      border-radius: 7px;
+      padding: 7px 9px;
+      font-size: 12.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .env-readout {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px 12px;
+      padding: 8px 10px;
+      border: 1px dashed rgba(255, 255, 255, .1);
+      border-radius: 8px;
+      font-size: 12.5px;
+    }
+    .env-readout > div { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+    .env-readout span { color: #7f93a8; flex: 0 0 auto; }
+    .env-readout code { user-select: text; }
+    .env-readout .ua { grid-column: 1 / -1; }
+    .env-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .env-test-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .env-test-result {
+      border: 1px solid rgba(255, 255, 255, .12);
+      border-radius: 7px;
+      padding: 7px 9px;
+      font-size: 12.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: rgba(255, 255, 255, .03);
+      color: #c6d6e5;
+    }
+    .env-test-result[data-kind="ok"] {
+      border-color: rgba(39, 164, 138, .45);
+      background: rgba(39, 164, 138, .12);
+      color: #9fe6d6;
+    }
+    .env-test-result[data-kind="error"], .paste-status[data-kind="error"] {
+      border-color: rgba(224, 92, 92, .35);
+      background: rgba(224, 92, 92, .1);
+      color: #ffb3b3;
+    }
+    .paste-status[data-kind="ok"] { color: #9fe6d6; }
+    .paste-status { margin-top: 0; }
     .toast {
       position: fixed;
       left: 50%;
@@ -110,23 +212,34 @@
       pointer-events: none;
       transition: opacity .18s ease;
       max-width: 84vw;
+      z-index: 50;
     }
     .toast.show { opacity: 1; }
+    @media (max-width: 720px) {
+      .env-grid, .node-grid, .env-readout { grid-template-columns: minmax(0, 1fr); }
+    }
   </style>
 </head>
 <body>
   <header>
     <h1>Muse 账号管理</h1>
-    <small>每个账号使用独立的 Chromium 会话</small>
+    <small>每个账号使用独立的 Chromium 会话与节点/时区/浏览器环境</small>
     <div class="spacer"></div>
     <button id="open-campus" type="button">打开 3D 园区</button>
   </header>
   <main>
-    <div class="add-row">
-      <input id="new-alias" type="text" maxlength="60" placeholder="账号名称，例如 demo-muse-account" autocomplete="off" />
-      <button id="add-account" class="primary" type="button">＋ 新增并登录 Muse</button>
-    </div>
-    <p class="hint">新增后会在新窗口打开 muse.ai，请在该窗口登录。账号 UUID 用于园区成员绑定（组织页登记成员时填这个 UUID）；在园区里点成员「对话」就会打开这里对应账号的云端对话页。</p>
+    <section class="new-account-panel" data-new-account>
+      <div class="add-row">
+        <input id="new-alias" type="text" maxlength="60" placeholder="账号名称，例如 demo-muse-account" autocomplete="off" />
+        <button id="add-account" class="primary" type="button">＋ 新增并登录 Muse</button>
+      </div>
+      <details class="env-panel" id="new-env-panel" open>
+        <summary>节点与浏览器环境（新账号）<span class="env-summary">先配置，保存后才会打开登录窗口</span></summary>
+        <div id="new-env-fields" class="env-form" data-env-scope="new"></div>
+      </details>
+      <div id="add-error" class="form-error" hidden></div>
+      <p class="hint">先填写新账号的节点与浏览器环境再点「新增并登录 Muse」；配置/应用失败会显示可操作原因，不会打开登录窗口或静默改用直连。账号 UUID 用于园区成员绑定；在园区里点成员「对话」会打开这里对应账号的云端对话页。</p>
+    </section>
     <div id="list" class="list"></div>
   </main>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

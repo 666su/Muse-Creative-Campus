@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="description" content="Muse Creative Campus 共享账号站只读状态：如实显示 Google / Microsoft / GitHub 共享号机的已连接、未配置、可用与排队状态；不展示凭据，不提供借用或登录按钮。" />
+  <title>共享账号站 · Muse Creative Campus</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23142633'/%3E%3Ctext x='32' y='44' font-family='Georgia,serif' font-size='38' fill='%23fbf1e1' text-anchor='middle'%3EM%3C/text%3E%3Ccircle cx='48' cy='17' r='5' fill='%23f0b354'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/campus-account-station.css" />
+</head>
+<body id="account-station-page" data-account-station data-state="loading">
+  <div id="app">
+    <header class="cas-top">
+      <div class="cas-brand">
+        <nav class="cas-nav" aria-label="园区导航">
+          <a class="cas-back" href="/campus-overview.html">← 3D 员工总景</a>
+          <a class="cas-back" href="/org-preview.html">集团组织</a>
+        </nav>
+        <div class="cas-title-wrap">
+          <p class="cas-kicker">共享账号站 · 只读状态</p>
+          <h1>共享账号站</h1>
+          <p id="subtitle">Google / Microsoft / GitHub 公共账号只读状态</p>
+        </div>
+      </div>
+      <div class="cas-top-right">
+        <span id="station-badge" class="cas-badge" data-tone="muted" role="status">读取中…</span>
+        <span id="connection" role="status" aria-live="polite">正在读取共享账号站只读状态…</span>
+        <button id="refresh-status" type="button" class="cas-refresh">刷新状态</button>
+      </div>
+    </header>
+
+    <main class="cas-main">
+      <section id="state-banner" class="cas-banner" role="status" aria-live="polite" data-state="loading" data-tone="muted">
+        <div class="cas-banner-head">
+          <span class="cas-kicker">当前状态</span>
+          <h2 id="state-title">正在读取共享账号站状态…</h2>
+        </div>
+        <p id="state-detail"></p>
+        <p class="cas-source"><span id="source-detail">数据来源：读取中…</span><span id="generated-at"></span></p>
+      </section>
+
+      <div id="wiring-warning" class="cas-warning" role="status" aria-live="polite" hidden></div>
+
+      <section id="empty-state" class="cas-panel cas-empty" aria-live="polite" hidden>
+        <p>暂无可借用的公共账号，管理员配置号机并通过校验后会显示在这里</p>
+        <p class="cas-empty-personal">个人 Muse 账号请在桌面端「账号管理」中管理。</p>
+      </section>
+
+      <section id="unconnected-state" class="cas-panel cas-unconnected" role="alert" aria-labelledby="unconnected-title" hidden>
+        <h2 id="unconnected-title">未能确认共享账号站状态</h2>
+        <p>没有显示任何号机或排队。</p>
+        <details class="cas-details">
+          <summary>技术明细</summary>
+          <ul id="diagnostics" class="cas-diagnostics" hidden></ul>
+        </details>
+      </section>
+
+      <section id="services-section" class="cas-panel" aria-labelledby="services-title" hidden>
+        <div class="cas-panel-head">
+          <div>
+            <p class="cas-kicker">共享服务</p>
+            <h2 id="services-title">Google / Microsoft / GitHub 号机状态</h2>
+          </div>
+          <p class="cas-help">仅显示实际返回的服务与号机；没有数据时不会显示伪造的 0、演示号机或排队。</p>
+        </div>
+        <div id="service-list" class="cas-services"></div>
+      </section>
+
+      <details class="cas-panel cas-details cas-details-panel">
+        <summary>技术说明与安全配置（只读）</summary>
+        <div class="cas-details-body">
+          <p><strong>只读接口：</strong>优先请求本机同源的 GET <code>/api/campus/account-station</code>（backend 已清洗的摘要）；仅当摘要不可用时，才请求 GET <code>/api/account-station/status</code>（Host 只读代理）核对。前端只投影并转义必要字段（generatedAt、queueLength、id、label、state）；请求目标固定为这两个同源只读路径，不接受 URL 参数或用户可控目标；不调用任何管理 API，不发送令牌，不读取或展示账号、密码、Cookie、代理或凭据。</p>
+          <p><strong>真实号机边界：</strong>1 账号 ↔ 1 号机 ↔ 1 固定出口 IP 是产品配置目标（尚待实机验证）；早期审查确认原型尚未实机证实跨站唯一、断联后立即撤租等。可用状态以站点校验为准，真实号机尚待实测；本页不把它包装成可用性担保。管理员需通过受控的账号站管理流程配置号机、静态代理与加密凭据，并由号机 runner 上报/完成站点校验。</p>
+          <p><strong>个人 Muse 账号：</strong>在 Muse Creative Campus 桌面端顶栏「账号管理」中新增、登录、重命名或删除，每个账号使用独立的 Chromium 会话分区；本页不显示、不登录、不管理个人 Muse 账号，也不读取它们的 Cookie 或登录态。</p>
+          <p><strong>状态与操作边界：</strong>只读状态为空时如实显示「未配置任何号机」；无法读取时显示「站点未连接」；「有可用」/「排队中」只在接口真实返回号机或排队时显示。本页不提供借用、登录或配置按钮，不创建租约，不模拟号机或排队，避免失效按钮或误导性的「已接入/可借用」徽标。</p>
+        </div>
+      </details>
+    </main>
+
+    <footer class="cas-foot">
+      <p>Muse Creative Campus · 共享账号站只读状态页</p>
+    </footer>
+  </div>
+  <noscript><div class="cas-noscript">本页需要启用 JavaScript 才能读取共享账号站只读状态；未启用时不会显示任何号机或排队。</div></noscript>
+  <script type="module" src="/campus-account-station.js"></script>
+</body>
+</html>

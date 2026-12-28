@@ -12,9 +12,12 @@ import {
   buildOfficeIdentity,
   isOfficeEntryLocation,
   isValidOfficeKey,
+  normalizeAccountBinding,
   normalizeOfficePayload,
   officeApiPath,
   officeKeyFromLocation,
+  officeMemberPanelUrl,
+  officeReturnHrefFromLocation,
   resolveOfficeAppearance,
 } from './office-identity.js';
 
@@ -153,6 +156,7 @@ let officeEntry = false;
 let activeOffice = null;
 let activeOfficeIdentity = null;
 let activeOfficeAppearance = null;
+const officeCloudChat = { loading: false, result: null };
 
 const dom = {};
 
@@ -166,6 +170,7 @@ function cacheDom() {
     'chatEntryBtn', 'chatEntryLabel', 'chatEntryShortLabel',
     'officeDoorplate', 'doorplateName', 'doorplateMeta', 'doorplateKey',
     'officeFailure', 'officeFailureTitle', 'officeFailureText', 'officeFailureRetry',
+    'officeReturnBtn', 'officeJobLink', 'officeFailureReturn',
   ];
   for (const id of ids) dom[id] = document.getElementById(id);
 }
@@ -328,13 +333,37 @@ function updateChatEntryUI() {
     dom.chatEntryBtn.setAttribute('aria-disabled', canChat ? 'false' : 'true');
     dom.chatEntryBtn.classList.toggle('is-loading', !canChat);
     dom.chatEntryBtn.title = canChat
-      ? `${label}（桌面端真实单聊；快捷键 C）`
+      ? `${label}（云端 Muse 对话页 / 成员面板；快捷键 C）`
       : officeEntry
         ? '正在核对成员办公室，请稍候…'
         : '正在加载 3D 工作室，请稍候…';
-    dom.chatEntryBtn.setAttribute('aria-label', canChat ? `${label}（桌面端真实单聊）` : dom.chatEntryBtn.title);
+    dom.chatEntryBtn.setAttribute('aria-label', canChat ? `${label}（云端 Muse 对话页）` : dom.chatEntryBtn.title);
     dom.chatEntryBtn.classList.toggle('active', ui.sheet === 'chat');
   }
+}
+
+function updateOfficeReturnLinks(office = activeOffice) {
+  if (!officeEntry) return;
+  const resolved = officeReturnHrefFromLocation(window.location, office);
+  if (dom.officeReturnBtn) {
+    dom.officeReturnBtn.href = resolved.href;
+    dom.officeReturnBtn.dataset.returnSource = resolved.source;
+    dom.officeReturnBtn.title = resolved.source === 'return'
+      ? '返回园区（恢复来源分区与成员）'
+      : '返回园区（有效园区入口）';
+  }
+  if (dom.officeFailureReturn) dom.officeFailureReturn.href = resolved.href;
+  if (dom.officeJobLink) {
+    dom.officeJobLink.href = office ? officeMemberPanelUrl(office, 'job') : resolved.href;
+  }
+}
+
+function electronDesktop() {
+  try {
+    const api = window.campusDesktop;
+    if (api && api.isDesktop === true) return api;
+  } catch { /* ignore */ }
+  return null;
 }
 
 function updateStateUI(state) {
@@ -811,6 +840,9 @@ function accountUnavailable(error) {
       <li><strong>安全边界：</strong>本样板间不收集账号、密码或验证码。</li>
     </ul>
     <div class="sheet-actions">
+      <a class="btn-soft" href="/campus-account-station.html">打开独立共享账号站</a>
+    </div>
+    <div class="sheet-actions">
       <button class="btn-primary" type="button" data-action="close">回到工作室</button>
       <button class="btn-soft" type="button" data-account-refresh>重试连接</button>
     </div>
@@ -841,10 +873,11 @@ function accountContentHtml(overview) {
     `;
   }).join('');
   return `
-    <p class="lead">共享账号借用站：一个账号对应一个号机和一个固定出口 IP；同一账号同一时间只能一个 Muse 使用，其余按顺序排队。这里只显示占用/排队状态，绝不显示账号、密码、令牌或代理凭据。</p>
+    <p class="lead">共享账号站用于 Google 等公共账号，和「账号管理」里的个人 Muse 账号分开；一个账号对应一个号机和一个固定出口 IP，同一账号同一时间只能一个 Muse 使用，其余按顺序排队。这里只显示占用/排队状态，绝不显示账号、密码、令牌或代理凭据。</p>
     <div class="hall-toolbar">
       <span class="badge-live">账号站已连接</span>
       <button class="btn-soft" type="button" data-account-refresh>刷新状态</button>
+      <a class="btn-soft" href="/campus-account-station.html">打开独立共享账号站</a>
     </div>
     ${serviceNames.length ? `<div class="station-services">${cards}</div>` : '<div class="placeholder-card"><h3>还没有配置号机</h3><p>账号站服务已经连通，但尚未配置 Google / Microsoft / GitHub 共享账号号机。管理员录入固定静态出口 IP 和账号后，这里会显示空闲、使用中和排队状态。</p></div>'}
     <ul class="feature-list">
@@ -870,17 +903,19 @@ function chatLoadingHtml() {
   `;
 }
 
-function chatStepsHtml(s, { officeKey = null } = {}) {
+function chatStepsHtml(s, { officeKey = null, hasDesktop = false } = {}) {
   const steps = [
     ...(officeKey ? [`当前对话目标固定为「${s.name}」（${officeKey}）；不要切换到 Muse 10/13 样板账号。`] : []),
-    '打开桌面端 Muse Creative Campus。独立浏览器里的 3D 页面无法直接唤起桌面端单聊。',
-    '在桌面端「消息」中选择已登录的 Muse 账号；请按账号 UUID 或你明确设置的备注核对，不要按显示名猜账号。',
-    '如果该 Muse 账号尚未登录，先在桌面端完成登录；不要把密码、Cookie、Token 或验证码发到 3D 页面或聊天里。',
-    '进入单聊后发送消息；发送失败会在桌面端消息上显示“失败/重试”。本页的招呼气泡和动画不是真实聊天。',
+    hasDesktop
+      ? '当前在 Muse Creative Campus 桌面端（Electron）内：点击「打开云端 Muse 对话页」会按该成员绑定的 providerId + accountUuid 打开/聚焦它自己的 muse.ai 账号窗口。'
+      : '当前是普通浏览器：不能直接唤起桌面端账号窗口；可一键回到同一成员的园区成员面板继续，或在桌面端 Muse Creative Campus 中打开本页。',
+    '对话发生在该成员绑定账号自己的 muse.ai 云端页面（沿用独立账号窗口与登录态）；本页不会自动登录、不按显示名猜账号，也不会代发消息。',
+    '如果本机桌面端还没有该 Muse 账号：请在桌面端「账号管理」新增并登录；登录态由该账号独立的 Chromium 分区保存。',
+    '本页的招呼气泡与动画只是本地模拟，不是真实聊天；本页不会提交任何页面内文字，也不把它当作云端对话。',
   ];
   return `
-    <section class="chat-steps" aria-label="在桌面端继续对话的步骤">
-      <h3>在桌面端继续与 ${escHtml(s.name)} 对话</h3>
+    <section class="chat-steps" aria-label="继续与该成员对话的步骤">
+      <h3>继续与 ${escHtml(s.name)} 对话</h3>
       <ol>${steps.map((step) => `<li>${escHtml(step)}</li>`).join('')}</ol>
     </section>
   `;
@@ -894,7 +929,7 @@ function chatMetaHtml(s, studioId) {
         <div><dt>当前成员</dt><dd>${escHtml(office.displayName)}</dd></div>
         <div><dt>成员标题</dt><dd>${escHtml(activeOfficeIdentity.role)} · ${escHtml(activeOfficeIdentity.affiliation)}</dd></div>
         <div><dt>办公室标识</dt><dd><code>${escHtml(office.officeKey)}</code></dd></div>
-        <div><dt>组织账号 / 桌面单聊</dt><dd>${office.accountLinked ? '已登记组织账号，桌面单聊尚未验证/连接' : '尚未登记组织账号，桌面单聊未绑定'} <span class="chat-meta-note">仅按稳定 officeKey 定位，不按显示名猜账号；已登记组织账号不等于桌面可发信</span></dd></div>
+        <div><dt>组织账号 / 云端对话</dt><dd>${office.accountLinked ? '已登记组织账号，桌面端登录与绑定需在受控打开时核对' : '尚未登记组织账号，无法打开绑定会话'} <span class="chat-meta-note">仅按稳定 officeKey 定位，不按显示名猜账号；已登记组织账号不等于桌面可发信</span></dd></div>
         <div><dt>提供者</dt><dd>${escHtml(office.providerId)}</dd></div>
       </dl>
     `;
@@ -911,12 +946,57 @@ function chatMetaHtml(s, studioId) {
   `;
 }
 
+function officeChatResultHtml() {
+  if (officeCloudChat.loading) {
+    return '<div class="chat-status-card is-loading" role="status" data-office-chat-result="loading"><strong>正在核对桌面端账号绑定…</strong><p>只按稳定 officeKey 读取 owner 受控的 providerId + accountUuid；页面不会显示、记录或把账号 UUID 写进地址。</p></div>';
+  }
+  const result = officeCloudChat.result;
+  if (!result) return '';
+  const cls = result.tone === 'success' ? 'is-success' : result.tone === 'error' ? 'is-error' : 'is-unlinked';
+  return `<div class="chat-status-card ${cls}" role="status" data-office-chat-result="${escHtml(result.tone || '')}"><strong>${escHtml(result.title || '')}</strong><p>${escHtml(result.message || '')}</p></div>`;
+}
+
+function officeChatActionsHtml(office) {
+  const desktop = electronDesktop();
+  const panelLinks = `<a class="btn-soft chat-panel-link" href="${escHtml(officeMemberPanelUrl(office, 'chat'))}" data-office-panel-link="chat">回到同一成员对话页签</a><a class="btn-soft chat-panel-link" href="${escHtml(officeMemberPanelUrl(office, 'job'))}" data-office-panel-link="job">去同一成员派活页签</a>`;
+  if (!desktop || typeof desktop.openCloudChat !== 'function') {
+    return `<div class="chat-action-card">
+      <strong>普通浏览器</strong>
+      <p>当前是普通浏览器：无法直接唤起桌面端 Muse 账号窗口。请在 Muse Creative Campus 桌面端（Electron）中打开本页面，或先回到园区成员面板继续。</p>
+      <div class="chat-action-links">${panelLinks}</div>
+    </div>`;
+  }
+  if (!office || office.providerId !== 'muse') {
+    return `<div class="chat-status-card is-unlinked">
+      <strong>该成员的提供者不是 Muse</strong>
+      <p>当前只支持打开 Muse 账号的云端对话页。</p>
+      <div class="chat-action-links">${panelLinks}</div>
+    </div>`;
+  }
+  if (office.accountLinked !== true) {
+    return `<div class="chat-status-card is-unlinked">
+      <strong>尚未登记组织账号，桌面会话未绑定</strong>
+      <p>该成员尚未登记组织账号（accountLinked=false），无法打开绑定的 Muse 云端会话；请先在组织页绑定账号，或回到成员面板查看详情。</p>
+      <div class="chat-action-links">${panelLinks}</div>
+    </div>`;
+  }
+  return `<div class="chat-action-card">
+    <strong>打开该成员绑定账号的云端对话页</strong>
+    <p>点击后在桌面端打开/聚焦该成员绑定的 Muse 账号自己的 muse.ai 窗口（沿用独立账号窗口与登录态）；不自动登录、不按显示名猜账号、不代发消息，也不把本页文字当作云端对话提交。</p>
+    <div class="chat-action-links">
+      <button class="btn-primary" type="button" data-office-cloud-chat ${officeCloudChat.loading ? 'disabled' : ''}>${officeCloudChat.loading ? '正在核对账号绑定…' : '打开云端 Muse 对话页'}</button>
+    </div>
+    <div class="chat-action-links">${panelLinks}</div>
+  </div>`;
+}
+
 function chatContentHtml() {
   const s = currentIdentity();
   const officeMode = !!activeOfficeIdentity;
   const targetKey = currentTargetKey();
   const studioId = officeMode ? activeOfficeIdentity.officeKey : `muse-${ui.studio}`;
   const status = chat.status;
+  const officeHandoff = officeMode ? officeChatActionsHtml(activeOffice) : '';
   let card = '';
   let statusLabel = '正在核对';
 
@@ -952,7 +1032,10 @@ function chatContentHtml() {
   } else if (status === 'unlinked') {
     if (officeMode) {
       const officeChat = buildOfficeChatState(activeOffice);
-      statusLabel = officeChat.accountLinked ? '桌面单聊尚未验证/连接' : '尚未登记组织账号，桌面单聊未绑定';
+      const desktop = electronDesktop();
+      statusLabel = desktop
+        ? (officeChat.accountLinked ? '受控桌面端会话入口' : '尚未登记组织账号，桌面会话未绑定')
+        : '普通浏览器 · 需回到桌面端';
       card = `
         <div class="chat-status-card is-unlinked" role="status" data-office-chat-unlinked="true">
           <strong>${escHtml(statusLabel)}</strong>
@@ -974,31 +1057,30 @@ function chatContentHtml() {
 
   const copyLines = officeMode
     ? [
-        `与 ${s.name}（办公室标识 ${studioId}）的真实单聊请在桌面端 Muse Creative Campus 完成。`,
+        `与 ${s.name}（办公室标识 ${studioId}）的真实对话在成员绑定账号自己的 muse.ai 云端页面进行（沿用独立账号窗口）。`,
+        electronDesktop()
+          ? '当前在 Muse Creative Campus 桌面端（Electron）：可在对话面板点击「打开云端 Muse 对话页」。'
+          : '当前是普通浏览器：不能直接唤起桌面端账号窗口；请回到园区成员面板或改用桌面端打开本页。',
+        '桌面端按稳定 officeKey 读取 owner 受控的 providerId + accountUuid 后打开/聚焦对应账号窗口；不会按显示名猜账号、不会自动登录或代发消息。',
         `当前目标固定为成员「${s.name}」的专属办公室；不要切换到 Muse 10/13 样板账号。`,
-        '1. 打开桌面端 Muse Creative Campus。',
-        '2. 在「消息」中按账号 UUID 或已确认备注选择已登录的 Muse 账号，不要按显示名猜账号。',
-        '3. 若未登录，先在桌面端完成登录；不要在 3D 页面或聊天里发送密码、Cookie、Token、验证码。',
-        '4. 发送失败会在桌面端消息显示“失败/重试”。本页的招呼动画不是真实聊天。',
         `当前核对结果：${statusLabel}。`,
       ]
     : [
-        `与 ${s.name}（${studioId}）的真实单聊请在桌面端 Muse Creative Campus 完成。`,
-        '1. 打开桌面端 Muse Creative Campus。',
-        '2. 在「消息」中按账号 UUID 或已确认备注选择已登录的 Muse 账号，不要按显示名猜账号。',
-        '3. 若未登录，先在桌面端完成登录；不要在 3D 页面或聊天里发送密码、Cookie、Token、验证码。',
-        '4. 发送失败会在桌面端消息显示“失败/重试”。本页的招呼动画不是真实聊天。',
+        `与 ${s.name}（${studioId}）的对话请在桌面端 Muse Creative Campus 中打开对应 Muse 账号自己的 muse.ai 云端页面。`,
+        '本页不会自动登录、不按显示名猜账号，也不会代发消息；页面内没有文字提交表单。',
         `当前核对结果：${statusLabel}。`,
       ];
   chatCopyText = copyLines.join('\n');
 
   return `
-    <div class="chat-content-inner" data-chat-studio="${escHtml(String(targetKey))}" data-chat-mode="${officeMode ? 'office' : 'sample'}" data-chat-status="${escHtml(status)}">
+    <div class="chat-content-inner" data-chat-studio="${escHtml(String(targetKey))}" data-chat-mode="${officeMode ? 'office' : 'sample'}" data-chat-status="${escHtml(status)}" data-office-chat-handoff="${officeMode ? (electronDesktop() ? 'desktop' : 'browser') : 'none'}">
       ${card}
+      ${officeMode ? officeChatResultHtml() : ''}
+      ${officeHandoff}
       ${chatMetaHtml(s, studioId)}
-      ${chatStepsHtml(s, { officeKey: officeMode ? studioId : null })}
+      ${chatStepsHtml(s, { officeKey: officeMode ? studioId : null, hasDesktop: Boolean(electronDesktop()) })}
       <p class="chat-safety">${officeMode
-        ? '安全边界：本页只按稳定 officeKey 读取当前成员办公室投影，不读取或保存账号、Cookie、令牌，也不会调用任意桌面指令；此入口不会切换到 Muse 10/13 样板账号。'
+        ? '安全边界：本页只按稳定 officeKey 读取当前成员办公室投影；需要桌面端受控路径时才由桌面端 owner 凭证读取 providerId + accountUuid 并打开该账号自己的 muse.ai 窗口。不按显示名猜账号、不自动登录、不代发消息、不把页面文字提交为云端对话，也不会切换到 Muse 10/13 样板账号。'
         : '安全边界：本页只读取公开花名册状态，不读取或保存账号、Cookie、令牌，也不会调用任意桌面指令。切换工作室会重新核对，不会沿用上一个工作室的对话或待发送内容。'}</p>
       <div class="sheet-actions chat-actions">
         <button class="btn-primary" type="button" data-chat-retry>重新核对</button>
@@ -1014,11 +1096,11 @@ function renderChatSheet() {
   const s = currentIdentity();
   const targetKey = currentTargetKey();
   return `
-    <div class="sheet-eyebrow"><span>一对一对话</span><span class="badge-live" id="chatBadge">核对中</span><span class="badge-sim">真实单聊在桌面端</span></div>
+    <div class="sheet-eyebrow"><span>一对一对话</span><span class="badge-live" id="chatBadge">核对中</span><span class="badge-sim">云端对话在 muse.ai 账号窗口</span></div>
     <h2 id="sheetTitle">与 ${escHtml(s.name)} 对话</h2>
     <p class="lead">${activeOfficeIdentity
-      ? `当前是 ${escHtml(s.name)} 的专属办公室；这里只说明桌面端续接方式，真实的 Muse 单聊由桌面端按账号 UUID 隔离保存。`
-      : '这里只负责定位当前工作室并说明桌面端续接方式；真实的 Muse 单聊由桌面端按账号 UUID 隔离保存。'}</p>
+      ? `当前是 ${escHtml(s.name)} 的专属办公室；「打开云端 Muse 对话页」会打开该成员绑定账号自己的 muse.ai 窗口（沿用独立账号窗口），本页不代发消息。`
+      : '这里负责定位当前工作室并说明桌面端续接方式；真实的 Muse 对话在对应账号自己的 muse.ai 云端页面（独立账号窗口）进行，本页不代发消息。'}</p>
     <div id="chatContent" class="chat-content" data-chat-studio="${escHtml(String(targetKey))}">${chatLoadingHtml()}</div>
   `;
 }
@@ -1036,7 +1118,9 @@ async function hydrateChatSheet() {
     chat.error = null;
     chat.status = 'unlinked';
     const officeChat = buildOfficeChatState(activeOffice);
-    if (badge) badge.textContent = officeChat.accountLinked ? '桌面单聊未验证' : '未登记组织账号';
+    if (badge) badge.textContent = electronDesktop()
+      ? (officeChat.accountLinked ? '云端对话入口' : '未登记组织账号')
+      : '普通浏览器';
     content.innerHTML = chatContentHtml();
     return;
   }
@@ -1072,6 +1156,107 @@ async function hydrateChatSheet() {
     chat.status = offline ? 'offline' : 'error';
     if (badge) badge.textContent = offline ? '未连接' : '读取失败';
     content.innerHTML = chatContentHtml();
+  }
+}
+
+function renderOfficeChatSurface() {
+  if (ui.sheet !== 'chat' || !activeOfficeIdentity) return;
+  const content = document.getElementById('chatContent');
+  const badge = document.getElementById('chatBadge');
+  if (!content) return;
+  if (badge) {
+    badge.textContent = officeCloudChat.loading
+      ? '核对中'
+      : officeCloudChat.result
+        ? (officeCloudChat.result.tone === 'success' ? '已请求打开' : officeCloudChat.result.tone === 'warning' ? '需要处理' : '未能打开')
+        : (electronDesktop() ? (activeOffice.accountLinked ? '云端对话入口' : '未登记组织账号') : '普通浏览器');
+  }
+  content.innerHTML = chatContentHtml();
+}
+
+async function openOfficeCloudChatPage() {
+  if (!activeOfficeIdentity || !activeOffice) return;
+  if (officeCloudChat.loading) return;
+  const office = activeOffice;
+  const officeKey = office.officeKey;
+  const desktop = electronDesktop();
+  if (!desktop || typeof desktop.openCloudChat !== 'function') {
+    officeCloudChat.result = {
+      tone: 'warning',
+      title: '当前是普通浏览器',
+      message: '普通浏览器无法直接唤起桌面端 Muse 会话；请回到园区成员面板继续，或在桌面端 Muse Creative Campus 中打开本页。',
+    };
+    renderOfficeChatSurface();
+    return;
+  }
+  if (office.providerId !== 'muse') {
+    officeCloudChat.result = { tone: 'error', title: '该成员的提供者不是 Muse', message: '当前只支持打开 Muse 账号的云端对话页。' };
+    renderOfficeChatSurface();
+    return;
+  }
+  if (office.accountLinked !== true) {
+    officeCloudChat.result = { tone: 'warning', title: '尚未登记组织账号', message: '该成员尚未登记组织账号（accountLinked=false），无法读取账号绑定或打开云端对话页；不会按显示名猜账号或自动登录。' };
+    renderOfficeChatSurface();
+    return;
+  }
+  officeCloudChat.loading = true;
+  officeCloudChat.result = null;
+  renderOfficeChatSurface();
+  try {
+    let token = '';
+    if (typeof desktop.operatorToken === 'function') {
+      try { token = String((await desktop.operatorToken()) || '').trim(); } catch { token = ''; }
+    }
+    if (!/^[a-f0-9]{64}$/i.test(token)) {
+      officeCloudChat.result = {
+        tone: 'error',
+        title: '需要桌面端身份验证',
+        message: '桌面端未提供有效的操作者凭证，无法读取该成员的账号绑定；不会按显示名猜账号，也不会自动登录或发送消息。',
+      };
+      return;
+    }
+    if (activeOfficeIdentity?.officeKey !== officeKey) return;
+    const response = await fetch(`/api/campus/org/offices/${encodeURIComponent(officeKey)}/account-binding`, {
+      headers: { Authorization: 'Bearer ' + token },
+      cache: 'no-store',
+    });
+    let data = null;
+    try { data = await response.json(); } catch { /* handled below */ }
+    if (!response.ok) {
+      if (response.status === 401) throw new Error('桌面端操作者凭证未通过验证（401），无法读取账号绑定。');
+      if (response.status === 403) throw new Error('需要园区所有者（owner）凭证才能读取账号绑定并打开云端对话页（403）。');
+      if (response.status === 404) throw new Error('未找到该成员的办公室或账号绑定（404）。');
+      throw new Error(data?.message || data?.error || `读取账号绑定失败（HTTP ${response.status}）`);
+    }
+    const binding = normalizeAccountBinding(data, { officeKey });
+    if (activeOfficeIdentity?.officeKey !== officeKey) return;
+    const opened = await desktop.openCloudChat({ providerId: binding.providerId, accountUuid: binding.accountUuid });
+    if (opened?.ok) {
+      officeCloudChat.result = {
+        tone: 'success',
+        title: '已打开该成员的云端 Muse 对话页',
+        message: `桌面端已打开/聚焦该成员绑定的 Muse 账号窗口${opened.alias ? `（${opened.alias}）` : ''}。对话在该账号自己的 muse.ai 页面进行；本页不会代发消息或自动登录。`,
+      };
+    } else if (opened?.reason === 'account_not_found') {
+      officeCloudChat.result = {
+        tone: 'warning',
+        title: '本机桌面端还没有这个 Muse 账号',
+        message: '请在桌面端「账号管理」新增并登录该账号（账号 UUID 需与该成员的账号绑定一致）；不会按显示名猜测或自动登录。',
+      };
+    } else if (opened?.reason === 'untrusted_caller') {
+      officeCloudChat.result = { tone: 'error', title: '桌面端拒绝了请求', message: '请求来源不是受信任的本地园区 origin，未打开账号窗口。' };
+    } else if (opened?.reason === 'invalid_binding') {
+      officeCloudChat.result = { tone: 'error', title: '账号绑定无效', message: '成员绑定的 providerId 或 accountUuid 不符合 Muse 账号格式，未打开窗口。' };
+    } else {
+      officeCloudChat.result = { tone: 'error', title: '桌面端未能打开云端对话页', message: '桌面端未返回成功结果，未打开账号窗口；请确认桌面端运行状态后重试。' };
+    }
+  } catch (error) {
+    if (activeOfficeIdentity?.officeKey === officeKey) {
+      officeCloudChat.result = { tone: 'error', title: '无法打开云端 Muse 对话页', message: error?.message || String(error) };
+    }
+  } finally {
+    officeCloudChat.loading = false;
+    if (activeOfficeIdentity?.officeKey === officeKey) renderOfficeChatSurface();
   }
 }
 
@@ -1219,12 +1404,12 @@ function renderMoreSheet() {
     <div class="sheet-eyebrow"><span>更多</span><span class="badge-sim">${isOffice ? '成员办公室 · 本地模拟' : '样板间 · 本地模拟'}</span></div>
     <h2 id="sheetTitle">${isOffice ? '成员办公室入口与设置' : '工作室入口与设置'}</h2>
     <p class="lead">${isOffice
-      ? `当前是 ${escHtml(s.name)} 的专属办公室（<code>${escHtml(activeOfficeIdentity.officeKey)}</code>）。3D 场景与角色状态为本地模拟；真实单聊仍在桌面端按账号 UUID 隔离保存。`
+      ? `当前是 ${escHtml(s.name)} 的专属办公室（<code>${escHtml(activeOfficeIdentity.officeKey)}</code>）。3D 场景与角色状态为本地模拟；真实对话在成员绑定账号自己的 muse.ai 云端页面（沿用独立账号窗口）。`
       : '3D 样板间与角色状态为本地模拟；内容大厅与账号借用站已接入本机园区服务，没有连接成功时会明确显示离线状态。'}</p>
     <div class="sheet-nav">
       <button type="button" data-panel="chat">
         <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M5 6.5h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H10l-4.4 3v-3H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"/><path d="M8 11h8M8 14h5"/></svg></span>
-        <span class="nav-copy"><strong>与 ${escHtml(s.name)} 对话 <em class="nav-tag">桌面端真实单聊</em></strong><small>核对绑定状态、复制桌面端续接步骤</small></span>
+        <span class="nav-copy"><strong>与 ${escHtml(s.name)} 对话 <em class="nav-tag">云端 Muse 对话页</em></strong><small>打开成员绑定账号的 muse.ai 窗口，或回到成员面板</small></span>
         <span class="nav-arrow">›</span>
       </button>
       <button type="button" data-panel="hall">
@@ -1394,6 +1579,10 @@ function closeSheet() {
 function handleSheetClick(e) {
   const target = e.target.closest('button');
   if (!target) return;
+  if (target.dataset.officeCloudChat !== undefined) {
+    void openOfficeCloudChatPage();
+    return;
+  }
   if (target.dataset.chatRetry !== undefined) {
     void hydrateChatSheet();
     return;
@@ -1672,6 +1861,7 @@ function applyOfficeIdentity() {
   }
   updateStudioUI();
   updateChatEntryUI();
+  updateOfficeReturnLinks(activeOffice);
 }
 
 function webglAvailable() {
@@ -1757,6 +1947,7 @@ async function boot() {
   wireUi();
   wireCanvas();
   if (officeEntry) {
+    updateOfficeReturnLinks(null);
     const loadingSub = document.querySelector('.loading-sub');
     if (loadingSub) loadingSub.textContent = '正在核对成员办公室…';
     const key = officeKeyFromLocation(window.location);
@@ -1781,6 +1972,7 @@ async function boot() {
       applyOfficeIdentity();
     } catch (error) {
       showOfficeFailure('无法打开成员办公室', officeFailureText(error, key), key);
+      updateOfficeReturnLinks(null);
       return;
     }
   }
@@ -1939,6 +2131,7 @@ function wireDebugApi() {
       togglePanorama: () => controls.togglePanorama(),
       openSheet: (t) => openSheet(t),
       openChat: () => openSheet('chat'),
+      openOfficeCloudChat: () => openOfficeCloudChatPage(),
       closeSheet: () => closeSheet(),
       greet: () => triggerGreeting(),
       projectTarget,
@@ -1988,6 +2181,13 @@ function wireDebugApi() {
         state: ui.state,
         workSeconds: ui.workSeconds,
         sheet: ui.sheet,
+        returnHref: dom.officeReturnBtn ? dom.officeReturnBtn.href : null,
+        returnSource: dom.officeReturnBtn ? dom.officeReturnBtn.dataset.returnSource || null : null,
+        jobHref: dom.officeJobLink ? dom.officeJobLink.href : null,
+        officeCloudChat: {
+          loading: officeCloudChat.loading,
+          result: officeCloudChat.result ? { ...officeCloudChat.result } : null,
+        },
         chat: {
           mode: chat.mode,
           officeKey: chat.officeKey,

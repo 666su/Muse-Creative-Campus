@@ -34,8 +34,13 @@
     },
     "files": [
       "desktop/**/*",
+      "!desktop/tests/**",
+      "!desktop/preview/**",
       "campus/**/*",
+      "!campus/backend/test/**",
+      "!campus/frontend/test/**",
       "scripts/**/*",
+      "!scripts/probes/**",
       "src/**/*",
       "public/**/*",
       "build/icon.png",

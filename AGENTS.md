@@ -131,9 +131,17 @@ CAMPUS_E2E_HOST=http://127.0.0.1:49633 CAMPUS_E2E_TOKENS=.campus-runtime/e2e/tok
 
 ## 协作约定（必须遵守）
 
-1. **证据日志**：每完成一个功能，在 [`docs/codex-evidence.md`](docs/codex-evidence.md) 追加一条，写清 **日期 / 完成者 / 做了什么 / 改了哪些文件 / 怎么验证的**。完成者写 DSH（DeepSeek Harness）：Codex 负责指派与审查，实际实现与验证由 DSH 完成。只记录真实做过并验证过的工作，不编造；未验证的不要写成已通过。
+1. **证据日志**：每完成一个功能，在 [`docs/codex-evidence.md`](docs/codex-evidence.md) 追加一条，写清 **日期 / 实现者 / 改动与文件 / 验证环境、命令或实际操作及结果 / 尚未验收的事项**。分别标注 DSH 的实现、自测和 Codex 的独立审查或验收。由 Codex 完成的文档和现场操作按实际归属记录。只记录真实发生的工作与结果。
 2. **提交信息**：写清楚改了什么、为什么，禁止 `update` / `fix` / `changes` 这类空话。
 3. **改动前先读**：相关交接 / 交付文档（`docs/交接文档-*.md`、`docs/*交付-*.md`、`docs/PHASE*.md`）与目标文件；不重复实现已有能力。
 4. **演示与真实分开**：演示数据必须显示「演示数据（合成）」；真实账号绑定、真实外发、浏览器 / DPAPI 权限等需用户明确授权后再做。
 5. **安全**：不把令牌、密码、Cookie、vault key 写进代码、日志、聊天或提交；不触碰旧 MCC 目录与旧数据目录。
 6. **发布**：不推送 GitHub、不发布、不改旧仓库历史，除非用户明确确认。
+
+### Codex 与 DSH 的工作流
+
+1. Codex 阅读现有实现和交接，明确任务目标、允许改动范围、验收条件及测试环境；DSH 实现功能并自测，Codex 独立验收。
+2. 新任务先调用 `dsh_projects` 查找已有的 **Muse-Creative-Campus** 项目，再用 `dsh_chat` 传入 `project_id`、`title`、`prompt` 和 `reasoning_effort: "max"`。按项目作者指定，新建 DSH 任务明确选择 `max`，记录工具实际返回的模型和档位；若所选模型不支持该档位，先检查 `dsh_info`，不默默降档。`project_id` 控制 DSH 侧栏归属。单独传 `cwd` 只指定执行目录，会话会留在未分组。桥接没有权限参数，新会话采用 DSH 当前设置的默认权限。
+3. 保存返回的 `session_id` 和 `after_seq`，用 `dsh_result` 查询进度和交付。需要追问或补充现场发现时，使用同一 `session_id` 调用 `dsh_chat`，运行中及时反馈用 `mode: "steer"`，排在当前回复之后用 `mode: "queue"`。对已在处理的事项复用原会话。
+4. 在证据日志中说明实际调用方式、任务交接和复验结果。将合成数据、真实账号、浏览器视觉、单测和安装版验收分别标注。日志中不写入令牌、密码、Cookie 等机密。
+5. 比赛提交材料入口为 [`docs/Build-with-Codex-参赛证据包.md`](docs/Build-with-Codex-参赛证据包.md)，按八个阶段组织，引用原始记录。Codex 和 DSH 的模型信息分别记录，无法核实的历史档位标为未记录。

@@ -104,11 +104,11 @@ async function overviewDesktop() {
   await page.waitFor(`window.__CAMPUS_OVERVIEW__.snapshot().zone === ${JSON.stringify(`company:${company.id}`)}`, 15000);
   await sleep(600);
   const companySnap = await page.evaluate('window.__CAMPUS_OVERVIEW__.snapshot()');
-  check('overview: company close-up shows only that company people/rooms', companySnap.zoneKind === 'company' && companySnap.counts.visiblePeople === 6 && companySnap.counts.visibleRooms === 2, JSON.stringify(companySnap.counts));
+  check('overview: company close-up shows only that company floor people/rooms', companySnap.zoneKind === 'company' && companySnap.counts.visiblePeople === 6 && companySnap.counts.visibleRooms === 3, JSON.stringify(companySnap.counts));
   const scopeTitle = await page.evaluate(`document.getElementById('ov-scope-title').textContent`);
   check('overview: scope title states company and 6 people', scopeTitle.includes(company.name) && scopeTitle.includes('6'), scopeTitle);
-  const visibleLabels = await page.evaluate(`[...document.querySelectorAll('#labels .member-label')].filter(el => !el.classList.contains('is-zone-hidden')).length`);
-  check('overview: close-up renders member labels for all 6 people', visibleLabels >= 6, `visibleLabels=${visibleLabels}`);
+  const visibleLabels = await page.evaluate(`document.querySelectorAll('#labels .member-label.is-visible').length`);
+  check('overview: close-up hides floating member labels by default', visibleLabels === 0, `visibleLabels=${visibleLabels}`);
   await page.screenshot(path.join(SHOTS, '02-overview-company.png'));
 
   // Department close-up.
@@ -130,10 +130,11 @@ async function overviewDesktop() {
       text: el.textContent.slice(0, 400),
       name: el.querySelector('.ov-selected-name')?.textContent || '',
       tabs: [...el.querySelectorAll('[data-panel-view]')].map(b => b.dataset.panelView),
-      officeHref: el.querySelector('[data-enter-office]')?.getAttribute('href') || null,
+      studioHref: el.querySelector('[data-enter-studio]')?.getAttribute('href') || null,
+      profileHref: el.querySelector('[data-open-profile]')?.getAttribute('href') || null,
     };
   })()`);
-  check('overview: member panel opens with 详情/对话/派活/进入专属办公室', panel.tabs.join(',') === 'summary,chat,job' && /^\/office\/muse_[0-9a-f]{24}$/.test(panel.officeHref || ''), JSON.stringify({ tabs: panel.tabs, officeHref: panel.officeHref }));
+  check('overview: member panel opens with 详情/对话/派活/进入 3D 工作室 + 成员资料', panel.tabs.join(',') === 'summary,chat,job' && /^\/office3d\.html\?officeKey=muse_[0-9a-f]{24}/.test(panel.studioHref || '') && /^\/office\/muse_[0-9a-f]{24}$/.test(panel.profileHref || ''), JSON.stringify({ tabs: panel.tabs, studioHref: panel.studioHref, profileHref: panel.profileHref }));
   check('overview: panel shows target name and demo tag', /演示数据（合成）/.test(panel.text) && panel.name.length > 0 && panel.text.includes(panel.name), panel.name);
   await page.screenshot(path.join(SHOTS, '04-overview-member-panel.png'));
 
@@ -189,7 +190,7 @@ async function overviewDesktop() {
   await page.screenshot(path.join(SHOTS, '07-overview-pending-blocked.png'));
 
   // Enter member office from the pending panel link (stable office route -> org office detail -> 3D office).
-  const officeHref = await page.evaluate(`document.querySelector('[data-enter-office]')?.getAttribute('href')`);
+  const officeHref = await page.evaluate(`document.querySelector('[data-open-profile]')?.getAttribute('href')`);
   const detailPage = await openStudio({ width: 1440, height: 900, url: HOST + officeHref });
   const detailReady = await detailPage.waitFor(`Boolean(document.querySelector('[data-enter-office3d]')) && !document.getElementById('office-view').hidden`, 30000);
   const detailLink = await detailPage.evaluate(`document.querySelector('[data-enter-office3d]')?.getAttribute('href') || ''`);

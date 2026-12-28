@@ -2010,6 +2010,46 @@ svg {
   margin-top: 2px;
 }
 
+.chat-action-card {
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.45);
+  display: grid;
+  gap: 8px;
+}
+
+.chat-action-card strong {
+  color: var(--ink);
+  font-size: 13.5px;
+}
+
+.chat-action-card p {
+  margin: 0;
+  color: #655447;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.chat-action-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+a.chat-panel-link,
+.sheet-actions a.btn-soft,
+.sheet-actions a.btn-primary,
+.hall-toolbar a.btn-soft {
+  text-decoration: none;
+}
+
+.chat-status-card.is-success {
+  border-color: rgba(79, 143, 127, 0.4);
+  background: rgba(79, 143, 127, 0.12);
+}
+
 kbd {
   padding: 1px 5px;
   border: 1px solid var(--line);

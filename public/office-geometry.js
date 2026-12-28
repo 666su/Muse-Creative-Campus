@@ -42,6 +42,26 @@ export function fitCameraDistance(layout,camera,width,height,margin=0.86){
   for(const r of layout.rooms){
     addBox(r.x-r.width/2,r.x+r.width/2,r.z-r.depth/2,r.z+r.depth/2);
   }
+  if(Array.isArray(layout.floors)){
+    for(const floor of layout.floors){
+      addBox(floor.x-floor.width/2,floor.x+floor.width/2,floor.z-floor.depth/2,floor.z+floor.depth/2);
+      for(const sign of [floor.sign]){
+        if(!sign)continue;
+        for(const x of [sign.x-sign.width/2,sign.x+sign.width/2])
+          for(const y of [sign.y-sign.height/2,sign.y+sign.height/2])
+            points.push([x,y,sign.z]);
+      }
+    }
+  }
+  if(Array.isArray(layout.rooms)){
+    for(const room of layout.rooms){
+      const sign=room.sign;
+      if(!sign)continue;
+      for(const x of [sign.x-sign.width/2,sign.x+sign.width/2])
+        for(const y of [sign.y-sign.height/2,sign.y+sign.height/2])
+          points.push([x,y,sign.z]);
+    }
+  }
   // The lobby only belongs to the framed view when the layout includes it.
   if(layout.includeLobby!==false)addBox(-9,9,-10,0);
   if(!points.length){addBox(-8,8,-10,0);}

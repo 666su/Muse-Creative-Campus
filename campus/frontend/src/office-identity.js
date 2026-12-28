@@ -53,6 +53,192 @@ export function officeEntryUrl(officeKey) {
   return `/office3d.html?${OFFICE_QUERY_PARAM}=${encodeURIComponent(officeKey)}`;
 }
 
+/* --------------------------------------------------------------------------
+   Campus <-> studio navigation (strict allowlists, never arbitrary URLs)
+   -------------------------------------------------------------------------- */
+
+export const CAMPUS_OVERVIEW_PATH = '/campus-overview.html';
+export const OFFICE_RETURN_PARAM = 'return';
+export const CAMPUS_PANEL_KEYS = Object.freeze(['summary', 'chat', 'job']);
+const CAMPUS_ZONE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+const ACCOUNT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function normalizeCampusZoneKey(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value || value === 'all') return 'all';
+  if (value === 'direct' || value === 'talent' || value === 'meeting' || value === 'public') return value;
+  if (value.startsWith('company:')) {
+    const id = value.slice('company:'.length);
+    return CAMPUS_ZONE_ID_RE.test(id) ? `company:${id}` : null;
+  }
+  if (value.startsWith('department:')) {
+    const id = value.slice('department:'.length);
+    return CAMPUS_ZONE_ID_RE.test(id) ? `department:${id}` : null;
+  }
+  if (value.startsWith('dept:')) {
+    const id = value.slice('dept:'.length);
+    return CAMPUS_ZONE_ID_RE.test(id) ? `department:${id}` : null;
+  }
+  return null;
+}
+
+export function normalizeCampusPanel(raw) {
+  const value = String(raw ?? '').trim();
+  return CAMPUS_PANEL_KEYS.includes(value) ? value : null;
+}
+
+/** Build a same-origin, fixed-path campus URL carrying only validated params. */
+export function buildCampusReturnUrl({ zone = 'all', memberKey = null, panel = null } = {}) {
+  const params = new URLSearchParams();
+  const normalizedZone = normalizeCampusZoneKey(zone);
+  if (normalizedZone && normalizedZone !== 'all') params.set('zone', normalizedZone);
+  if (isValidOfficeKey(memberKey)) params.set('member', memberKey);
+  const normalizedPanel = normalizeCampusPanel(panel);
+  if (normalizedPanel && normalizedPanel !== 'summary') params.set('panel', normalizedPanel);
+  const query = params.toString();
+  return CAMPUS_OVERVIEW_PATH + (query ? `?${query}` : '');
+}
+
+export function officeZoneKey(office) {
+  if (!office || typeof office !== 'object') return 'all';
+  if (office.inTalentPool === true) return 'talent';
+  const affiliation = office.affiliation && typeof office.affiliation === 'object' ? office.affiliation : {};
+  if (affiliation.type === 'talent_pool') return 'talent';
+  const deptCandidates = [office.effectiveDepartmentId, office.departmentId, affiliation.departmentId];
+  for (const candidate of deptCandidates) {
+    if (typeof candidate !== 'string' || !candidate) continue;
+    const zone = normalizeCampusZoneKey(`department:${candidate}`);
+    if (zone) return zone;
+  }
+  const companyCandidates = [office.companyId, affiliation.companyId];
+  for (const candidate of companyCandidates) {
+    if (typeof candidate !== 'string' || !candidate) continue;
+    const zone = normalizeCampusZoneKey(`company:${candidate}`);
+    if (zone) return zone;
+  }
+  return 'all';
+}
+
+/** Direct studio link with a validated return site (campuses/companies/departments). */
+export function officeStudioHref({ officeKey, zone = null, memberKey = null } = {}) {
+  if (!isValidOfficeKey(officeKey)) return null;
+  const params = new URLSearchParams({ [OFFICE_QUERY_PARAM]: officeKey });
+  if (zone !== null || memberKey) {
+    const returnUrl = buildCampusReturnUrl({
+      zone: zone ?? 'all',
+      memberKey: isValidOfficeKey(memberKey) ? memberKey : officeKey,
+    });
+    params.set(OFFICE_RETURN_PARAM, returnUrl);
+  }
+  return `/office3d.html?${params.toString()}`;
+}
+
+/**
+ * Strict return-parameter validation: only the fixed same-origin campus path
+ * with a single optional zone and member parameter is accepted. Anything else
+ * (absolute URLs, protocol-relative URLs, other paths, tokens, duplicates,
+ * encoded paths, fragments) is rejected and the caller must use a safe park
+ * entry fallback instead.
+ */
+export function sanitizeOfficeReturnUrl(raw, { origin = 'http://127.0.0.1' } = {}) {
+  if (typeof raw !== 'string') return null;
+  const text = raw;
+  if (!text || text.length > 512) return null;
+  if (!text.startsWith('/') || text.startsWith('//')) return null;
+  if (text.includes('\\') || text.includes('#') || /[\u0000-\u001f\u007f\s]/.test(text)) return null;
+  const queryIndex = text.indexOf('?');
+  const pathPart = queryIndex === -1 ? text : text.slice(0, queryIndex);
+  if (pathPart !== CAMPUS_OVERVIEW_PATH) return null;
+  const queryPart = queryIndex === -1 ? '' : text.slice(queryIndex + 1);
+  if (queryPart.length > 400) return null;
+  let base;
+  try { base = new URL(origin); } catch { return null; }
+  if (base.protocol !== 'http:' && base.protocol !== 'https:') return null;
+  const params = new URLSearchParams(queryPart);
+  const seen = new Set();
+  let zone = 'all';
+  let memberKey = null;
+  for (const [key, value] of params) {
+    if (seen.has(key)) return null;
+    seen.add(key);
+    if (key === 'zone') {
+      const normalized = normalizeCampusZoneKey(value);
+      if (!normalized) return null;
+      zone = normalized;
+    } else if (key === 'member') {
+      if (!isValidOfficeKey(value)) return null;
+      memberKey = value;
+    } else {
+      return null;
+    }
+  }
+  return buildCampusReturnUrl({ zone, memberKey });
+}
+
+/**
+ * Resolve the persistent "返回园区" target. Valid return params win; direct
+ * visits / refreshes (or malformed return params) fall back to a safe campus
+ * entry derived from the loaded office projection (its zone + this member),
+ * or plain /campus-overview.html when no office is available (e.g. bad key).
+ */
+export function resolveOfficeParkTarget({ returnRaw = null, office = null, origin = 'http://127.0.0.1' } = {}) {
+  const sanitized = sanitizeOfficeReturnUrl(returnRaw, { origin });
+  if (sanitized) return { href: sanitized, source: 'return', fallback: false };
+  const fallbackHref = buildCampusReturnUrl({
+    zone: office ? officeZoneKey(office) : 'all',
+    memberKey: office && isValidOfficeKey(office.officeKey) ? office.officeKey : null,
+  });
+  return { href: fallbackHref, source: 'fallback', fallback: true };
+}
+
+export function officeReturnHrefFromLocation(locationLike, office = null) {
+  let origin = 'http://127.0.0.1';
+  let raw = null;
+  try {
+    const url = new URL(
+      locationLike && typeof locationLike === 'object' && 'href' in locationLike
+        ? locationLike.href
+        : String(locationLike || ''),
+      'http://127.0.0.1',
+    );
+    origin = url.origin;
+    raw = url.searchParams.get(OFFICE_RETURN_PARAM);
+  } catch { /* keep defaults */ }
+  return resolveOfficeParkTarget({ returnRaw: raw, office, origin });
+}
+
+/** Link back to the same member's operation panel (chat/job tab preserved). */
+export function officeMemberPanelUrl(office, panel = 'summary') {
+  return buildCampusReturnUrl({
+    zone: officeZoneKey(office),
+    memberKey: office && isValidOfficeKey(office.officeKey) ? office.officeKey : null,
+    panel,
+  });
+}
+
+export function isValidMuseAccountUuid(value) {
+  return typeof value === 'string' && ACCOUNT_UUID_RE.test(value.trim());
+}
+
+/** Validate the owner-only account-binding response before any desktop IPC. */
+export function normalizeAccountBinding(binding, { officeKey = null } = {}) {
+  if (!binding || typeof binding !== 'object' || Array.isArray(binding)) {
+    throw new Error('账号绑定响应为空');
+  }
+  if (officeKey !== null && binding.officeKey !== undefined && binding.officeKey !== officeKey) {
+    throw new Error('账号绑定的办公室标识与当前成员不一致');
+  }
+  const providerId = typeof binding.providerId === 'string' ? binding.providerId.trim() : '';
+  const accountUuid = typeof binding.accountUuid === 'string' ? binding.accountUuid.trim() : '';
+  if (providerId !== 'muse') {
+    throw new Error('该成员的提供者不是 Muse，无法打开 Muse 云端对话页');
+  }
+  if (!isValidMuseAccountUuid(accountUuid)) {
+    throw new Error('该成员缺少可打开的 Muse 账号绑定');
+  }
+  return Object.freeze({ providerId, accountUuid });
+}
+
 export function officeApiPath(officeKey) {
   return `/api/campus/org/offices/${encodeURIComponent(officeKey)}`;
 }
@@ -240,9 +426,9 @@ export function buildOfficeChatState(office) {
     providerId: office.providerId,
     accountLinked: linked,
     reason: linked
-      ? '办公室投影显示已登记组织账号（accountLinked=true），但这不代表桌面端已登录或可发信；当前没有经过验证的桌面单聊绑定/受控入口，为避免按显示名猜账号，本页不会自动切换桌面端，也不会回落到 Muse 10/13。'
-      : '办公室投影显示尚未登记组织账号（accountLinked=false），桌面单聊未绑定；本页不会回落到 Muse 10/13。',
-    continuation: `已登记组织账号不等于桌面单聊已连接。请在桌面端 Muse Creative Campus 中按成员「${office.displayName}」的稳定办公室标识 ${office.officeKey} 核对桌面登录与单聊绑定后继续。`,
+      ? '办公室投影显示已登记组织账号（accountLinked=true），但这不代表桌面端已登录或可发信；本页只在桌面端受控路径中按稳定 officeKey 核对 providerId + accountUuid 后打开该账号自己的 Muse 云端对话页，不按显示名猜账号、不自动登录、不发送消息，也不会回落到 Muse 10/13。'
+      : '办公室投影显示尚未登记组织账号（accountLinked=false），无法打开绑定的 Muse 云端会话；本页不会按显示名猜账号、自动登录或发送消息，也不会回落到 Muse 10/13。',
+    continuation: `已登记组织账号不等于桌面单聊已连接。请在桌面端 Muse Creative Campus（Electron）中按成员「${office.displayName}」的稳定办公室标识 ${office.officeKey} 打开其绑定的 Muse 云端对话页；普通浏览器不能直接唤起桌面端会话，可一键回到园区成员面板继续。`,
     fallbackBlocked: true,
   };
 }

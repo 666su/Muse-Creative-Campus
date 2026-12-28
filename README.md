@@ -6,7 +6,11 @@
 > 本项目独立于旧的「叠号 / MCC」运行实例：应用标识 `com.ldjx.musecampus`，独立数据目录；不自动复用旧账号数据库、浏览器配置或凭据。
 > Muse Spaces 版本已按决定停止，不再作为交付目标。
 
-## 当前可运行成果（第一里程碑）
+## 当前可运行成果
+
+- **园区组织与协作**：集团总景可加载 100 位合成 Muse，按公司或部门查看工位与成员状态，从成员卡片进入个人 3D 工作室。组织页提供人才市场和两间共享会议室。五层导航和窄屏门牌已在本机源码预览中验收。
+- **可复现演示**：先按下方步骤启动园区，再打开员工总景。演示数据用固定种子生成，真实任务状态、个人 Muse 账号和共享号机分别接入。
+- **参赛与验收**：[八阶段证据包](docs/Build-with-Codex-参赛证据包.md)、[实际改动与验证日志](docs/codex-evidence.md)、[项目运行与协作说明](AGENTS.md)。
 
 ### 1. 3D 样板工作室
 
@@ -42,18 +46,20 @@
 - 顶栏「设置」：应用版本、Electron / Chromium / Node 内核版本、账号数、园区地址（复制 / 在浏览器打开）、数据目录（打开目录）。
 - 运行 / 构建：`npm run desktop` 在开发机运行；`npm run build:desktop` 生成 `dist-desktop/`；`npm run test:desktop` 账号存储单测；`ELECTRON_CDP_PORT=9336 node desktop/tests/electron-walkthrough.mjs` 真实 Chromium 走查 21/21。
 - 数据目录：`%APPDATA%\muse-creative-campus`（`accounts.json`、`campus-admin-token.txt`、`campus-data/`）；可用 `MUSE_CAMPUS_DESKTOP_USERDATA` 指定隔离目录。旧「叠号」目录不读取。
-- 本机已装可用版本：`C:\Users\48699\AppData\Local\Programs\MuseCreativeCampus\Muse Creative Campus.exe`（桌面快捷方式「Muse Creative Campus」）。**不要**直接从 `D:\save_files\aDrive\...` 运行 Electron 应用（本机 aDrive 虚拟盘上会崩溃 / NSIS 报临时文件错误）；portable exe 也需先复制到本机磁盘再运行。
+- 本机已安装可运行版本，可通过「Muse Creative Campus」快捷方式启动。从本地磁盘运行 Electron 或解压版可避开云盘挂载上的运行问题。NSIS 安装包仍待构建验证。
 
 ## 立即查看
 
-- **3D 园区（本机预览）**：`http://127.0.0.1:47962/`
-  - 若服务未启动，在项目根目录运行：
+- **3D 员工总景**：[默认本机地址](http://127.0.0.1:47962/campus-overview.html)。根路径 `/` 是 3D 样板工作室，`/org-preview.html` 是集团组织页。
+  - 需要 Node.js 24 或更新版本。若服务未启动，在项目根目录运行：
     ```powershell
-    npm run campus:start -- --open
+    $env:CAMPUS_DATA_ROOT = "$PWD\.campus-runtime\demo"
+    $env:CAMPUS_ORG_SOURCE = 'demo'
+    node scripts/seed-campus-org-demo.mjs --db "$env:CAMPUS_DATA_ROOT\campus\office.sqlite3" --total 100
+    npm run campus:start
     ```
-    或 `node scripts/start-campus.mjs --open`（默认用真实 Chrome 应用窗口打开；本地数据在 `%LOCALAPPDATA%\Muse-Creative-Campus\dev`）。
-  - 内容大厅写入令牌保存在本地 `%LOCALAPPDATA%\Muse-Creative-Campus\dev\tokens.json`（`campusAdmin`），不要发到聊天/日志。
-- **桌面端（Electron/Chromium）**：运行本机 `C:\Users\48699\AppData\Local\Programs\MuseCreativeCampus\Muse Creative Campus.exe`（或桌面快捷方式「Muse Creative Campus」）；主窗口即 3D 园区，顶栏「账号管理」管理 Muse 账号。
+  - 该数据目录下的 `tokens.json` 含本机写入令牌，应保留在本机。
+- **桌面端（Electron/Chromium）**：本机安装版通过「Muse Creative Campus」快捷方式启动。开发机可在本地磁盘执行 `npm install`、`npm run desktop`。顶栏「账号管理」管理各自独立的 Muse 会话。
 - 静态只读样板间单独运行：`node campus/frontend/serve.mjs` → `http://127.0.0.1:47960/`（无后端，面板显示离线说明）。
 
 ## 目录
@@ -72,12 +78,9 @@
 
 ## 下一步待完成
 
-1. 两间高级会议室 3D 场景与切换；
-2. 每个 Muse 专属工作室（现有 20 位花名册、Muse 10/13 完整样板，扩展到约 100 位按需加载）；
-3. 真实任务状态桥接（Muse 原生优先，否则本软件任务引擎/外部桥）；
-4. 桌面端加入“园区”标签/窗口，统一启动体验；
-5. 4 个 Google 固定 IP 号机 + Microsoft/GitHub 的安全录入与实机验证；
-6. 账号站管理界面、旧账号受控迁移、完整打包（sing-box sidecar）与发布。
+1. 对最终候选版复跑浏览器和安装验收，解决会议轮次状态测试的时序差异。
+2. 验证真实任务状态桥接，以及 Google、Microsoft、GitHub 共享号机的实际接入与固定出口。
+3. 打包并验证面向评委的可运行发布版，或提供独立的可公开访问演示。
 
 ## 安全说明
 

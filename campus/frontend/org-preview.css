@@ -29,8 +29,14 @@
 [data-org-preview] .org-manager-link:hover{background:#2d5a6e}
 [data-org-preview] .org-person .org-person-actions{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
 [data-org-preview] .org-person .org-person-actions button,.org-person .org-person-actions a{font-size:12px}
-[data-org-preview] .org-person a.org-office-link{display:inline-block;padding:4px 7px;border:1px solid #68a99b;border-radius:7px;background:#246b60;color:#eef8f4;text-decoration:none}
-[data-org-preview] .org-person a.org-office-link:hover{background:#2f7d70}
+[data-org-preview] .org-person a.org-studio-link,
+[data-org-preview] .org-manager a.org-studio-link{display:inline-block;padding:4px 7px;border:1px solid #68a99b;border-radius:7px;background:#246b60;color:#eef8f4;text-decoration:none;font-weight:600}
+[data-org-preview] .org-person a.org-studio-link:hover,
+[data-org-preview] .org-manager a.org-studio-link:hover{background:#2f7d70}
+[data-org-preview] .org-person a.org-office-link,
+[data-org-preview] .org-manager a.org-manager-link{display:inline-block;padding:4px 7px;border:1px solid #56788a;border-radius:7px;background:#1d3443;color:#dcebf1;text-decoration:none}
+[data-org-preview] .org-person a.org-office-link:hover,
+[data-org-preview] .org-manager a.org-manager-link:hover{background:#2a4d61}
 [data-org-preview] .org-load-more{margin-top:8px}
 [data-org-preview] .org-office{display:grid;gap:10px;margin-top:14px;padding:13px;border:1px solid #344e5d;border-radius:12px;background:#192b39}
 [data-org-preview] .org-office h2{margin:0}
