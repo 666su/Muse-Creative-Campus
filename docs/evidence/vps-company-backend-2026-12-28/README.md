@@ -34,3 +34,9 @@
 ## 2026-12-28 · VPS 承载能力检查
 
 - **检查结论**：VPS 为 2 vCPU、约 1.9 GB 内存（检查时 used 738 MB、available 1197 MB、2 GB swap 未使用）、磁盘 59 GB 总量 / 51 GB 可用（10% 已用）、负载 0.00；`mcc-company-cloud.service` 运行 1h 后 RSS 约 44 MB（384 MB MemoryMax，峰值 44.7 MB），数据库 260 KB + WAL 约 210 KB，任务/会议表为空。20 个账号的 Muse 连接器只按周期调用轻量 `/api/office/worker/*` 接口，VPS 只承担组织库与任务队列，不执行 Muse 模型任务；按当前余量（约 1.2 GB 可用内存、2 vCPU、51 GB 磁盘、2 GB swap）承载 20 个账号的轮询与任务队列没有压力。如后续任务队列/事件表长期堆积，建议定期 `VACUUM`/归档并观察 service 内存与 WAL 大小。
+
+## 2026-12-28 · 200–500 个 Muse 账号容量评估
+
+- **本地合成压测（隔离目录、未连接真实 VPS/真实库）**：`createApp` 启动根控制面并创建 500 名 Muse 成员（约 0.4 s）；并发 50 发起 500 次 `GET /api/office/worker/self` 全部成功共 481 ms；500 次 `POST /api/office/worker/connector/claim` 连续 3 轮全部成功，每轮约 0.95–1.27 s；进程 RSS 从 56 MB 升至约 153 MB（同进程含测试客户端）；500 人的 `/api/campus/org/overview` 返回 86 ms。说明控制面软件本身在 500 账号规模下没有明显瓶颈；500 个账号每 5 分钟轮询一次平均约 1.7 请求/秒，即使同刻突发也可在数秒内处理完。
+- **VPS 余量评估**：2 vCPU / 1.9 GB 内存 / 51 GB 可用磁盘对 500 账号的控制面（组织库 + 任务队列 + Worker Token 认证，SQLite WAL，`token_hash` 唯一索引）足够；主要风险是内存余量：其他常驻服务占用约 700 MB，其中旧试点/预览服务 `mcc.service`（约 118 MB）、`mcc-phase4.service`（约 123 MB）、`mcc-company-preview-r2.service`（约 99 MB）、`mcc-company-connector-preview.service`（约 94 MB）以及 docker/containerd（约 155 MB）如确认不再使用可释放约 500 MB；否则建议把 VPS 内存升级到 4 GB，并将 `mcc-company-cloud.service` 的 `MemoryMax` 从 384 MB 提到 768 MB–1 GB 以便留出峰值余量。2 个 vCPU 足够；不在这台 VPS 上跑 Muse 模型/浏览器任务。
+- **达到 500 账号前要处理的非 VPS 事项**：① 连接器登记/计划任务目前在桌面端逐账号自动化，18 个账号约需十余分钟，500 个账号要改成可并行、可断点续跑的批量流程，并管理登录失效重试；② 本地桌面端 22 个 `persist:muse-*` 分区已占约 500 MB，500 个分区预计约 10+ GB 本地磁盘，且 3D 总景/列表需要分页或分区渲染，避免一次打开过多账号窗口；③ Muse 云端 500 个账号每 5 分钟各跑一次计划任务（约 6000 次/小时）由 Muse 侧承担，需确认 Muse 的并发/配额限制；④ 组织接口增加分页与缓存、定期归档 `office_jobs`/`office_events` 并 `VACUUM`，nginx 访问日志轮转，监控 service RSS 与 WAL 增长；给 500 个计划任务加随机延迟（jitter）避免整点同时轮询。
