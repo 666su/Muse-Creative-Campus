@@ -525,10 +525,18 @@
 
 ## 2026-12-28 · 云朵 E2E 冷启动随机失败修复（Windows occlusion / WebGL 软件渲染等待）
 
-- **完成者**：DSH（DeepSeek Harness）复现、定位与修复测试；Codex 在干净归档提交中独立复现并定位 `document.hidden=true`。模型 `deepseek-v4-1-flash-261214`；本轮推理档位未由工具回传。
+- **完成者**：DSH（DeepSeek Harness）复现、定位与修复测试；Codex 在干净归档提交中独立复现并定位 `document.hidden=true`，随后在隔离副本验证修正后的运行条件。DSH 沿用原会话的 `deepseek-v4-1-flash-261214` / `high`。
 - **失败现象与复现**：在合并提交 `0757e71` 的隔离 E2E 中，冷启动 deep link 选中合成成员 A 后，初始云朵断言偶发失败（DSH 本机 5 次中 1 次；Codex 干净归档也复现）。无敏感 UI 诊断显示：`zoneKind=company`、选中成员正确、`assistantStatus=not_synced`、同步按钮可用、`webgl=ready`、`anchors=19`、`labels=20`，但 `sceneSize=799x660`、`drawnWidth=0`、`drawnHeight=0`、`cloudRender=null`。进一步诊断确认 `document.hidden=true`：Windows 原生 occlusion 把隔离 Electron 测试窗口当作隐藏，`drawModels()` 按设计在隐藏文档跳过绘制，导致没有投影和云朵气泡；不是云朵状态/账号隔离/生产 UI 逻辑错误。
 - **修复（仅隔离测试，不改生产窗口/background 行为）**：`desktop/tests/cloud-assistant-e2e.mjs` 启动隔离 Electron 时显式加入软件 WebGL 与禁用原生 occlusion 参数 `--enable-unsafe-swiftshader`、`--disable-backgrounding-occluded-windows`、`--disable-features=CalculateNativeWinOcclusion`（保留 `--disable-gpu`），测试窗口 `Page.bringToFront`；deep link 打开后等待 `document.visibilityState === "visible"` 且 `canvas.dataset.drawWidth/drawHeight > 0`（真实已绘制）再断言初始云朵。断言本身未放宽：仍要求 DOM 中存在 `尚未同步助手消息` 气泡；失败时打印不含消息/凭据的 UI 诊断（scene bounds、visibility、drawn 尺寸、cloudRender、anchors/bubbles 计数等）。
 - **改动文件**：`desktop/tests/cloud-assistant-e2e.mjs`、`docs/codex-evidence.md`。未修改生产 WebGL/background 设置，未重复提交已有截图。
 - **怎么验证的**：修复后 DSH 连续运行 `node desktop/tests/cloud-assistant-e2e.mjs` **6/6 次通过（每次 28/28 checks）**，覆盖冷启动随机 20 成员 seed、deep link、隐藏只读同步、全文、登录页与账号切换。此前桌面单测 **48/48**、前端云朵单测/boot **5/5** 结果保持；本次仅改测试等待与启动参数。
 - **干净归档复验**：从修复提交用 `git archive HEAD` 导出到本机临时目录（独立于工作区），再连续运行 3 次 `desktop/tests/cloud-assistant-e2e.mjs`，**3/3 次通过（每次 28/28 checks）**；日志 `.campus-runtime/cloud-e2e-clean-1..3.log`。
 - **未验证 / 已知边界**：生产窗口在 Windows 被遮挡/最小化时仍按原有 `drawModels()` 设计跳过隐藏绘制，这是预期行为；真实桌面若 WebGL 不可用，3D 场景 fallback 仍显示，成员面板的云朵只读同步与全文入口不受影响。未改变正式程序运行方式、未重新构建安装版。
+
+## 2026-12-28 · 清理公开 GitHub 证据与受影响的分支历史
+
+- **完成者与分工**：项目作者明确授权修改当前证据及改写受影响的公开历史。Codex 更新现行文件，在隔离仓库重写并验证历史，再以精确旧分支 SHA 作租约更新 GitHub `main`。
+- **做了什么**：公开证据中的真实账号标识、代理节点和出口 IP 已替换为脱敏描述；账号输入示例、相关测试数据和代理注释中的同类信息已改用合成值或通用说明。当前文件的测试数字、结论和主要章节均保留。未推送本地功能提交。
+- **改动文件**：公开仓库历史中的 `docs/codex-evidence.md`、`desktop/accounts.html`、`desktop/proxy-test.mjs`、`desktop/tests/accounts-store.test.mjs`，以及本地证据摘要。
+- **怎么验证**：隔离仓库历史扫描未检出已知私有标识，`git fsck --connectivity-only` 通过。改写后的公开分支除预期的三处示例/注释文件外，分支尖端代码树与现行证据脱敏提交一致。干净归档执行账号存储和代理测试 **11/11**。GitHub 连接器重新读到新 `main` 及脱敏文件的原始 blob。
+- **剩余边界**：提交号直接查询仍能读取 GitHub 保留的旧对象。未改动旧标签和其他分支，也未向 GitHub Support 发送工单。

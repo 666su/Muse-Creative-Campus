@@ -15,17 +15,17 @@ test('account store persists generated UUIDs, aliases and survives reload', () =
   const { file, store, cleanup } = tempStore();
   try {
     assert.deepEqual(store.list(), []);
-    const first = store.add('muse7-TechCircuit');
+    const first = store.add('demo-muse-account');
     assert.match(first.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     assert.equal(first.providerId, 'muse');
-    assert.equal(first.alias, 'muse7-TechCircuit');
+    assert.equal(first.alias, 'demo-muse-account');
     const second = store.add('');
     assert.equal(second.alias, 'Muse 账号 2');
     assert.notEqual(first.id, second.id);
 
     // UUID lookup is case-insensitive and never guesses by alias.
     assert.equal(store.find(first.id.toUpperCase())?.id, first.id);
-    assert.equal(store.find('muse7-TechCircuit'), null);
+    assert.equal(store.find('demo-muse-account'), null);
     assert.equal(store.find('not-a-uuid'), null);
 
     store.rename(first.id, ' 财经号  ');

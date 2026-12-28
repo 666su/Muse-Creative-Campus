@@ -21,7 +21,7 @@ import {
 // the renderer can never supply or override it.
 export const DEFAULT_PROXY_TEST_ECHO_URL = 'https://api64.ipify.org?format=json';
 // Residential / gateway fixed nodes can take ~7-10 s for CONNECT + TLS + GET
-// (observed on the real isp.gw.tprx.io nodes); 5 s timed out healthy nodes.
+// (observed on the real the fixed-proxy gateway nodes); 5 s timed out healthy nodes.
 export const PROXY_TEST_TIMEOUT_MS = 20000;
 export const PROXY_TEST_MAX_BODY_BYTES = 64 * 1024;
 export const PROXY_TEST_USER_AGENT = 'muse-creative-campus-proxy-test/0.1.0';
