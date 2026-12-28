@@ -22,3 +22,11 @@
   - 远程权威模式下内容大厅、Muse 工作状态等非 `/api/campus/org/*` 路由由 Host 明确返回 503；共享账号站仍走本地；待处理提示页走桌面 IPC。本机旧 `office.sqlite3` 保留未删，但远程模式下不再写入/调度。
   - 未推送 GitHub、未改旧 MCC 目录或正式系统级安装器；仅更新项目本地运行时副本 `local/MuseCreativeCampus`。
   - 桌面 `app.asar` 构建时工作区存在其他并行会话未提交改动（主题/放大渲染修复等），本提交未包含这些文件；如需最新 UI 可在并行工作提交后重建 app.asar。
+
+## 2026-12-28 · Muse 自定义连接器（Mcc Office）逐账号登记
+
+- **完成者与分工**：DSH（DeepSeek Harness）通过隔离 Electron runtime + CDP 自动化，在桌面端各账号独立 Chromium 分区（`persist:muse-<uuid>`）里逐账号打开 Muse，走 `https://muse.ai/connect/api-key?service=mcc_office&spec=...` 自定义连接器授权页，同意后填入该账号对应的 Worker Token 并提交；Codex 独立验收待执行。模型 `deepseek-v4-1-flash-261214` / `high`（DSH 会话记录）。
+- **结果**：18 个需要登记的账号中 **17 个成功**（`muse7-TechCircuit` 另外在 Settings → Connectors → Connected 里确认出现 `Mcc Office / Custom`；其余以到达 `https://muse.ai/connect/complete` 且页面显示 `Connected` 确认）。`muse19` 的 Muse 登录已失效（窗口停在 `https://muse.ai/?aymh_complete=1` 登录页），需用户手动登录后再登记。加上原先已配置的 Muse 10（TechCypress）与 Muse 13（TechCypress2），20 个账号中 19 个已完成登记。结果清单（无令牌）：`local/credentials/connector-registration-results-20261228.json`。
+- **连接器规格**：`{version:2, connector:{name:"custom.mcc-office", mode:"api_key", hosts:["company.techcircuit.site"], token_proxy:[{field:"mccWorkerToken", placement:"bearer_header"}]}}`，与 Muse 10/13 使用的 `company.techcircuit.site` 域和 bearer 注入一致；服务名 `mcc_office` 对应去掉 `custom.` 前缀后的名称。各账号 Token 取自 `local/credentials/worker-tokens-by-alias-20261228.json`，只在对应账号窗口内填入，不写入日志或聊天。
+- **怎么验证的**：自动化实例使用复制到本机磁盘的隔离 userData 与临时 `--remote-debugging-port=9336`，通过主窗口 `window.campusDesktop.openCloudChat` 打开各账号窗口；成功账号到达 `/connect/complete`；抽查 `muse7-TechCircuit` 的 Connected 列表出现 `Mcc Office Custom`；结束后停止隔离实例并删除临时 userData 副本，桌面端重新以远程权威模式启动（`47962` Host 返回 3 公司 / 20 人）。`muse19` 窗口显示 `Log in or create an account`。
+- **未验证 / 已知边界**：本次只登记连接器凭据；新登记的 18 个账号是否已具备 Muse 侧定期领取任务（类似 Muse 10/13 的每 5 分钟 scheduled task）尚未逐一确认，VPS 上这 18 个新成员在登记后尚未出现新的 `last_seen` 心跳。未修改 Muse 账号密码或登录态；未推送 GitHub。
