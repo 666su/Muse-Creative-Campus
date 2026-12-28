@@ -522,3 +522,13 @@
 - **做了什么**：支持打开「A task needs review」审批详情。账号和任务曾明确授权，且卡片为单个 ZIP、公开链接时长不超过 48 小时才会自动通过。原全局开关跳过这类审批卡片，用户可在设置查看待核对、记住或移除规则。详见 [本地合成审批验证](evidence/task-delivery-approval-2026-12-28/README.md)。
 - **改动文件**：`desktop/task-delivery-approval.mjs`、`desktop/preload-task-approval.cjs`、`desktop/main.mjs`、`desktop/preload-cloud.cjs`、`desktop/preload-settings.cjs`、`desktop/settings.html`、`desktop/settings.js`、`desktop/tests/task-delivery-approval.test.mjs`、`desktop/tests/task-delivery-approval-e2e.mjs`、本日志和关联证据。
 - **怎么验证**：Codex 复跑审批与旧提示逻辑的单元测试 **8/8**，并用本机临时 Electron 和两份合成账号复跑 `node desktop/tests/task-delivery-approval-e2e.mjs` **23/23**。覆盖首次待核对、同任务二次自动批准、中英文、不同账号、超过 48 小时、非 ZIP、受限可见性及非匹配请求。未使用真实 Muse 上载或发布文件，正式运行版未替换。
+
+## 2026-12-28 · 云朵 E2E 冷启动随机失败修复（Windows occlusion / WebGL 软件渲染等待）
+
+- **完成者**：DSH（DeepSeek Harness）复现、定位与修复测试；Codex 在干净归档提交中独立复现并定位 `document.hidden=true`。模型 `deepseek-v4-1-flash-261214`；本轮推理档位未由工具回传。
+- **失败现象与复现**：在合并提交 `0757e71` 的隔离 E2E 中，冷启动 deep link 选中合成成员 A 后，初始云朵断言偶发失败（DSH 本机 5 次中 1 次；Codex 干净归档也复现）。无敏感 UI 诊断显示：`zoneKind=company`、选中成员正确、`assistantStatus=not_synced`、同步按钮可用、`webgl=ready`、`anchors=19`、`labels=20`，但 `sceneSize=799x660`、`drawnWidth=0`、`drawnHeight=0`、`cloudRender=null`。进一步诊断确认 `document.hidden=true`：Windows 原生 occlusion 把隔离 Electron 测试窗口当作隐藏，`drawModels()` 按设计在隐藏文档跳过绘制，导致没有投影和云朵气泡；不是云朵状态/账号隔离/生产 UI 逻辑错误。
+- **修复（仅隔离测试，不改生产窗口/background 行为）**：`desktop/tests/cloud-assistant-e2e.mjs` 启动隔离 Electron 时显式加入软件 WebGL 与禁用原生 occlusion 参数 `--enable-unsafe-swiftshader`、`--disable-backgrounding-occluded-windows`、`--disable-features=CalculateNativeWinOcclusion`（保留 `--disable-gpu`），测试窗口 `Page.bringToFront`；deep link 打开后等待 `document.visibilityState === "visible"` 且 `canvas.dataset.drawWidth/drawHeight > 0`（真实已绘制）再断言初始云朵。断言本身未放宽：仍要求 DOM 中存在 `尚未同步助手消息` 气泡；失败时打印不含消息/凭据的 UI 诊断（scene bounds、visibility、drawn 尺寸、cloudRender、anchors/bubbles 计数等）。
+- **改动文件**：`desktop/tests/cloud-assistant-e2e.mjs`、`docs/codex-evidence.md`。未修改生产 WebGL/background 设置，未重复提交已有截图。
+- **怎么验证的**：修复后 DSH 连续运行 `node desktop/tests/cloud-assistant-e2e.mjs` **6/6 次通过（每次 28/28 checks）**，覆盖冷启动随机 20 成员 seed、deep link、隐藏只读同步、全文、登录页与账号切换。此前桌面单测 **48/48**、前端云朵单测/boot **5/5** 结果保持；本次仅改测试等待与启动参数。
+- **干净归档复验**：从修复提交用 `git archive HEAD` 导出到本机临时目录（独立于工作区），再连续运行 3 次 `desktop/tests/cloud-assistant-e2e.mjs`，**3/3 次通过（每次 28/28 checks）**；日志 `.campus-runtime/cloud-e2e-clean-1..3.log`。
+- **未验证 / 已知边界**：生产窗口在 Windows 被遮挡/最小化时仍按原有 `drawModels()` 设计跳过隐藏绘制，这是预期行为；真实桌面若 WebGL 不可用，3D 场景 fallback 仍显示，成员面板的云朵只读同步与全文入口不受影响。未改变正式程序运行方式、未重新构建安装版。

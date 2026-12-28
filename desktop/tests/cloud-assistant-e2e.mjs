@@ -264,7 +264,18 @@ async function launchElectron({ targetUrl }) {
   env.MUSE_CAMPUS_DESKTOP_USERDATA = USER_DATA;
   env.MUSE_CAMPUS_CLOUD_URL = targetUrl;
   env.MUSE_CAMPUS_E2E_RUN = RUN_ID;
-  const child = spawn(ELECTRON_EXE, [APP_DIR, `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', '--disable-gpu'], {
+  // Isolated test window only: software WebGL + disable Windows native
+  // occlusion so the 3D scene is not treated as hidden on cold start. This
+  // does not change production window/background behavior.
+  const child = spawn(ELECTRON_EXE, [
+    APP_DIR,
+    `--remote-debugging-port=${port}`,
+    '--remote-debugging-address=127.0.0.1',
+    '--disable-gpu',
+    '--enable-unsafe-swiftshader',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-features=CalculateNativeWinOcclusion',
+  ], {
     env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false,
   });
   let log = '';
@@ -279,6 +290,7 @@ async function launchElectron({ targetUrl }) {
   const main = await connectPage(mainTarget);
   main.port = port;
   await main.waitFor('Boolean(window.campusDesktop)', 15000);
+  try { await main.cdp.send('Page.bringToFront'); } catch { /* ignore */ }
   return {
     port, child, main, getLog: () => log,
     async stop() {
@@ -309,6 +321,53 @@ async function waitBubbleText(page, text, timeout = 12000) {
   }, timeout, 100);
 }
 
+async function uiDiagnostics(page) {
+  try {
+    return await page.evaluate(`(() => {
+      const snap = window.__CAMPUS_OVERVIEW__?.snapshot?.() || null;
+      const active = document.querySelector('#ov-selected .ov-selected-name')?.textContent || '';
+      return {
+        sceneRect: (() => { const r = document.getElementById('scene')?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height } : null; })(),
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        scrollX: window.scrollX,
+        scrollY: window.scrollY,
+        documentHidden: document.hidden,
+        visibilityState: document.visibilityState,
+        documentHeight: document.documentElement?.scrollHeight || null,
+        bodyHeight: document.body?.scrollHeight || null,
+        state: snap?.state || null,
+        zone: snap?.zone || null,
+        zoneKind: snap?.zoneKind || null,
+        selectedMemberId: snap?.selectedMemberId || null,
+        selectedOfficeKey: snap?.selectedOfficeKey || null,
+        counts: snap?.counts || null,
+        currentFloor: snap?.currentFloor || null,
+        sceneSize: snap?.sceneSize || null,
+        cloudRender: snap?.cloudRender || null,
+        cloudAssistant: snap?.cloudAssistant || null,
+        panelView: snap?.panelView || null,
+        selectedPanelName: active,
+        bodyState: document.body.dataset.state || null,
+        bodyWebgl: document.body.dataset.webgl || null,
+        bodyDesktop: document.body.dataset.desktop || null,
+        fallbackHidden: document.getElementById('fallback')?.hidden ?? null,
+        loadingHidden: document.getElementById('loading')?.hidden ?? null,
+        anchors: document.querySelectorAll('.work-cloud-anchor').length,
+        hiddenAnchors: [...document.querySelectorAll('.work-cloud-anchor')].filter(el => el.hidden).length,
+        bubbles: document.querySelectorAll('.cloud-bubble').length,
+        visibleBubbles: [...document.querySelectorAll('.cloud-bubble')].filter(el => !el.hidden).length,
+        labels: document.querySelectorAll('.member-label').length,
+        syncButton: Boolean(document.querySelector('#ov-selected [data-sync-cloud-assistant]')),
+        locationPath: location.pathname,
+        locationSearch: location.search,
+      };
+    })()`);
+  } catch (error) {
+    return { diagnosticError: String(error?.message || error) };
+  }
+}
+
 async function main() {
   console.log('Muse workstation cloud assistant E2E (2 synthetic sessions + hidden read-only sync, no visible cloud window)');
   ensureElectronRuntime();
@@ -333,6 +392,15 @@ async function main() {
       await main.navigate(url);
       await main.waitFor('window.__CAMPUS_OVERVIEW__?.snapshot().state === "ready"', 30000);
       await main.waitFor('Boolean(document.querySelector("#ov-selected [data-sync-cloud-assistant]"))', 15000);
+      try { await main.cdp.send('Page.bringToFront'); } catch { /* ignore */ }
+      // Wait for a genuinely painted visible scene, not just directory state:
+      // Windows occlusion can mark the test window hidden and drawModels()
+      // intentionally skips hidden documents.
+      const painted = await main.waitFor(
+        'document.visibilityState === "visible" && Number(window.__CAMPUS_OVERVIEW__.snapshot().sceneSize.drawnWidth || 0) > 0 && Number(window.__CAMPUS_OVERVIEW__.snapshot().sceneSize.drawnHeight || 0) > 0',
+        20000,
+      );
+      if (!painted) console.error('DEBUG scene not painted/visible:', JSON.stringify(await uiDiagnostics(main)));
       await sleep(300);
       return url;
     };
@@ -342,6 +410,9 @@ async function main() {
     const selectedA = await main.evaluate('window.__CAMPUS_OVERVIEW__.snapshot().selectedMemberId');
     check('deep link selects bound synthetic member A', Boolean(selectedA), `selected=${selectedA}`);
     const initialBubble = await waitBubbleText(main, '尚未同步助手消息');
+    if (!initialBubble) {
+      console.error('DEBUG initial cloud bubble state:', JSON.stringify(await uiDiagnostics(main)));
+    }
     requireCheck('no synced message yet shows 尚未同步助手消息 in bubble DOM', Boolean(initialBubble), initialBubble || 'no bubble');
     requireCheck('no visible cloud window is open before sync', (await cloudPageCount(app.port)) === 0, `cloudPages=${await cloudPageCount(app.port)}`);
 
