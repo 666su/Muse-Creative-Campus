@@ -20,7 +20,9 @@ import {
 // fixed node egress is IPv6-only, an IPv6 address. It is a single fixed URL;
 // the renderer can never supply or override it.
 export const DEFAULT_PROXY_TEST_ECHO_URL = 'https://api64.ipify.org?format=json';
-export const PROXY_TEST_TIMEOUT_MS = 5000;
+// Residential / gateway fixed nodes can take ~7-10 s for CONNECT + TLS + GET
+// (observed on the real isp.gw.tprx.io nodes); 5 s timed out healthy nodes.
+export const PROXY_TEST_TIMEOUT_MS = 20000;
 export const PROXY_TEST_MAX_BODY_BYTES = 64 * 1024;
 export const PROXY_TEST_USER_AGENT = 'muse-creative-campus-proxy-test/0.1.0';
 
