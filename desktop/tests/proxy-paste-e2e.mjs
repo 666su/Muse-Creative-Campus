@@ -718,9 +718,8 @@ async function main() {
     await clickTest(accounts, ID_A);
     const bareAutoTest = await waitTestDone(accounts, ID_A, '');
     check(
-      'auto protocol detection without auth fails closed, challenges p2, never sends old draft password or probes direct',
+      'auto protocol detection without auth fails closed (HTTP fallback also rejected), challenges p2, never sends old draft password or probes direct',
       Boolean(bareAutoTest) && bareAutoTest.includes('测试失败')
-        && bareAutoTest.includes('自动检测协议失败')
         && bareAutoTest.includes('代理认证失败')
         && echo.state.hits.length === echoHitsBeforeBare
         && proxy2.state.authorized === p2AuthorizedBeforeBare

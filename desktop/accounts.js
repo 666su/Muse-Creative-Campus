@@ -421,9 +421,13 @@
     button.disabled = false;
     if (result?.ok) {
       const note = result.authNote ? ` ${result.authNote}` : '';
-      const auto = result.autoProtocol
-        ? `自动选择协议：${String(result.autoProtocol.protocol).toUpperCase()}（握手延迟 ${result.autoProtocol.latencyMs} ms${result.autoProtocol.cached ? '，缓存' : ''}） · `
-        : '';
+      let auto = '';
+      if (result.autoProtocol) {
+        const proto = String(result.autoProtocol.protocol).toUpperCase();
+        auto = Number.isFinite(result.autoProtocol.latencyMs)
+          ? `自动选择协议：${proto}（握手延迟 ${result.autoProtocol.latencyMs} ms${result.autoProtocol.cached ? '，缓存' : ''}） · `
+          : `自动选择协议：${proto}（探测回退） · `;
+      }
       setTestResult(scope, `${auto}实际出口 IP：${result.exitIp} · 延迟 ${result.latencyMs} ms${note}`, 'ok');
     } else {
       const note = result?.authNote ? ` ${result.authNote}` : '';
@@ -458,8 +462,10 @@
       listEl.innerHTML = '<div class="empty">还没有 Muse 账号。<br />在上方填写名称与「节点与浏览器环境」后点「新增并登录 Muse」，会打开 muse.ai 登录窗口。</div>';
       return;
     }
-    listEl.innerHTML = state.accounts.map((account) => {
+    listEl.innerHTML = state.accounts.map((account, index, list) => {
       const editing = state.editingId === account.id;
+      const isFirst = index === 0;
+      const isLast = index === list.length - 1;
       const open = state.openEnv.has(account.id);
       const lastError = account.lastError
         ? `<div class="last-error" data-account-last-error>上次打开失败：${esc(account.lastError)}</div>`
@@ -496,6 +502,8 @@
         </details>
         <div class="actions">
           <button type="button" class="primary" data-open="${esc(account.id)}">打开云端对话页</button>
+          <button type="button" data-move-up="${esc(account.id)}" title="上移一位" ${isFirst ? 'disabled' : ''}>↑ 上移</button>
+          <button type="button" data-move-down="${esc(account.id)}" title="下移一位" ${isLast ? 'disabled' : ''}>↓ 下移</button>
           <button type="button" data-rename="${esc(account.id)}">重命名</button>
           <button type="button" class="danger" data-remove="${esc(account.id)}">删除</button>
         </div>
@@ -676,6 +684,25 @@
       if (!result?.ok) {
         toast(`无法打开该账号窗口：${result?.error || '未知原因'}`);
         await refresh();
+      }
+      return;
+    }
+    if (target.dataset.moveUp || target.dataset.moveDown) {
+      const id = target.dataset.moveUp || target.dataset.moveDown;
+      const move = target.dataset.moveUp ? 'up' : 'down';
+      target.disabled = true;
+      try {
+        const result = await api.moveAccount(id, move);
+        if (result && result.ok === false) {
+          toast(`移动失败：${result.error || '未知原因'}`);
+        } else {
+          await refresh();
+          toast(move === 'up' ? '已上移' : '已下移');
+        }
+      } catch (error) {
+        toast(`移动失败：${error?.message || error}`);
+      } finally {
+        target.disabled = false;
       }
       return;
     }

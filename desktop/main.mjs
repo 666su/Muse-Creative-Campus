@@ -459,8 +459,12 @@ async function resolveAccountNetwork(account) {
       });
       autoProtocol = { protocol: detected.protocol, latencyMs: detected.latencyMs, cached: detected.cached };
       effectiveNetwork = { mode: 'fixed', node: { ...network.node, protocol: detected.protocol } };
-    } catch (error) {
-      throw new Error(sanitizeErrorText(error?.message || error));
+    } catch {
+      // Probe failure can be transient on gateways that drop probe connections;
+      // fall back to HTTP (CONNECT also carries HTTPS sites) instead of
+      // blocking the window. If HTTP is wrong, the normal load error appears.
+      effectiveNetwork = { mode: 'fixed', node: { ...network.node, protocol: 'http' } };
+      autoProtocol = { protocol: 'http', latencyMs: null, cached: false, fallback: true };
     }
   }
   return { network: effectiveNetwork, credentials, autoProtocol };
@@ -675,9 +679,13 @@ async function handleProxyTestConnection(payload) {
     }
     reusedSavedAuth = true;
   }
-  let proxyConfig;
-  let testNetwork = draft.network;
+  const authNote = reusedSavedAuth
+    ? '已使用该账号已保存的代理认证（不回显）。'
+    : draft.savedAuthSkipped
+      ? '节点已变更，未复用该账号已保存的代理认证。'
+      : null;
   let autoProtocol = null;
+  let candidates = [];
   if (draft.network.mode === 'fixed' && draft.network.node?.protocol === AUTO_PROXY_PROTOCOL) {
     const target = targetFromUrl(PROXY_TEST_CONFIG.url, 'api64.ipify.org', 443);
     try {
@@ -688,61 +696,66 @@ async function handleProxyTestConnection(payload) {
         targetHost: target.host,
         targetPort: target.port,
       });
-      autoProtocol = { protocol: detected.protocol, latencyMs: detected.latencyMs, cached: detected.cached, results: detected.results };
-      testNetwork = { mode: 'fixed', node: { ...draft.node, protocol: detected.protocol } };
+      autoProtocol = { cached: detected.cached };
+      const working = (Array.isArray(detected.results) ? detected.results : [])
+        .filter((item) => item && item.ok)
+        .sort((a, b) => a.latencyMs - b.latencyMs);
+      candidates = working.length
+        ? working.map((item) => ({ protocol: item.protocol, latencyMs: item.latencyMs }))
+        : [{ protocol: detected.protocol, latencyMs: detected.latencyMs }];
+    } catch {
+      // Transient probe failures must not block usage: fall back to HTTP and
+      // let the actual Electron test request decide success/failure.
+      autoProtocol = { cached: false, fallback: true };
+      candidates = [{ protocol: 'http', latencyMs: null }];
+    }
+  } else {
+    candidates = [{ protocol: draft.network?.node?.protocol, latencyMs: null }];
+  }
+  let lastError = null;
+  for (const candidate of candidates) {
+    const network = {
+      mode: 'fixed',
+      node: { ...draft.node, protocol: candidate.protocol },
+    };
+    let proxyConfig;
+    try {
+      proxyConfig = buildSessionProxyConfig(network, credentials);
     } catch (error) {
+      lastError = error;
+      continue;
+    }
+    try {
+      const result = await runProxyTestRequest({
+        proxyConfig,
+        credentials,
+        node: draft.node,
+        endpoint: PROXY_TEST_CONFIG.url,
+        timeoutMs: PROXY_TEST_TIMEOUT_MS,
+      });
       return {
-        ok: false,
-        error: sanitizeErrorText(error?.message || error, [credentials?.username, credentials?.password, draftNode.password, draftNode.username]),
-        authNote: reusedSavedAuth
-          ? '已使用该账号已保存的代理认证（不回显）。'
-          : draft.savedAuthSkipped
-            ? '节点已变更，未复用该账号已保存的代理认证。'
-            : null,
+        ok: true,
+        exitIp: result.exitIp,
+        latencyMs: result.latencyMs,
+        reusedSavedAuth,
+        authNote,
+        autoProtocol: autoProtocol ? {
+          protocol: candidate.protocol,
+          latencyMs: candidate.latencyMs,
+          cached: Boolean(autoProtocol.cached),
+          fallback: Boolean(autoProtocol.fallback),
+        } : null,
       };
+    } catch (error) {
+      lastError = error;
     }
   }
-  try {
-    proxyConfig = buildSessionProxyConfig(testNetwork, credentials);
-  } catch (error) {
-    return {
-      ok: false,
-      error: sanitizeErrorText(error?.message || error, [credentials?.username, credentials?.password]),
-    };
-  }
-  const authNote = reusedSavedAuth
-    ? '已使用该账号已保存的代理认证（不回显）。'
-    : draft.savedAuthSkipped
-      ? '节点已变更，未复用该账号已保存的代理认证。'
-      : null;
-  try {
-    const result = await runProxyTestRequest({
-      proxyConfig,
-      credentials,
-      node: draft.node,
-      endpoint: PROXY_TEST_CONFIG.url,
-      timeoutMs: PROXY_TEST_TIMEOUT_MS,
-    });
-    return {
-      ok: true,
-      exitIp: result.exitIp,
-      latencyMs: result.latencyMs,
-      reusedSavedAuth,
-      authNote,
-      autoProtocol: autoProtocol ? {
-        protocol: autoProtocol.protocol,
-        latencyMs: autoProtocol.latencyMs,
-        cached: autoProtocol.cached,
-      } : null,
-    };
-  } catch (error) {
-    const message = error?.safeMessage || describeProxyTestFailure(error);
-    return {
-      ok: false,
-      error: sanitizeErrorText(message, [credentials?.username, credentials?.password, draftNode.password, draftNode.username]),
-      authNote,
-    };
-  }
+  const message = lastError?.safeMessage || describeProxyTestFailure(lastError);
+  return {
+    ok: false,
+    error: sanitizeErrorText(message, [credentials?.username, credentials?.password, draftNode.password, draftNode.username]),
+    authNote,
+  };
 }
 
 function attachAccountLoadErrorHandler(webContents, { account, network, node }) {
@@ -1111,6 +1124,15 @@ function registerIpc() {
     const account = accountsStore.rename(id, alias);
     notifyAccountsChanged();
     return account;
+  });
+  ipcMain.handle('accounts:move', (_event, id, move) => {
+    try {
+      accountsStore.move(id, move);
+      notifyAccountsChanged();
+      return { ok: true, accounts: accountsStore.list().map(decorateAccount) };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
   });
   ipcMain.handle('accounts:remove', async (_event, id) => {
     const account = accountsStore.find(id);

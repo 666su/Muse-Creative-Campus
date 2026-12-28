@@ -164,3 +164,35 @@ test('corrupted persisted fixed-node config stays fixed/broken instead of silent
     cleanup();
   }
 });
+
+test('account store moves accounts up/down/top/bottom and persists the order', () => {
+  const { file, store, cleanup } = tempStore();
+  try {
+    const a = store.add('A');
+    const b = store.add('B');
+    const c = store.add('C');
+    const aliases = () => store.list().map((item) => item.alias).join(',');
+    assert.equal(aliases(), 'A,B,C');
+    store.move(c.id, 'up');
+    assert.equal(aliases(), 'A,C,B');
+    store.move(a.id, 'down');
+    assert.equal(aliases(), 'C,A,B');
+    store.move(b.id, 'top');
+    assert.equal(aliases(), 'B,C,A');
+    store.move(b.id, 'bottom');
+    assert.equal(aliases(), 'C,A,B');
+    store.move(a.id, 'up');
+    assert.equal(aliases(), 'A,C,B');
+    store.move(c.id, 0);
+    assert.equal(aliases(), 'C,A,B');
+    assert.equal(new AccountStore(file).list().map((item) => item.alias).join(','), 'C,A,B');
+    // Boundary moves are no-ops; invalid input throws and never corrupts order.
+    assert.deepEqual(store.move(c.id, 'up'), store.list());
+    assert.equal(aliases(), 'C,A,B');
+    assert.throws(() => store.move('00000000-0000-4000-8000-000000000000', 'up'), /account not found/);
+    assert.throws(() => store.move(a.id, 'sideways'), /invalid move/);
+    assert.equal(aliases(), 'C,A,B');
+  } finally {
+    cleanup();
+  }
+});

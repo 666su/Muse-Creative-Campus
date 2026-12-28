@@ -59,7 +59,7 @@ Muse Creative Campus 把它们收进一个地方：
 
 - **主窗口直接是 3D 园区**：主进程内置启动园区后端 + 同源 Host，首次运行自动 seed 100 位合成演示成员，并自动以
   owner 身份验证操作者，无需粘贴令牌。
-- **账号管理（Ctrl+2）**：新增 Muse 账号 → 生成账号 UUID，创建独立 Chromium 会话分区 `persist:muse-<uuid>` 并打开
+- **账号管理（Ctrl+2）**：每个账号卡片有 ↑ 上移 / ↓ 下移 按钮调整顺序（持久化）；新增 Muse 账号 → 生成账号 UUID，创建独立 Chromium 会话分区 `persist:muse-<uuid>` 并打开
   muse.ai 登录窗口；也可打开云端对话页、重命名、删除（同时清理该账号分区数据与加密代理凭据）。账号 UUID 用于在
   园区组织页把待聘成员绑定到真实账号。
 - **云端对话桥**：在园区点成员「对话」会打开 / 聚焦该账号的 muse.ai 窗口；本机没有该账号时明确提示，不猜测。
@@ -74,6 +74,9 @@ Muse Creative Campus 把它们收进一个地方：
     打开账号窗口都会用该账号的凭据探测同一节点上 HTTP / HTTPS / SOCKS5 的隧道建立延迟，并选用延迟最低的可用协议
     （按节点+凭据缓存 10 分钟）；未写协议的粘贴地址默认「自动」，带 scheme 的 URL 保留原协议。
   - 「测试连接」超时为 20 秒，避免慢速住宅网关被误判为超时。
+  - 自动模式只考虑 Electron/Chromium 真正能用的协议：HTTP、HTTPS 代理与无认证 SOCKS5；需要用户名密码的 SOCKS5
+    会被判为不可用（Chromium 不会为 SOCKS5 触发 `app.on('login')`，无法带认证）。探测瞬断会自动重试一次，探测失败时
+    回退到 HTTP；账号管理里每个账号可用 ↑ 上移 / ↓ 下移 调整顺序并持久化。
   - 使用 Chromium `fixed_servers` 路由；固定节点故障**绝不回落到直连**。
   - 代理凭据经 Electron `safeStorage` 加密存入 `account-proxy-secrets.json`；`accounts.json`、IPC、界面和日志
     不保存、不回显明文凭据。
