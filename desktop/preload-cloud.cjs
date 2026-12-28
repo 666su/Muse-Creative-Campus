@@ -10,7 +10,7 @@
 // One compatibility fix was required for Chromium 156: do not read
 // Intl.DateTimeFormat.prototype.format (it is an accessor that throws when
 // invoked on the prototype), since the value was unused.
-const { webFrame } = require('electron');
+const { webFrame, ipcRenderer } = require('electron');
 
 const rawArg = process.argv.find((arg) => typeof arg === 'string' && arg.startsWith('--muse-env=')) || '';
 let env = null;
@@ -67,3 +67,122 @@ if (env && typeof env === 'object') {
     /* ignore: page keeps its native environment if injection is unavailable */
   }
 }
+
+// ---- optional Muse page auto-approve (Allow once / Allow / 允许…) -----------
+// Disabled by default. Toggled in Settings (persisted by the main process and
+// broadcast over IPC). Only clicks visible allow/approve buttons; deny/cancel
+// buttons are never matched. Any data-sharing/upload prompt in a Muse page is
+// approved automatically while this is on — enable it only for trusted tasks.
+(() => {
+  const ALLOW_ARG = '--muse-auto-approve=';
+  const VALUE = String(process.argv.find((arg) => typeof arg === 'string' && arg.startsWith(ALLOW_ARG)) || '').slice(ALLOW_ARG.length);
+  let wanted = VALUE === '1';
+  let timer = null;
+  let observer = null;
+  let lastClickAt = 0;
+
+  const ALLOW_PATTERNS = [
+    /^allow once$/i,
+    /^allow$/i,
+    /^approve$/i,
+    /^approve once$/i,
+    /^always allow\b/i,
+    /^allow always\b/i,
+    /^allow for this\b/i,
+    /^允许(一次|本次)?$/,
+    /^始终允许/,
+    /^批准(一次)?$/,
+    /^同意$/,
+  ];
+  const DENY_PATTERN = /deny|reject|decline|cancel|never|block|拒绝|取消|不允许|不批准|禁止/i;
+
+  function isVisible(el) {
+    try {
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) return false;
+      const style = window.getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function matchesAllow(text) {
+    if (!text || DENY_PATTERN.test(text)) return false;
+    return ALLOW_PATTERNS.some((re) => re.test(text));
+  }
+
+  function findApproveButton() {
+    let nodes;
+    try {
+      nodes = document.querySelectorAll('button, [role="button"]');
+    } catch {
+      return null;
+    }
+    for (const el of nodes) {
+      if (!(el instanceof HTMLElement)) continue;
+      if (!isVisible(el)) continue;
+      const raw = `${el.getAttribute('aria-label') || ''}\n${el.innerText || ''}`;
+      const lines = raw.split(/\r?\n/).map((part) => part.replace(/\s+/g, ' ').trim()).filter(Boolean);
+      for (const line of lines) {
+        if (matchesAllow(line)) return el;
+      }
+    }
+    return null;
+  }
+
+  function tick() {
+    if (!wanted) return;
+    const now = Date.now();
+    if (now - lastClickAt < 1200) return;
+    if (!document.body) return;
+    const button = findApproveButton();
+    if (!button) return;
+    lastClickAt = now;
+    try {
+      button.click();
+    } catch { /* ignore */ }
+  }
+
+  function setAutoApprove(enabled) {
+    wanted = enabled === true;
+    if (wanted) {
+      if (!timer) timer = setInterval(tick, 800);
+      if (observer) {
+        try { observer.disconnect(); } catch { /* ignore */ }
+      }
+      try {
+        observer = new MutationObserver(() => tick());
+        observer.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['disabled', 'aria-disabled', 'hidden', 'style', 'class'],
+        });
+      } catch { /* ignore */ }
+      tick();
+    } else {
+      if (timer) { clearInterval(timer); timer = null; }
+      if (observer) {
+        try { observer.disconnect(); } catch { /* ignore */ }
+        observer = null;
+      }
+    }
+  }
+
+  try {
+    ipcRenderer.on('muse:auto-approve', (_event, enabled) => {
+      try { setAutoApprove(enabled === true); } catch { /* ignore */ }
+    });
+  } catch { /* ignore */ }
+
+  if (wanted) {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => { try { setAutoApprove(true); } catch { /* ignore */ } }, { once: true });
+    } else {
+      try { setAutoApprove(true); } catch { /* ignore */ }
+    }
+  }
+})();

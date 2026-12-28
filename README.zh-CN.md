@@ -64,7 +64,11 @@ Muse Creative Campus 把它们收进一个地方：
   园区组织页把待聘成员绑定到真实账号。
 - **云端对话桥**：在园区点成员「对话」会打开 / 聚焦该账号的 muse.ai 窗口；本机没有该账号时明确提示，不猜测。
 - **设置（Ctrl+,）**：应用版本、Electron / Chromium / Node 内核版本、账号数、园区地址（复制 / 在浏览器打开）、
-  数据目录（打开目录）。
+  数据目录（打开目录），以及可选的 **Muse 网页自动授权** 开关。
+- **Muse 网页自动授权（默认关闭，按需开启）**：开启后，每个 Muse 账号窗口及其弹窗会监听页面，自动点击可见的
+  `Allow once` / `Allow` / `Always allow` / `允许` / `始终允许` / `批准` / `同意` 按钮（不会匹配拒绝/取消），开关对已打开的
+  窗口立即生效并持久化到 `desktop-settings.json`。它也会自动同意共享信息、上传文件等请求，请只在信任的任务上开启；
+  Muse 下拉里自带的「Always allow for this scheduled task」仍可用于按任务授权。
 - **旧 Tauri 端**（`app/`）仅保留作历史参考；当前主入口是 `desktop/`。
 
 ### 3. 每账号节点与浏览器环境（`desktop/account-environment.mjs`）

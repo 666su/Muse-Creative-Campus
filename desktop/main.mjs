@@ -147,6 +147,34 @@ let adminToken = '';
 let campusHostOrigin = '';
 let backendServer = null;
 let hostServer = null;
+let appSettings = { museAutoApprove: false };
+let appSettingsFile = '';
+
+function loadAppSettings() {
+  appSettingsFile = path.join(app.getPath('userData'), 'desktop-settings.json');
+  try {
+    const raw = JSON.parse(fs.readFileSync(appSettingsFile, 'utf8'));
+    appSettings = { museAutoApprove: raw?.museAutoApprove === true };
+  } catch {
+    appSettings = { museAutoApprove: false };
+  }
+}
+
+function saveAppSettings() {
+  if (!appSettingsFile) return;
+  fs.mkdirSync(path.dirname(appSettingsFile), { recursive: true });
+  const tmp = `${appSettingsFile}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(appSettings, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, appSettingsFile);
+}
+
+function broadcastAutoApproveSetting() {
+  for (const win of cloudWindows.values()) {
+    try {
+      if (win && !win.isDestroyed()) win.webContents.send('muse:auto-approve', appSettings.museAutoApprove === true);
+    } catch { /* ignore */ }
+  }
+}
 
 function openExternalUrl(url) {
   try {
@@ -356,6 +384,7 @@ function settingsInfo() {
     dataDir: app.getPath('userData'),
     campusUrl: campusHostOrigin ? `${campusHostOrigin}/campus-overview.html` : '',
     accounts: accountsStore ? accountsStore.list().length : 0,
+    museAutoApprove: appSettings.museAutoApprove === true,
   };
 }
 
@@ -392,6 +421,13 @@ function environmentPreloadArg(env) {
     deviceMemory: env.deviceMemory,
   };
   return `--muse-env=${encodeURIComponent(JSON.stringify(payload))}`;
+}
+
+function cloudPreloadArgs(env) {
+  return [
+    environmentPreloadArg(env),
+    `--muse-auto-approve=${appSettings.museAutoApprove === true ? '1' : '0'}`,
+  ];
 }
 
 function ensureSessionRequestHeaderGuard(ses) {
@@ -779,18 +815,18 @@ function attachAccountLoadErrorHandler(webContents, { account, network, node }) 
   });
 }
 
-function popupWebPreferences(partition, envArg) {
+function popupWebPreferences(partition, preloadArgs) {
   return {
     partition,
     contextIsolation: true,
     nodeIntegration: false,
     sandbox: true,
     preload: PRELOAD_CLOUD,
-    additionalArguments: [envArg],
+    additionalArguments: preloadArgs,
   };
 }
 
-function configureAccountPopup(child, { account, env, network, node, partition, envArg }) {
+function configureAccountPopup(child, { account, env, network, node, partition, preloadArgs }) {
   try {
     child.webContents.setUserAgent(env.userAgent);
   } catch { /* session UA already applies */ }
@@ -803,14 +839,14 @@ function configureAccountPopup(child, { account, env, network, node, partition, 
           width: 980,
           height: 760,
           autoHideMenuBar: true,
-          webPreferences: popupWebPreferences(partition, envArg),
+          webPreferences: popupWebPreferences(partition, preloadArgs),
         },
       };
     }
     return { action: 'deny' };
   });
   child.webContents.on('did-create-window', (grandchild) => {
-    configureAccountPopup(grandchild, { account, env, network, node, partition, envArg });
+    configureAccountPopup(grandchild, { account, env, network, node, partition, preloadArgs });
   });
 }
 
@@ -843,7 +879,7 @@ async function openAccountWindowLocked(account) {
     return { ok: false, reason: 'open_failed', error: message };
   }
   const { env, network, node } = prepared;
-  const envArg = environmentPreloadArg(env);
+  const preloadArgs = cloudPreloadArgs(env);
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -852,7 +888,7 @@ async function openAccountWindowLocked(account) {
     title: `Muse · ${account.alias}`,
     autoHideMenuBar: true,
     backgroundColor: '#ffffff',
-    webPreferences: popupWebPreferences(partition, envArg),
+    webPreferences: popupWebPreferences(partition, preloadArgs),
   });
   cloudWindows.set(account.id, win);
   cloudWindowSignatures.set(account.id, signature);
@@ -875,14 +911,14 @@ async function openAccountWindowLocked(account) {
           width: 980,
           height: 760,
           autoHideMenuBar: true,
-          webPreferences: popupWebPreferences(partition, envArg),
+          webPreferences: popupWebPreferences(partition, preloadArgs),
         },
       };
     }
     return { action: 'deny' };
   });
   win.webContents.on('did-create-window', (child) => {
-    configureAccountPopup(child, { account, env, network, node, partition, envArg });
+    configureAccountPopup(child, { account, env, network, node, partition, preloadArgs });
   });
   try {
     const pending = win.loadURL(CLOUD_URL);
@@ -1198,6 +1234,16 @@ function registerIpc() {
     void shell.openExternal(`${campusHostOrigin}/campus-overview.html`);
     return { ok: true };
   });
+  ipcMain.handle('settings:set-auto-approve', (_event, enabled) => {
+    try {
+      appSettings = { ...appSettings, museAutoApprove: enabled === true };
+      saveAppSettings();
+      broadcastAutoApproveSetting();
+      return { ok: true, museAutoApprove: appSettings.museAutoApprove === true };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
 }
 
 // ---- app lifecycle ---------------------------------------------------------
@@ -1238,6 +1284,7 @@ if (!gotLock) {
     }
   });
   app.whenReady().then(async () => {
+    loadAppSettings();
     try {
       await startCampusChain();
     } catch (error) {

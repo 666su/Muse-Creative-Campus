@@ -70,7 +70,12 @@ track of which account is where. Muse Creative Campus puts all of it in one plac
 - **Cloud chat bridge:** clicking a member's "Chat" entry in the campus opens/focuses that account's muse.ai window;
   if the account is not registered on this machine, the UI says so instead of guessing.
 - **Settings (Ctrl+,):** app version, Electron / Chromium / Node versions, account count, campus URL (copy / open in
-  browser), data directory (open folder).
+  browser), data directory (open folder), and an opt-in **Muse page auto-approve** switch.
+- **Muse page auto-approve (opt-in, off by default):** when enabled, each Muse account window (and its popups) watches
+  the page and clicks visible `Allow once` / `Allow` / `Always allow` / `允许` / `始终允许` / `批准` / `同意` buttons
+  automatically (deny/cancel buttons are never matched). The toggle applies to open windows immediately and persists in
+  `desktop-settings.json`. It also auto-approves data-sharing / file-upload prompts, so enable it only for trusted
+  tasks. Muse's own dropdown option "Always allow for this scheduled task" remains available for per-task scoping.
 - **Legacy Tauri shell** under `app/` is kept for historical reference only; `desktop/` is the current main entry.
 
 ### 3. Per-Account Node & Browser Environment (`desktop/account-environment.mjs`)

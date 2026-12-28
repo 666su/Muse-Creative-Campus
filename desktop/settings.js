@@ -20,6 +20,34 @@
     $('accounts').textContent = `${info.accounts} 个 Muse 账号`;
     $('campus-url').textContent = info.campusUrl || '（园区服务尚未就绪）';
     $('data-dir').textContent = info.dataDir;
+    const autoApprove = $('auto-approve-toggle');
+    if (autoApprove) autoApprove.checked = info.museAutoApprove === true;
+  }
+
+  const autoApproveToggle = $('auto-approve-toggle');
+  if (autoApproveToggle) {
+    let savingAuto = false;
+    autoApproveToggle.addEventListener('change', async () => {
+      if (savingAuto) return;
+      savingAuto = true;
+      autoApproveToggle.disabled = true;
+      const next = autoApproveToggle.checked;
+      try {
+        const result = await api.setAutoApprove(next);
+        if (result?.ok === false) {
+          autoApproveToggle.checked = !next;
+          toast(`保存失败：${result.error || '未知错误'}`);
+        } else {
+          toast(next ? '已开启 Muse 网页自动同意（Allow once / 允许）' : '已关闭 Muse 网页自动授权');
+        }
+      } catch (error) {
+        autoApproveToggle.checked = !next;
+        toast(`保存失败：${error?.message || error}`);
+      } finally {
+        savingAuto = false;
+        autoApproveToggle.disabled = false;
+      }
+    });
   }
 
   $('open-data').addEventListener('click', async () => {
