@@ -157,8 +157,8 @@ function migrateOfficeDepartments(db) {
 }
 
 export class OfficeScheduler {
- constructor(db,{clock=Date.now,heartbeatMs=45000,leaseMs=90000,tickMs=5000}={}) {
-   this.db=db; this.clock=clock; this.heartbeatMs=heartbeatMs; this.leaseMs=leaseMs; this.tickMs=tickMs;
+ constructor(db,{clock=Date.now,heartbeatMs=45000,presenceMs=600000,leaseMs=90000,tickMs=5000}={}) {
+   this.db=db; this.clock=clock; this.heartbeatMs=heartbeatMs; this.presenceMs=presenceMs; this.leaseMs=leaseMs; this.tickMs=tickMs;
    try{db.exec('PRAGMA busy_timeout=5000');}catch{}
    db.exec(SCHEMA + MEETINGS_SCHEMA);
    migrateMeetings(db);
@@ -321,7 +321,7 @@ export class OfficeScheduler {
    const t=this.transferFor(member.id);
    return memberCanExecute(member) &&
       !!member.enabled && member.presence==='ready' && member.last_seen!=null &&
-      now-member.last_seen<=this.heartbeatMs && !this.activeJob(member.id) && (!t||t.expires_at>now);
+       now-member.last_seen<=this.presenceMs && !this.activeJob(member.id) && (!t||t.expires_at>now);
  }
   addDepartment(body) {return this.tx(()=>{
    const name=clip(body.name,'department name',80), max=integer(body.maxOpenTasks??20,1,100,'maxOpenTasks');
@@ -670,7 +670,7 @@ export class OfficeScheduler {
      return {
        id:m.id,providerId,accountUuid:m.muse_uuid,museUuid:providerId==='muse'?m.muse_uuid:null,name:m.name,role:m.role,departmentId:m.home_department,effectiveDepartmentId:this.effectiveDepartment(m),
        officeKey:officeKeyForMemberId(m.id),
-       enabled:!!m.enabled,status:!m.enabled?'disabled':this.activeJob(m.id)?.state??(m.last_seen!=null&&now-m.last_seen<=this.heartbeatMs?m.presence:'offline'),
+        enabled:!!m.enabled,status:!m.enabled?'disabled':this.activeJob(m.id)?.state??(m.last_seen!=null&&now-m.last_seen<=this.presenceMs?m.presence:'offline'),
        available:this.available(m,now),lastSeen:m.last_seen,cloudConnector:providerId==='muse'&&isCloudConnectorInstance(m.id,m.instance_id)
      };
    });
@@ -679,7 +679,7 @@ export class OfficeScheduler {
      return {
        id:m.id,providerId,accountUuid:m.muse_uuid,museUuid:providerId==='muse'?m.muse_uuid:null,name:m.name,role:m.role,enabled:!!m.enabled,
        officeKey:officeKeyForMemberId(m.id),
-       status:!m.enabled?'disabled':this.activeJob(m.id)?.state??(m.last_seen!=null&&now-m.last_seen<=this.heartbeatMs?m.presence:'offline'),
+        status:!m.enabled?'disabled':this.activeJob(m.id)?.state??(m.last_seen!=null&&now-m.last_seen<=this.presenceMs?m.presence:'offline'),
        available:false,lastSeen:m.last_seen,cloudConnector:providerId==='muse'&&isCloudConnectorInstance(m.id,m.instance_id),unassigned:true
      };
    });

@@ -66,7 +66,7 @@ function memberStatus(office, member, now) {
   if (!member.enabled) return 'disabled';
   const active = office.activeJob(member.id);
   if (active) return active.state;
-  return member.last_seen != null && now - member.last_seen <= office.heartbeatMs
+  return member.last_seen != null && now - member.last_seen <= (office.presenceMs ?? office.heartbeatMs)
     ? member.presence
     : 'offline';
 }

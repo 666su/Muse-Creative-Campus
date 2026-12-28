@@ -151,7 +151,18 @@ test('only confirmed fresh ready employees claim, priority and identity fencing 
  assert.equal(o.transition(e.id,job.id,completion,'complete').state,'succeeded');
  assert.equal(o.transition(e.id,job.id,completion,'complete').repeated,true);
  assert.throws(()=>o.transition(e.id,job.id,{...completion,result:'different'},'complete'),/conflicts/);
- assert.equal(o.snapshot().members.find(m=>m.id===e.id).available,false);
+  assert.equal(o.snapshot().members.find(m=>m.id===e.id).available,false);
+}));
+
+test('connector presence stays online between five-minute polls and expires on silence',()=>fixture(f=>{
+ const o=f.office,d=f.department('Polling'),e=f.member(d.id,'Poller');
+ ready(o,e);
+ f.advance(4*60*1000);
+ assert.equal(o.snapshot().members.find(m=>m.id===e.id).status,'ready');
+ assert.equal(o.available(o.member(e.id)),true);
+ f.advance(6*60*1000+1);
+ assert.equal(o.snapshot().members.find(m=>m.id===e.id).status,'offline');
+ assert.equal(o.available(o.member(e.id)),false);
 }));
 
 test('disconnect/restart quarantines ambiguous tasks, no reassignment and stale completion refused',()=>fixture(f=>{
