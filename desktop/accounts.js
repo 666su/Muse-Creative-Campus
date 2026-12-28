@@ -106,9 +106,10 @@
       });
     }
     const screenSelected = screenItems.some((item) => item.value === screenValue) ? screenValue : 'auto';
-    const protocolItems = (options.protocols || ['http', 'https', 'socks5']).map((value) => ({
+    const protocolLabels = { auto: '自动（按延迟选最低）', http: 'HTTP', https: 'HTTPS', socks5: 'SOCKS5' };
+    const protocolItems = (options.protocols || ['auto', 'http', 'https', 'socks5']).map((value) => ({
       value,
-      label: value === 'http' ? 'HTTP' : value === 'https' ? 'HTTPS' : 'SOCKS5',
+      label: protocolLabels[value] || value,
     }));
     const presetOptions = timezonePresets.length
       ? timezonePresets.map((item) => `<option value="${esc(item.value)}" ${hasTimezonePreset && item.value === timezone ? 'selected' : ''}>${esc(item.label)}${item.value ? ` · ${esc(item.value)}` : ''}</option>`).join('')
@@ -158,7 +159,7 @@
         <div class="env-grid node-grid">
           <label class="field">
             <span>协议</span>
-            <select data-env-protocol>${optionsSelect(protocolItems, node.protocol || '', '请选择协议')}</select>
+            <select data-env-protocol>${optionsSelect(protocolItems, node.protocol || 'auto')}</select>
           </label>
           <label class="field">
             <span>主机</span>
@@ -187,7 +188,7 @@
           <span class="hint-small" data-env-test-hint>${esc(testHint)}</span>
         </div>
         <div class="env-test-result" data-env-test-result role="status" aria-live="polite" hidden></div>
-        <p class="hint-small">仅支持 HTTP / HTTPS / SOCKS5 固定节点（可选用户名密码认证）；不支持 VMess / VLESS / Shadowsocks / Trojan / Hysteria2 / TUIC / AnyTLS 等订阅节点协议。固定节点不可用或认证失败时不会改用直连。代理凭据只通过本机系统安全存储加密保存，不回显、不写入 accounts.json。已保存认证只会在测试节点的协议、主机、端口与本账号已保存节点完全一致时复用；导入新节点不会自动带出旧认证。</p>
+        <p class="hint-small">固定节点协议支持「自动」与 HTTP / HTTPS / SOCKS5（可选用户名密码认证）：选「自动」时，测试连接和每次打开账号窗口都会探测该节点的 HTTP/HTTPS/SOCKS5 隧道并选用握手延迟最低的可用协议（10 分钟内复用最快结果），未写协议的地址默认自动。不支持 VMess / VLESS / Shadowsocks / Trojan / Hysteria2 / TUIC / AnyTLS 等订阅节点协议。固定节点不可用或认证失败时不会改用直连。代理凭据只通过本机系统安全存储加密保存，不回显、不写入 accounts.json。已保存认证只会在测试节点的协议、主机、端口与本账号已保存节点完全一致时复用；导入新节点不会自动带出旧认证。</p>
       </div>
       <p class="hint-small">时区支持 IANA 名称（留空跟随系统）；语言可选按所选时区自动映射（同叠号）或显式指定；显示尺寸「自动」按账号 UUID 稳定生成；UA 使用去掉 Electron/应用标识的真实 Chromium Chrome UA。以上为稳定 per-account 环境字段，不包含 Canvas/WebGL/Audio 噪声，不承诺完整指纹。</p>
     `;
@@ -356,7 +357,11 @@
     }
     setField('[data-env-host]', parsed.fields.host);
     setField('[data-env-port]', parsed.fields.port || '');
-    setField('[data-env-protocol]', '');
+    // Providers that sell "all-protocol" landing IPs accept several protocols
+    // on the same port; schemeless address formats select "auto" so the app
+    // probes HTTP/HTTPS/SOCKS5 at test/use time and picks the lowest latency.
+    // Explicit http:// / https:// / socks5:// URLs keep their own scheme.
+    setField('[data-env-protocol]', 'auto');
     const hasInputCredentials = Boolean(parsed.hasCredentials && parsed.credentials);
     if (hasInputCredentials) {
       // Credentials present in this pasted provider-format text belong to this
@@ -372,15 +377,13 @@
     }
     input.value = '';
     input.classList.remove('masked');
-    const protocolSelect = scope.querySelector('[data-env-protocol]');
     const missingPort = !parsed.fields.port;
     const addressLabel = `${parsed.fields.host}${parsed.fields.port ? `:${parsed.fields.port}` : ''}`;
     const message = hasInputCredentials
-      ? `已识别为仅地址格式并填入 ${addressLabel} 与本次输入中的认证；未猜测协议，已将协议重置为「请选择协议」，请手动确认协议${missingPort ? '并补全缺失端口' : ''}，不会自动测试或保存，不会切换为直连。`
-      : `已识别为仅地址：${addressLabel}；已清空草稿中的用户名/密码并将协议重置为「请选择协议」，请手动确认协议${missingPort ? '并补全缺失端口' : ''}，不会自动切换为直连。`;
+      ? `已识别为仅地址格式并填入 ${addressLabel} 与本次输入中的认证；协议已自动选择「自动（测试/使用时会探测 HTTP/HTTPS/SOCKS5 并选延迟最低的协议）」，也可手动指定${missingPort ? '；请补全缺失端口' : ''}，不会自动测试或保存，不会切换为直连。`
+      : `已识别为仅地址：${addressLabel}；已清空草稿中的用户名/密码，协议已自动选择「自动（测试/使用时会探测 HTTP/HTTPS/SOCKS5 并选延迟最低的协议）」，也可手动指定${missingPort ? '，请补全缺失端口' : ''}，不会自动切换为直连。`;
     setPasteStatus(scope, message, 'info');
     if (missingPort) scope.querySelector('[data-env-port]')?.focus();
-    else protocolSelect?.focus();
   }
 
   function collectTestPayload(scope) {
@@ -418,7 +421,10 @@
     button.disabled = false;
     if (result?.ok) {
       const note = result.authNote ? ` ${result.authNote}` : '';
-      setTestResult(scope, `实际出口 IP：${result.exitIp} · 延迟 ${result.latencyMs} ms${note}`, 'ok');
+      const auto = result.autoProtocol
+        ? `自动选择协议：${String(result.autoProtocol.protocol).toUpperCase()}（握手延迟 ${result.autoProtocol.latencyMs} ms${result.autoProtocol.cached ? '，缓存' : ''}） · `
+        : '';
+      setTestResult(scope, `${auto}实际出口 IP：${result.exitIp} · 延迟 ${result.latencyMs} ms${note}`, 'ok');
     } else {
       const note = result?.authNote ? ` ${result.authNote}` : '';
       setTestResult(scope, `测试失败：${result?.error || '未知错误'}${note}`, 'error');

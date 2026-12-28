@@ -14,6 +14,10 @@ import { isIP } from 'node:net';
 
 export const NETWORK_MODES = ['default', 'direct', 'fixed'];
 export const PROXY_PROTOCOLS = ['http', 'https', 'socks5'];
+// "auto" is a virtual choice: at use/test time the app probes the node and
+// picks the working protocol with the lowest tunnel-setup latency.
+export const AUTO_PROXY_PROTOCOL = 'auto';
+export const PROXY_PROTOCOL_CHOICES = [AUTO_PROXY_PROTOCOL, ...PROXY_PROTOCOLS];
 export const CLOUD_URL_DEFAULT = 'https://muse.ai/';
 
 export const TIMEZONE_PRESETS = [
@@ -311,9 +315,10 @@ export function normalizeStoredBrowser(raw, context) {
 export function normalizeProxyProtocol(raw) {
   const value = String(raw ?? '').trim().toLowerCase();
   const normalized = value === 'socks5h' || value === 'socks' || value === 'socket5' ? 'socks5' : value;
+  if (normalized === AUTO_PROXY_PROTOCOL) return AUTO_PROXY_PROTOCOL;
   if (!PROXY_PROTOCOLS.includes(normalized)) {
     const shown = value ? value.slice(0, 24) : '空';
-    throw new Error(`不支持的节点协议「${shown}」：Electron 桌面端固定节点目前仅支持 HTTP / HTTPS / SOCKS5（不支持 VMess / VLESS / Shadowsocks / Trojan / Hysteria2 / TUIC / AnyTLS 等订阅或 sing-box 协议）。`);
+    throw new Error(`不支持的节点协议「${shown}」：Electron 桌面端固定节点目前仅支持 自动 / HTTP / HTTPS / SOCKS5（不支持 VMess / VLESS / Shadowsocks / Trojan / Hysteria2 / TUIC / AnyTLS 等订阅或 sing-box 协议）。`);
   }
   return normalized;
 }
@@ -431,7 +436,7 @@ function pasteIpv6Error() {
 }
 
 function pasteUnrecognizedError() {
-  return new Error('无法识别的节点地址格式：请粘贴完整 URL、用户名:密码@主机:端口，或 主机:端口:用户名:密码（IPv6 含端口需写成 [地址]:端口；无协议时仍需手动选择协议）。');
+  return new Error('无法识别的节点地址格式：请粘贴完整 URL、用户名:密码@主机:端口，或 主机:端口:用户名:密码（IPv6 含端口需写成 [地址]:端口；无协议地址会自动按「自动协议」填入）。');
 }
 
 function pasteAmbiguousError() {
@@ -678,6 +683,9 @@ export function formatProxyHost(host) {
 
 export function formatNodeAddress(node) {
   if (!node) return '';
+  if (node.protocol === AUTO_PROXY_PROTOCOL) {
+    return `自动（按延迟选协议） ${formatProxyHost(node.host)}:${node.port}`;
+  }
   return `${node.protocol}://${formatProxyHost(node.host)}:${node.port}`;
 }
 
@@ -715,6 +723,9 @@ export function buildSessionProxyConfig(network, credentials = null) {
     throw new Error('固定节点配置无效或缺失，已阻止打开窗口（不会改用直连）。请在账号管理 →「节点与浏览器环境」重新填写固定节点，或明确切换为默认/直连。');
   }
   const node = normalized.node;
+  if (node.protocol === AUTO_PROXY_PROTOCOL) {
+    throw new Error('固定节点协议为「自动」，需要先检测出实际可用的最快协议后再应用（不会改用直连）。');
+  }
   const config = {
     mode: 'fixed_servers',
     proxyRules: `${node.protocol}://${formatProxyHost(node.host)}:${node.port}`,

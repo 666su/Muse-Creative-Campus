@@ -364,3 +364,14 @@
 - **改动文件**：`desktop/proxy-test.mjs`（`PROXY_TEST_TIMEOUT_MS` 5000→20000，附实测说明）、`desktop/tests/proxy-test.test.mjs`（断言区间调整）；本机 `local/MuseCreativeCampus/resources/app.asar` 重新打包并同步启动缓存（sha `ddfe46f3…`；旧包备份 `local/MuseCreativeCampusUpgradeBackup/20261228-1152-proxy-timeout/`）；`docs/codex-evidence.md`。用户数据 `account-proxy-secrets.json` 在原 exe 路径下重加密。
 - **怎么验证的**：`node --test desktop/tests/proxy-test.test.mjs` **5/5**。真实 Electron 应用 UI（CDP 点击账号管理 → 实际账号（已脱敏）「测试连接」）：`实际出口 IP：[出口 IP 已脱敏] · 延迟 10833 ms`；实际账号（已脱敏）（节点 B）：`实际出口 IP：[出口 IP 已脱敏] · 延迟 5378 ms`，证明走固定节点且出口 IP 随节点变化；本机直连公网 IP 实测为 `[出口 IP 已脱敏]`（正好与 节点 A出口相同，所以 节点 A看起来“像本机”，节点 B/节点 C 出口分别为 [出口 IP 已脱敏] / [出口 IP 已脱敏]）。独立直连测试三个节点均成功（CONNECT+TLS+GET ipify 200），延迟约 6.6–9.7 秒。
 - **未验证 / 已知边界**：只对 节点 A 与 节点 B 两个节点通过应用「测试连接」实测；未打开真实 muse.ai 登录窗口验证页面内 IP；未重跑完整 Electron E2E 套件；未改固定节点不回落直连逻辑。
+
+## 2026-12-28 · 固定节点协议自动检测（自动选择延迟最低的协议）与迁移账号切换 auto
+
+- **完成者**：DSH（DeepSeek Harness）实现、自测与真实网关实测；Codex 独立验收待执行。
+- **做了什么**：新增 `desktop/proxy-detect.mjs`（纯 `node:net`/`node:tls`）：对同一 host:port 依次探测 HTTP CONNECT、HTTPS（TLS 到代理再 CONNECT）、SOCKS5（含 RFC1929 用户名密码认证），测隧道建立耗时，返回可用的最低延迟协议；超时/失败映射为不回显凭据的短语。账号节点协议支持 `auto`（新默认）：`desktop/main.mjs` 在测试连接与每次打开账号窗口前解析 auto，按「节点+凭据」缓存最快协议 10 分钟；测试连接返回体增加 `autoProtocol`（协议/握手延迟/是否缓存），UI 显示「自动选择协议：HTTP（握手延迟 … ms）」；账号管理协议下拉新增「自动（按延迟选最低）」并移除「请选择协议」占位，未写协议的粘贴地址默认 auto，带 scheme 的 URL 保留原协议。已把迁移的 20 个固定节点账号的协议改为 `auto`（原文件备份在 `local/MuseCreativeCampusUpgradeBackup/20261228-1220-auto-protocol/`）。
+- **改动文件**：`desktop/proxy-detect.mjs`（新增）、`desktop/account-environment.mjs`、`desktop/main.mjs`、`desktop/accounts.js`、`desktop/tests/proxy-detect.test.mjs`（新增）、`desktop/tests/account-environment.test.mjs`、`desktop/tests/proxy-test.test.mjs`、`desktop/tests/proxy-paste-e2e.mjs`（mock 代理补 CONNECT，预期改为 auto）、`README.md`、`README.zh-CN.md`、`docs/codex-evidence.md`；本机 `local/MuseCreativeCampus/resources/app.asar` 重新打包（sha `64c1499d…`）并同步启动缓存，旧包备份在 `local/MuseCreativeCampusUpgradeBackup/20261228-1235-auto-protocol-final/`。
+- **怎么验证的**：
+  - `node --test desktop/tests/*.test.mjs` **26/26**（含新增 proxy-detect 3 项：HTTP/SOCKS5 探测与错误脱敏、混合本地代理上 HTTP 260ms vs SOCKS5 20ms 选中 SOCKS5、全部失败汇总不回显密码；account-environment 新断言 auto 解析/格式化/未解析前拒绝 buildSessionProxyConfig）。
+  - `node desktop/tests/proxy-paste-e2e.mjs` **45/45**（真实 Electron；无协议粘贴 → 自动 auto → 自动检测选 HTTP 并显示「自动选择协议：HTTP（握手延迟 1 ms）」；无认证时自动检测失败且不发送旧密码；mock 代理补 CONNECT）。
+  - 真实网关探测：`detectFastestProtocol` 对 `固定节点（已脱敏）` 顺序探测约 17.7s；HTTP 成功（握手 4661ms），HTTPS 连接被重置，SOCKS5 超时 → 选 HTTP。对真实账号 `实际账号（已脱敏）`（已切 auto）在应用 UI 点「测试连接」：总耗时 20.3s，显示「自动选择协议：HTTP（握手延迟 3942 ms）· 实际出口 IP：[出口 IP 已脱敏] · 延迟 6336 ms」；同进程缓存后复用。`实际账号（已脱敏）` 之前显式 HTTP 结果 [出口 IP 已脱敏]/5378ms 不变。
+- **未验证 / 已知边界**：这些旧网关端口实测仅 HTTP 可用（HTTPS TLS 被重置、SOCKS5 认证失败/超时），因此自动结果在这些节点上是 HTTP；若供应商提供真正多协议端口，将按握手延迟选最低。首次打开/测试需顺序探测（可能约 10–20 秒），之后 10 分钟内按节点+凭据复用缓存；未用真实 muse.ai 登录窗口验证账号窗口内出口 IP（仅测试连接与 E2E 验证）。

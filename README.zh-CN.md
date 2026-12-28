@@ -70,7 +70,10 @@ Muse Creative Campus 把它们收进一个地方：
 ### 3. 每账号节点与浏览器环境（`desktop/account-environment.mjs`）
 
 - **每账号网络方式**：默认 / 直连 / 固定节点。
-  - 固定节点支持 **HTTP、HTTPS、SOCKS5** 与可选 Basic 认证。
+  - 固定节点支持**自动选协议**以及显式 HTTP、HTTPS、SOCKS5，可选 Basic 认证。选择「自动」时，测试连接和每次
+    打开账号窗口都会用该账号的凭据探测同一节点上 HTTP / HTTPS / SOCKS5 的隧道建立延迟，并选用延迟最低的可用协议
+    （按节点+凭据缓存 10 分钟）；未写协议的粘贴地址默认「自动」，带 scheme 的 URL 保留原协议。
+  - 「测试连接」超时为 20 秒，避免慢速住宅网关被误判为超时。
   - 使用 Chromium `fixed_servers` 路由；固定节点故障**绝不回落到直连**。
   - 代理凭据经 Electron `safeStorage` 加密存入 `account-proxy-secrets.json`；`accounts.json`、IPC、界面和日志
     不保存、不回显明文凭据。
