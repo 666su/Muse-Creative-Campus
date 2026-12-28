@@ -27,7 +27,7 @@ test('fixed probe endpoint defaults to ipify, allows explicit loopback mock, rej
   assert.equal(resolveProxyTestEchoUrl('http://127.0.0.1:47873/ip'), 'http://127.0.0.1:47873/ip');
   assert.equal(resolveProxyTestEchoUrl('http://localhost:47873/ip'), 'http://localhost:47873/ip');
   assert.equal(resolveProxyTestEchoUrl('https://api.ipify.org?format=json'), 'https://api.ipify.org/?format=json');
-  assert.equal(PROXY_TEST_TIMEOUT_MS <= 6000 && PROXY_TEST_TIMEOUT_MS > 0, true);
+  assert.equal(PROXY_TEST_TIMEOUT_MS >= 15000 && PROXY_TEST_TIMEOUT_MS <= 30000, true);
   for (const bad of [
     'http://example.com/ip',
     'file:///etc/passwd',

@@ -355,3 +355,12 @@
 - **改动文件**：本机 `local/userdata/muse-creative-campus/accounts.json`、`account-proxy-secrets.json`（均 gitignore）；备份与迁移摘要 `local/MuseCreativeCampusUpgradeBackup/20261228-3222-account-migration/`；`docs/codex-evidence.md`。临时 Electron 迁移助手（仅使用期间存在，已删除）。
 - **怎么验证的**：迁移助手逐一重读新端 `AccountStore` 与 `ProxySecretStore`：22 个账号总数（2 原有 + 20 迁入）、id/alias/timezone/network 各 20/20 一致、20 条凭据解密后与叠号库逐一相等、`accounts.json` 含明文凭据检查为 false。真实 Electron 隔离启动打开账号管理窗口，DOM 卡片计数 22；20 个迁入账号卡片显示「固定节点 http://固定节点（已脱敏）:<端口> · 时区 America/New_York · 语言 en-US · 分辨率」等。迁移后经启动器重启应用（4 个进程在运行）。
 - **未验证 / 已知边界**：未打开任何迁移账号的云端窗口/未触发真实 muse.ai 登录或代理连接（登录态由用户自行完成）；未迁移旧叠号的登录 Cookie、分组、Hark 账号、聊天记录或其他 provider 配置。
+
+## 2026-12-28 · 修复「测试连接」5 秒超时误报与迁移凭据解密上下文（真实代理实测）
+
+- **完成者**：DSH（DeepSeek Harness）排查、修复与真实代理实测；Codex 独立验收待执行。
+- **现象**：用户在账号管理点「测试连接」报“测试超时（5 秒）”，并怀疑流量走本机。
+- **根因**：(1) 真实固定节点（固定节点（已脱敏）/节点 B/节点 C）经 HTTP CONNECT + TLS 访问 ipify 实测需约 5–11 秒，原 `PROXY_TEST_TIMEOUT_MS=5000` 过短，健康节点也被判超时；(2) 迁移时用临时 Electron 可执行文件加密的代理凭据在正式程序路径/用户数据下无法解密（safeStorage 上下文不一致），一并改为在正式运行时 exe 路径内重新用 safeStorage 加密 20 条凭据（round-trip 20/20）。
+- **改动文件**：`desktop/proxy-test.mjs`（`PROXY_TEST_TIMEOUT_MS` 5000→20000，附实测说明）、`desktop/tests/proxy-test.test.mjs`（断言区间调整）；本机 `local/MuseCreativeCampus/resources/app.asar` 重新打包并同步启动缓存（sha `ddfe46f3…`；旧包备份 `local/MuseCreativeCampusUpgradeBackup/20261228-1152-proxy-timeout/`）；`docs/codex-evidence.md`。用户数据 `account-proxy-secrets.json` 在原 exe 路径下重加密。
+- **怎么验证的**：`node --test desktop/tests/proxy-test.test.mjs` **5/5**。真实 Electron 应用 UI（CDP 点击账号管理 → 实际账号（已脱敏）「测试连接」）：`实际出口 IP：[出口 IP 已脱敏] · 延迟 10833 ms`；实际账号（已脱敏）（节点 B）：`实际出口 IP：[出口 IP 已脱敏] · 延迟 5378 ms`，证明走固定节点且出口 IP 随节点变化；本机直连公网 IP 实测为 `[出口 IP 已脱敏]`（正好与 节点 A出口相同，所以 节点 A看起来“像本机”，节点 B/节点 C 出口分别为 [出口 IP 已脱敏] / [出口 IP 已脱敏]）。独立直连测试三个节点均成功（CONNECT+TLS+GET ipify 200），延迟约 6.6–9.7 秒。
+- **未验证 / 已知边界**：只对 节点 A 与 节点 B 两个节点通过应用「测试连接」实测；未打开真实 muse.ai 登录窗口验证页面内 IP；未重跑完整 Electron E2E 套件；未改固定节点不回落直连逻辑。
