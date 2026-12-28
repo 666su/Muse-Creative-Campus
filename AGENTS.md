@@ -20,6 +20,14 @@ Muse Creative Campus 是独立于旧「叠号 / MCC」的新一代本地优先�
 - 不提交任何真实账号、密码、Cookie、Token、vault key；演示库与临时数据放 `.campus-runtime/`（已 gitignore）。
 - 未获用户明确授权，不推送 GitHub、不发布 Release、不改旧仓库 `main` / Releases / tags。
 
+## 参赛工作规则
+
+1. 每完成一项功能或修复，就在 [`docs/codex-evidence.md`](docs/codex-evidence.md) 末尾追加记录。用一句话说明用户能感知的变化，写上实际日期、改动文件和验证命令或手动验收步骤及结果。记录 Codex、DSH 和项目作者各自的贡献。
+2. 只记真实发生的工作。没跑的验证标为「未验证」，保留失败、跳过和未覆盖的范围。记录实际使用的模型和推理档位，查不到就写未记录。
+3. 小步交付。按 README 的测试指引运行与变更相关的套件，并把结果写进证据日志。提交信息要说明具体的变化及影响。
+4. 不提交密钥、令牌、Cookie 或真实账号信息。发现疑似密钥时暂停当前提交或发布并提醒项目作者。在记录中使用合成账号和脱敏后的运行结果。
+5. 介绍项目时写清来源。`app/` 的旧账号中心和桌面壳源自「叠号」，沿用 Apache License 2.0。`desktop/` 的 Electron 账号中心移植了上游时区注入，沿用上游语言和浏览器环境预设。3D 园区、组织指挥中心、会议、任务调度对接及共享账号站由本项目新增。署名和涉及的文件见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
 ## 技术栈
 
 - **Node.js 24**（ESM，零第三方依赖，`node:sqlite`、`node:test`）：`campus/backend`、`campus/host`、`account-station`、根 `src/` 控制面、`scripts/`。

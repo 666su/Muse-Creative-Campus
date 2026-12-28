@@ -291,9 +291,10 @@ Only real work is recorded there; unverified items are marked as such.
 - **Project license:** [MIT](./LICENSE).
 - **Upstream account-center heritage:** the legacy shell under `app/` and the account-center concept are derived
   from [叠号 / Multi-Agent Account Manager](https://github.com/ldjx7/multi-agent-account-manager) by ldxj7
-  (Apache License 2.0, base commit `d3a228e`, v0.9.0). This is an independent repository and does not track the
-  upstream remote. All new work — Electron desktop (`desktop/`), 3D campus, campus backend/host and the shared
-  account station — is original to this project. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+  (Apache License 2.0, base commit `d3a228e`, v0.9.0). The Electron account center ports its time-zone override
+  and adapts its language and browser-environment presets. Muse Creative Campus adds the Electron integration,
+  3D campus, organization and meeting workflows, task coordination, campus backend/host, and shared account
+  station. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - **3D assets:** Three.js r188 (MIT), rocketbox-threejs (MIT, Microsoft Rocketbox avatars, MIT), Kenney Furniture
   Kit 2.0 (CC0) — licenses and attribution files live beside the assets under `public/`.
 - Not affiliated with Muse or any of the services mentioned.

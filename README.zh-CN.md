@@ -264,8 +264,8 @@ Codex 的独立验收——记录在：
 - **项目许可**：[MIT](./LICENSE)。
 - **上游账号中心来源**：`app/` 下的旧桌面壳与账号中心思路源自
   [叠号 / Multi-Agent Account Manager](https://github.com/ldjx7/multi-agent-account-manager)（作者 ldxj7，
-  Apache License 2.0，基准提交 `d3a228e`，v0.9.0）。本项目是独立仓库，不跟踪上游 remote。Electron 桌面端（`desktop/`）、
-  3D 园区、园区后端/Host 与共享账号站均为本项目新增。详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+  Apache License 2.0，基准提交 `d3a228e`，v0.9.0）。Electron 账号中心移植了其时区注入脚本，并沿用语言和浏览器环境预设。
+  本项目新增 Electron 桌面集成、3D 园区、组织与会议协作、任务调度对接、园区后端/Host 和共享账号站。详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 - **3D 资源**：Three.js r188（MIT）、rocketbox-threejs（MIT，Microsoft Rocketbox 角色，MIT）、Kenney Furniture Kit 2.0
   （CC0）——许可证与署名文件随资源保存在 `public/` 下。
 - 与 Muse 及文中提及的任何服务无关。

@@ -1,10 +1,22 @@
 # Codex 任务完成证据日志（docs/codex-evidence.md）
 
-> 分工说明：本项目由 **Codex** 指派任务与审查；受 Codex 5 小时使用限制，实际实现与验证由 **DSH（DeepSeek Harness）** 完成。文件名按比赛约定保留为 `codex-evidence.md`。
-> 下列功能由 DSH 在本工作区完成（部分通过 Codex MCP 启动的并行 DSH 会话实现，随后在本会话统一复跑测试复核）。
+> 本文件记录 GeeksforGeeks × OpenAI「Build with Codex」比赛的项目工作。每条按实际分工记录项目作者的决定、Codex 做的审查与验证、以及 DSH 实现或验证的部分。
 >
 > 约定：每完成一个功能追加一条，写清 **日期 / 完成者 / 做了什么 / 改了哪些文件 / 怎么验证的**。
 > 只记录真实做过并验证过的工作；未验证或待用户验收的事项明确标注，不写成已完成。日期为北京时间（Asia/Shanghai）。
+
+## 模板
+
+```markdown
+## YYYY-MM-DD · 用户能感知的变化
+
+- 日期：YYYY-MM-DD
+- 完成者与分工：
+- 做了什么：
+- 改了哪些文件：
+- 怎么验证：命令或手动验收步骤及结果；没有执行的写「未验证」。
+- 模型与推理档位：按实际记录；无法核实则写「未记录」。
+```
 
 ---
 
@@ -353,17 +365,17 @@
 - **完成者**：DSH（DeepSeek Harness）实现、迁移与自测；Codex 独立验收待执行。
 - **做了什么**：只读打开旧叠号 SQLite（`%APPDATA%\com.ldjx.accountmanager\accounts.db`），把其中 20 个 Muse 账号的名称（alias，按原样）、旧 UUID、创建时间、固定代理节点（HTTP 主机/端口 + Basic 认证）、时区（America/New_York）迁移到新桌面端 `local/userdata/muse-creative-campus/accounts.json`；浏览器环境按账号 UUID 用现有 `normalizeStoredBrowser` 自动派生（语言 auto → en-US、稳定屏幕/CPU/内存；沿用旧 FNV-1a `muse:<uuid>` 派生，未伪造新值）。代理凭据通过 Electron `safeStorage`（Windows DPAPI）加密写入 `account-proxy-secrets.json`，`accounts.json` 只写非机密元数据。**未迁移** Cookie/profile/登录态；2 个 Hark 账号新端暂不支持、未迁移；新端原有 2 个「Muse 账号 1/2」保留未删。
 - **改动文件**：本机 `local/userdata/muse-creative-campus/accounts.json`、`account-proxy-secrets.json`（均 gitignore）；备份与迁移摘要 `local/MuseCreativeCampusUpgradeBackup/20261228-3222-account-migration/`；`docs/codex-evidence.md`。临时 Electron 迁移助手（仅使用期间存在，已删除）。
-- **怎么验证的**：迁移助手逐一重读新端 `AccountStore` 与 `ProxySecretStore`：22 个账号总数（2 原有 + 20 迁入）、id/alias/timezone/network 各 20/20 一致、20 条凭据解密后与叠号库逐一相等、`accounts.json` 含明文凭据检查为 false。真实 Electron 隔离启动打开账号管理窗口，DOM 卡片计数 22；20 个迁入账号卡片显示「固定节点 http://isp.gw.tprx.io:<端口> · 时区 America/New_York · 语言 en-US · 分辨率」等。迁移后经启动器重启应用（4 个进程在运行）。
+- **怎么验证的**：迁移助手逐一重读新端 `AccountStore` 与 `ProxySecretStore`：22 个账号总数（2 原有 + 20 迁入）、id/alias/timezone/network 各 20/20 一致、20 条凭据解密后与叠号库逐一相等、`accounts.json` 含明文凭据检查为 false。真实 Electron 隔离启动打开账号管理窗口，DOM 卡片计数 22；20 个迁入账号卡片显示「固定节点 http://固定节点（已脱敏）:<端口> · 时区 America/New_York · 语言 en-US · 分辨率」等。迁移后经启动器重启应用（4 个进程在运行）。
 - **未验证 / 已知边界**：未打开任何迁移账号的云端窗口/未触发真实 muse.ai 登录或代理连接（登录态由用户自行完成）；未迁移旧叠号的登录 Cookie、分组、Hark 账号、聊天记录或其他 provider 配置。
 
 ## 2026-12-28 · 修复「测试连接」5 秒超时误报与迁移凭据解密上下文（真实代理实测）
 
 - **完成者**：DSH（DeepSeek Harness）排查、修复与真实代理实测；Codex 独立验收待执行。
 - **现象**：用户在账号管理点「测试连接」报“测试超时（5 秒）”，并怀疑流量走本机。
-- **根因**：(1) 真实固定节点（isp.gw.tprx.io:31847/30515/30788）经 HTTP CONNECT + TLS 访问 ipify 实测需约 5–11 秒，原 `PROXY_TEST_TIMEOUT_MS=5000` 过短，健康节点也被判超时；(2) 迁移时用临时 Electron 可执行文件加密的代理凭据在正式程序路径/用户数据下无法解密（safeStorage 上下文不一致），一并改为在正式运行时 exe 路径内重新用 safeStorage 加密 20 条凭据（round-trip 20/20）。
+- **根因**：(1) 真实固定节点（固定节点（已脱敏）/节点 B/节点 C）经 HTTP CONNECT + TLS 访问 ipify 实测需约 5–11 秒，原 `PROXY_TEST_TIMEOUT_MS=5000` 过短，健康节点也被判超时；(2) 迁移时用临时 Electron 可执行文件加密的代理凭据在正式程序路径/用户数据下无法解密（safeStorage 上下文不一致），一并改为在正式运行时 exe 路径内重新用 safeStorage 加密 20 条凭据（round-trip 20/20）。
 - **改动文件**：`desktop/proxy-test.mjs`（`PROXY_TEST_TIMEOUT_MS` 5000→20000，附实测说明）、`desktop/tests/proxy-test.test.mjs`（断言区间调整）；本机 `local/MuseCreativeCampus/resources/app.asar` 重新打包并同步启动缓存（sha `ddfe46f3…`；旧包备份 `local/MuseCreativeCampusUpgradeBackup/20261228-1152-proxy-timeout/`）；`docs/codex-evidence.md`。用户数据 `account-proxy-secrets.json` 在原 exe 路径下重加密。
-- **怎么验证的**：`node --test desktop/tests/proxy-test.test.mjs` **5/5**。真实 Electron 应用 UI（CDP 点击账号管理 → muse1-bargaining「测试连接」）：`实际出口 IP：12.104.12.194 · 延迟 10833 ms`；muse7-TechCircuit（端口 30515）：`实际出口 IP：9.236.38.50 · 延迟 5378 ms`，证明走固定节点且出口 IP 随节点变化；本机直连公网 IP 实测为 `12.104.12.194`（正好与 31847 节点出口相同，所以 31847 节点看起来“像本机”，30515/30788 出口分别为 9.236.38.50 / 48.46.251.79）。独立直连测试三个节点均成功（CONNECT+TLS+GET ipify 200），延迟约 6.6–9.7 秒。
-- **未验证 / 已知边界**：只对 31847 与 30515 两个节点通过应用「测试连接」实测；未打开真实 muse.ai 登录窗口验证页面内 IP；未重跑完整 Electron E2E 套件；未改固定节点不回落直连逻辑。
+- **怎么验证的**：`node --test desktop/tests/proxy-test.test.mjs` **5/5**。真实 Electron 应用 UI（CDP 点击账号管理 → 实际账号（已脱敏）「测试连接」）：`实际出口 IP：[出口 IP 已脱敏] · 延迟 10833 ms`；实际账号（已脱敏）（节点 B）：`实际出口 IP：[出口 IP 已脱敏] · 延迟 5378 ms`，证明走固定节点且出口 IP 随节点变化；本机直连公网 IP 实测为 `[出口 IP 已脱敏]`（正好与 节点 A出口相同，所以 节点 A看起来“像本机”，节点 B/节点 C 出口分别为 [出口 IP 已脱敏] / [出口 IP 已脱敏]）。独立直连测试三个节点均成功（CONNECT+TLS+GET ipify 200），延迟约 6.6–9.7 秒。
+- **未验证 / 已知边界**：只对 节点 A 与 节点 B 两个节点通过应用「测试连接」实测；未打开真实 muse.ai 登录窗口验证页面内 IP；未重跑完整 Electron E2E 套件；未改固定节点不回落直连逻辑。
 
 ## 2026-12-28 · 固定节点协议自动检测（自动选择延迟最低的协议）与迁移账号切换 auto
 
@@ -373,7 +385,7 @@
 - **怎么验证的**：
   - `node --test desktop/tests/*.test.mjs` **26/26**（含新增 proxy-detect 3 项：HTTP/SOCKS5 探测与错误脱敏、混合本地代理上 HTTP 260ms vs SOCKS5 20ms 选中 SOCKS5、全部失败汇总不回显密码；account-environment 新断言 auto 解析/格式化/未解析前拒绝 buildSessionProxyConfig）。
   - `node desktop/tests/proxy-paste-e2e.mjs` **45/45**（真实 Electron；无协议粘贴 → 自动 auto → 自动检测选 HTTP 并显示「自动选择协议：HTTP（握手延迟 1 ms）」；无认证时自动检测失败且不发送旧密码；mock 代理补 CONNECT）。
-  - 真实网关探测：`detectFastestProtocol` 对 `isp.gw.tprx.io:31847` 顺序探测约 17.7s；HTTP 成功（握手 4661ms），HTTPS 连接被重置，SOCKS5 超时 → 选 HTTP。对真实账号 `muse1-bargaining`（已切 auto）在应用 UI 点「测试连接」：总耗时 20.3s，显示「自动选择协议：HTTP（握手延迟 3942 ms）· 实际出口 IP：12.104.12.194 · 延迟 6336 ms」；同进程缓存后复用。`muse7-TechCircuit` 之前显式 HTTP 结果 9.236.38.50/5378ms 不变。
+  - 真实网关探测：`detectFastestProtocol` 对 `固定节点（已脱敏）` 顺序探测约 17.7s；HTTP 成功（握手 4661ms），HTTPS 连接被重置，SOCKS5 超时 → 选 HTTP。对真实账号 `实际账号（已脱敏）`（已切 auto）在应用 UI 点「测试连接」：总耗时 20.3s，显示「自动选择协议：HTTP（握手延迟 3942 ms）· 实际出口 IP：[出口 IP 已脱敏] · 延迟 6336 ms」；同进程缓存后复用。`实际账号（已脱敏）` 之前显式 HTTP 结果 [出口 IP 已脱敏]/5378ms 不变。
 - **未验证 / 已知边界**：这些旧网关端口实测仅 HTTP 可用（HTTPS TLS 被重置、SOCKS5 认证失败/超时），因此自动结果在这些节点上是 HTTP；若供应商提供真正多协议端口，将按握手延迟选最低。首次打开/测试需顺序探测（可能约 10–20 秒），之后 10 分钟内按节点+凭据复用缓存；未用真实 muse.ai 登录窗口验证账号窗口内出口 IP（仅测试连接与 E2E 验证）。
 
 ## 2026-12-28 · 修复自动协议误选「带认证 SOCKS5」导致 ERR_SOCKS_CONNECTION_FAILED；账号自然排序与上移/下移
@@ -381,9 +393,9 @@
 - **完成者**：DSH（DeepSeek Harness）排查、修复、自测与真实账号实测；Codex 独立验收待执行。
 - **现象**：刚登录几个账号后「测试连接」失败 `ERR_SOCKS_CONNECTION_FAILED`；账号列表顺序沿用旧叠号 position，混乱且不能移动。
 - **根因**：(1) 旧 auto 探针对 SOCKS5 提供 用户名/密码 认证，网关有时认证成功，于是 auto 选中 SOCKS5；但实测 Electron/Chromium 不会为 SOCKS5 触发 `app.on('login')`（authAsked=0），带认证 SOCKS5 请求直接 `ERR_SOCKS_CONNECTION_FAILED`；HTTPS 代理 TLS 被重置；(2) 网关首连偶尔超时/被关闭，原探测超时 8s 且不重试；(3) 账号顺序未排序且无移动 UI。
-- **修复**：`desktop/proxy-detect.mjs`：SOCKS5 只提供 no-auth（0x00），要求认证（0x02/0xff）判为「Electron 不支持 SOCKS5 认证」不参与选择；探测超时 8s→15s，对「超时 / 连接被关闭」重试一次；`desktop/main.mjs`：测试连接自动模式对探测出的候选协议按延迟依次尝试（HTTP 回退），探测失败时回退尝试 HTTP，打开账号窗口探测失败时也回退 HTTP；检测缓存按「节点+凭据」共享（同节点多账号复用）；`desktop/accounts-store.mjs` 新增 `move(id, up|down|top|bottom|index)` + IPC `accounts:move` + preload + 账号卡片「↑ 上移 / ↓ 下移」按钮，顺序持久化；现有 20 个账号按 muse 数字自然排序（muse1…muse20），原顺序备份在 `local/MuseCreativeCampusUpgradeBackup/20261228-1250-sort-move/accounts.json.before-sort`。
+- **修复**：`desktop/proxy-detect.mjs`：SOCKS5 只提供 no-auth（0x00），要求认证（0x02/0xff）判为「Electron 不支持 SOCKS5 认证」不参与选择；探测超时 8s→15s，对「超时 / 连接被关闭」重试一次；`desktop/main.mjs`：测试连接自动模式对探测出的候选协议按延迟依次尝试（HTTP 回退），探测失败时回退尝试 HTTP，打开账号窗口探测失败时也回退 HTTP；检测缓存按「节点+凭据」共享（同节点多账号复用）；`desktop/accounts-store.mjs` 新增 `move(id, up|down|top|bottom|index)` + IPC `accounts:move` + preload + 账号卡片「↑ 上移 / ↓ 下移」按钮，顺序持久化；现有 20 个账号按账号编号自然排序，原顺序备份在 `local/MuseCreativeCampusUpgradeBackup/20261228-1250-sort-move/accounts.json.before-sort`。
 - **改动文件**：`desktop/proxy-detect.mjs`、`desktop/main.mjs`、`desktop/accounts.js`、`desktop/accounts-store.mjs`、`desktop/preload-accounts.cjs`、`desktop/tests/proxy-detect.test.mjs`、`desktop/tests/proxy-paste-e2e.mjs`、`desktop/tests/proxy-test.test.mjs`、`desktop/tests/accounts-store.test.mjs`、`README.md`、`README.zh-CN.md`、`docs/codex-evidence.md`；本机 `local/MuseCreativeCampus/resources/app.asar`（sha `259ddcc4…`）与启动缓存同步，旧包备份 `local/MuseCreativeCampusUpgradeBackup/20261228-1250-sort-move/app.asar`。
-- **怎么验证的**：Electron 实测带认证 SOCKS5：`authAsked=0`、`net::ERR_SOCKS_CONNECTION_FAILED`（确认 Chromium 不支持 SOCKS5 认证）。`node --test desktop/tests/*.test.mjs` **27/27**（新增 move 测试、认证 SOCKS5 被拒测试）。`node desktop/tests/proxy-paste-e2e.mjs` **45/45**。真实三节点探测（顺序）：31847 → HTTP 4851ms（HTTPS 重置 / SOCKS5 关闭）；30515 → HTTP 4698ms；30788 → HTTP 2182ms，均自动选 HTTP。真实应用 UI 测试连接：muse1-bargaining →「自动选择协议：HTTP（握手延迟 2892 ms）· 实际出口 IP：12.104.12.194 · 延迟 6498 ms」；muse2-slice → HTTP 7130ms、出口 12.104.12.194。真实 UI 点击第一张卡片「↓ 下移」顺序变为 muse2, muse1, muse3，再点「↑ 上移」恢复；重读 accounts.json 顺序持久化。
+- **怎么验证的**：Electron 实测带认证 SOCKS5：`authAsked=0`、`net::ERR_SOCKS_CONNECTION_FAILED`（确认 Chromium 不支持 SOCKS5 认证）。`node --test desktop/tests/*.test.mjs` **27/27**（新增 move 测试、认证 SOCKS5 被拒测试）。`node desktop/tests/proxy-paste-e2e.mjs` **45/45**。真实三节点探测（顺序）：节点 A → HTTP 4851ms（HTTPS 重置 / SOCKS5 关闭）；节点 B → HTTP 4698ms；节点 C → HTTP 2182ms，均自动选 HTTP。真实应用 UI 测试连接：实际账号（已脱敏） →「自动选择协议：HTTP（握手延迟 2892 ms）· 实际出口 IP：[出口 IP 已脱敏] · 延迟 6498 ms」；实际账号（已脱敏） → HTTP 7130ms、出口 [出口 IP 已脱敏]。真实 UI 点击第一张卡片「↓ 下移」顺序变为 第 2、1、3 项，再点「↑ 上移」恢复；重读 accounts.json 顺序持久化。
 - **未验证 / 已知边界**：真实 cloud 窗口内出口 IP 仍未逐一实测（仅测试连接/E2E）；首次对某节点+凭据自动探测需约 10–20 秒，之后 10 分钟内缓存复用；旧网关端口实测只有 HTTP 可用（HTTPS 被重置、SOCKS5 要求认证被 Electron 拒绝），若供应商真提供三协议可用端口会按握手延迟选最低。
 
 ## 2026-12-28 · Muse 网页自动授权开关（Allow once / 允许 自动点击，默认关闭）
@@ -400,14 +412,14 @@
 - **做了什么**：`desktop/preload-cloud.cjs` 在 Muse 页面（`muse.ai` 或测试标记 `--muse-test-scan`）扫描两类待处理提示：① 同一父元素下的 `Allow once/Deny` 等授权按钮组；② 聊天里同组可见、虚线边框（dashed）的多选按钮（Muse 选择题选项，≥2 个）。上报 `ipcRenderer.send('muse:prompts-state', {prompts})`（仅字段 id/type/title/options；含 MutationObserver+1.5s 轮询、pagehide 清空），并 `contextBridge.exposeInMainWorld('__museCampusPromptBridge', {choose(promptId, optionIndex), list})` 供主进程按索引点击页面里的选项按钮。`desktop/main.mjs` 按 cloud webContents→accountId 映射汇总 `pendingPromptsByAccount`，新增 IPC `prompts:list` / `prompts:choose`（经 sender webContents 执行页面桥选择，不写账号文件）/`prompts:focus`；云窗口/弹窗销毁或关闭时清理对应提示并广播 `prompts:changed`。`desktop/preload-campus.cjs` 暴露 `listPrompts / choosePrompt / focusPromptAccount / onPromptsChanged`。3D 总景新增顶栏「待处理 N」链接和黄色顶部提醒条（列出正在等你的账号）；新增专门页面 `campus/frontend/campus-prompts.html` + `campus-prompts.js`（按账号列出待选择/待授权提示、选项按钮可一键回传、打开该账号窗口按钮、4s 自动刷新）。
 - **改动文件**：`desktop/preload-cloud.cjs`、`desktop/main.mjs`、`desktop/preload-campus.cjs`、`campus/frontend/campus-overview.html`、`campus/frontend/campus-overview.js`、`campus/frontend/campus-overview.css`、`campus/frontend/campus-prompts.html`（新增）、`campus/frontend/campus-prompts.js`（新增）、`desktop/tests/muse-prompts.test.mjs`（新增）、`README.md`、`README.zh-CN.md`、`docs/codex-evidence.md`；本机 `local/MuseCreativeCampus/resources/app.asar` 重新打包（sha 见部署）并同步启动缓存。
 - **怎么验证的**：`node --test desktop/tests/*.test.mjs` **29/29**；前端 `campus-overview.test.mjs`、`campus-overview-boot.test.mjs`、`campus-account-station.test.mjs` 全通过；`proxy-paste-e2e.mjs` **45/45**。临时本地 mock 页面 + Electron preload 实测（`--muse-test-scan`）：识别到 approval 组（Allow once/Deny）和虚线按钮 choice 组（3 项、含上下文标题「你想走哪条路线？」）；调用桥 `choose(choiceId, 1)` 返回 `{ok:true}` 且页面果然选中「选项B」；选项组消失后上报更新为只剩 approval。设置/自动授权开关保持开启。
-- **未验证 / 已知边界**：真实 muse.ai 页面选择题按钮若不是 `border-style: dashed`（或不是 `button/[role=button]/[role=option]/[role=radio]/[tabindex]`）可能无法识别，需按真实 DOM 调整；授权按钮按同父元素分组；只用 mock 页面验证，未触发真实 Muse 选择题；当前 3D 员工头部的演示成员与真实账号未做映射，提醒以账号别名（如 muse7-TechCircuit）显示在顶部横幅/待处理页。
+- **未验证 / 已知边界**：真实 muse.ai 页面选择题按钮若不是 `border-style: dashed`（或不是 `button/[role=button]/[role=option]/[role=radio]/[tabindex]`）可能无法识别，需按真实 DOM 调整；授权按钮按同父元素分组；只用 mock 页面验证，未触发真实 Muse 选择题；当前 3D 员工头部的演示成员与真实账号未做映射，提醒以账号别名（如 实际账号（已脱敏））显示在顶部横幅/待处理页。
 
 ## 2026-12-28 · 20 个真实 Muse 账号绑定为园区公司成员（3 位经理、真实来源）
 
 - **完成者**：DSH（DeepSeek Harness）构建与验证；Codex 独立验收待执行。
-- **做了什么**：先将合成演示库备份到 `local/MuseCreativeCampusUpgradeBackup/20261228-1420-real-org/office.sqlite3`，再用 `OfficeScheduler` 新建 `local/userdata/muse-creative-campus/campus-data/campus/office.sqlite3`：20 个成员全部绑定 `accounts.json` 中真实 Muse 账号 UUID（`office_members.muse_uuid`），不再保留 100 个合成演示成员。分工：`TechCircuit`/`TechCypress`/`TechBalsam` 为三家品牌公司经理（role=manager，home=各自公司内容运营部，并写入 `office_company_managers`）；`TechCypress2`、`TechBalsam2` 为对应公司品牌运营部员工，`bargaining`、`trader` 为 TechCircuit 品牌运营部员工，`slice` 在集团直属「短视频切片」，`X`/`rednote`/`douyin`/`blog`/`toutiao` 在「社交平台运营」，`Muse 12`、`Muse 15`–`Muse 20` 共 7 个账号进入人才市场待聘（name 由账号别名后缀/分工得出）。20 个成员的 Worker Token 只保存在本地 `local/userdata/muse-creative-campus/office-worker-tokens.json`（0600，gitignore），数据库只存哈希。`desktop/main.mjs` 启动时用 `inspectDemoDatabase` 判断 office 库来源：无库仍 seed demo；已有 demo 标记显示 demo；否则 `officeSource: 'real'`，让园区显示「真实来源声明」而不是「演示数据（合成）」。
+- **做了什么**：先将合成演示库备份到 `local/MuseCreativeCampusUpgradeBackup/20261228-1420-real-org/office.sqlite3`，再用 `OfficeScheduler` 新建 `local/userdata/muse-creative-campus/campus-data/campus/office.sqlite3`：20 个成员全部绑定 `accounts.json` 中真实 Muse 账号 UUID（`office_members.muse_uuid`），不再保留 100 个合成演示成员。组织包含三家品牌公司及各自的经理、集团直属部门和 7 位待聘成员。20 个成员的 Worker Token 只保存在本地 `local/userdata/muse-creative-campus/office-worker-tokens.json`（0600，gitignore），数据库只存哈希。`desktop/main.mjs` 启动时用 `inspectDemoDatabase` 判断 office 库来源：无库仍 seed demo；已有 demo 标记显示 demo；否则 `officeSource: 'real'`，让园区显示「真实来源声明」而不是「演示数据（合成）」。
 - **改动文件**：`desktop/main.mjs`（officeSource 检测）；本机 `campus/office.sqlite3`（重建，gitignore）、`office-worker-tokens.json`（本地秘密，未提交）；证据/交接文字。`local/MuseCreativeCampus/resources/app.asar` 重新打包部署（sha `5b8bc2d7…`），旧 asar 备份 `local/MuseCreativeCampusUpgradeBackup/20261228-1430-real-org-src/app.asar`。
-- **怎么验证的**：只读 SQL 查询：20 位成员（13 在岗、7 人才市场），三家公司的 `manager` 分别为 TechCircuit / TechCypress / TechBalsam；`node --test desktop/tests/*.test.mjs` 29/29 通过。真实应用 CDP 实测 `/api/campus/org/overview`：`source.dataKind=real`、companies=3、departments=8、在岗 13、人才市场 7、online=0；各公司经理与部门人数正确。`/api/campus/org/offices/<TechCircuit officeKey>/account-binding` 返回 `accountUuid=a1294883-baf6-457e-af37-e8b2db73c436`（与 muse7-TechCircuit 的 accounts.json UUID 一致）。
+- **怎么验证的**：只读 SQL 查询：20 位成员（13 在岗、7 人才市场），三家公司的 `manager` 分别为 TechCircuit / TechCypress / TechBalsam；`node --test desktop/tests/*.test.mjs` 29/29 通过。真实应用 CDP 实测 `/api/campus/org/overview`：`source.dataKind=real`、companies=3、departments=8、在岗 13、人才市场 7、online=0；各公司经理与部门人数正确。`/api/campus/org/offices/<TechCircuit officeKey>/account-binding` 返回的绑定与本机账号 UUID 一致。
 - **未验证 / 已知边界**：真实 Muse 账号尚未在 Muse 云端环境配置「自定义连接器」指向本园区（前端目前只有本机 127.0.0.1，Muse 云端无法访问）；因此园区会议/派活任务不会被这些真实账号自动领取执行——这需要公网 HTTPS/tunnel + 每账号配置带 Worker Token 的 Muse 自定义连接器（或后续实现浏览器自动化）。待处理提示页仍按账号别名显示，尚未映射成成员姓名。
 
 ## 2026-12-28 · 本机组织和节点功能复验，更新 DSH 调用档位
@@ -416,10 +428,38 @@
 - **独立验证**：`node --test campus/frontend/test/*.test.mjs desktop/tests/*.test.mjs` 74/74；`npm run test:campus` 19/19；在本机临时目录运行 `node desktop/tests/proxy-paste-e2e.mjs` 45/45，两份合成账号经本地 mock 代理完成导入、测试出口、校验保存前节点和时区不变。未读取真实账号的会话或凭据。
 - **改动文件**：`AGENTS.md`、`docs/Build-with-Codex-参赛证据包.md`、本日志。更新新建 DSH 会话的档位指引，保留历史任务的实际档位。
 - **委派**：通过 DSH MCP 在现有 Muse-Creative-Campus 项目创建托盘、VPS 迁移预演和工位小云朵任务，会话创建响应均选用 `deepseek-v4-1-flash-261214` / `high`。本条记录不计作三项功能交付。
+- **补充复验**：根套件 `npm test` 58 通过、1 跳过；共享账号站与号机 runner 合跑 85/85。共享账号站测试使用合成凭据和本地模拟出口，覆盖不匹配出口时拒绝分配及回收租约；未对真实号机作同等验收。
+- **SSH 核验**：检查现有运维笔记和 SSH 信任缓存，确认笔记中的目标 IP 与域名解析一致。直连由目标 22 端口关闭。按旧跳板配置连接可以到达目标 SSH 服务，严格校验因缺少目标 ED25519 指纹而停止；没有执行远程命令。首次自动记录未知指纹的尝试被本机执行策略拒绝。
+
+## 2026-12-28 · 单权威 OfficeScheduler 接入桥、受权组织目录与显式两库合并工具（隔离预演）
+
+- **完成者**：DSH（DeepSeek Harness）实现与自测；Codex 独立验收与生产切换待执行。
+- **做了什么**：
+  - `src/server.js` 在既有根控制面（VPS 旧服务）的同一个 `OfficeScheduler` 上挂载 `/api/campus/org/*`，复用旧 `/api/office/*` 与 `/api/office/worker/*`，不新起第二个调度器；`src/office-org-routes.js` 只做最小投影/写入适配。按 Codex 预审，组织目录读取**默认不再公开**：根服务上所有 `/api/campus/org/*` 都需要 owner token 或 Worker Token（query `?token=` 不生效），避免公网新增暴露真实姓名、组织结构和工位定位。
+  - `campus/host/server.mjs` 仅在 loopback 桌面 Host 上做代理侧认证：对 `/api/campus/org/*` 的 GET/HEAD 无凭证请求由 Host 在服务端补入远端 owner token；桌面渲染器携带本机 `localOperatorToken` 时在代理层替换为远端 owner token；Worker Token 原样透传；未认证写请求不注入；旧 `/api/office/*` 不注入也不替换。远端 owner token 不进入渲染器、不写入日志。
+  - `desktop/main.mjs` + `desktop/remote-campus.mjs`：设置 `MUSE_CAMPUS_REMOTE_BACKEND_URL`（HTTPS，或 loopback HTTP）与 `MUSE_CAMPUS_REMOTE_OWNER_TOKEN` / `MUSE_CAMPUS_REMOTE_OWNER_TOKEN_FILE` 时，桌面不再启动本机 campus backend/OfficeScheduler，也不 seed/写入本机 office.sqlite3，改由本机 Host 代理到唯一远端权威；仅修改 `startCampusChain` 远程模式段（同文件存在并行托盘改动，未覆盖）。
+  - `src/office-merge.js` + `scripts/office-merge.mjs`：dry-run 默认的两库合并规划/执行器。必须显式提供每个源公司/部门/成员的 `targetId` 映射；未引用的目标行必须列在 `preserve`；不按姓名/别名/角色/UUID 猜测匹配；账号 UUID 不匹配直接拒绝；已有两成员行整行保留（含 token_hash、部门、角色、presence/last_seen/instance_id）；目标任务/会议/事件等历史表前后摘要校验不变；新成员默认生成新 Worker Token 并只写入 `--tokens-out`（0600，不打印），dry-run 不生成令牌；`--apply` 必须先经 `VACUUM INTO` 备份并通过完整性/快照摘要一致性校验，再在 `BEGIN IMMEDIATE` 事务内执行，任一步失败整体回滚；令牌文件写入失败同样回滚并清理临时文件，已存在备份/令牌文件默认拒绝覆盖；重复运行幂等且不重发已有成员 token。
+- **改动文件**：`src/server.js`、`src/office-org-routes.js`（新增）、`src/office-merge.js`（新增）、`scripts/office-merge.mjs`（新增）、`campus/host/server.mjs`、`desktop/main.mjs`（仅远程模式段）、`desktop/remote-campus.mjs`（新增）、`tests/campus-org-bridge.test.js`（新增）、`tests/campus-host-remote-auth.test.js`（新增）、`tests/office-merge.test.js`（新增）、`docs/codex-evidence.md`。
+- **怎么验证的**（全部使用隔离临时目录/合成 SQLite，未连接 VPS、未读取真实库/凭据）：
+  - `node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none tests/office-merge.test.js tests/campus-org-bridge.test.js tests/campus-host-remote-auth.test.js`：**8/8 通过**。覆盖：dry-run 不写源/目标；apply 生成 18 个新 token 哈希匹配且不泄露到报告；已有两成员整行、token、连接状态与任务历史保持；重复 apply 幂等且不覆盖已有 token 文件；事务中途注入失败整体回滚；令牌输出路径失败回滚；已存在备份拒绝；缺失映射/未声明 preserve/UUID 错配拒绝；根服务组织目录无凭证/query token 401、owner 与 Worker Token 可读、旧 snapshot/worker 路由兼容、新路由提交任务可由旧 worker URL 领取；Host 代理认证注入/不透传 owner token/旧路由不注入。
+  - `node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none tests/office-scheduler.test.js tests/office-organization.test.js tests/office-directory.test.js tests/start-campus-env.test.js tests/seed-campus-demo.test.js`：**38/38 通过**。
+  - `node --check` 通过 `src/server.js`、`src/office-merge.js`、`src/office-org-routes.js`、`campus/host/server.mjs`、`desktop/main.mjs`、`desktop/remote-campus.mjs`、`scripts/office-merge.mjs`。
+- **未验证 / 已知边界**：未对真实 VPS/真实 office.sqlite3 执行任何 dry-run 或 apply，未做生产备份/切换/部署；真实两库的显式映射文件需由 Codex 在备份前填写并先跑 dry-run。桌面远程模式仅完成代码与 Host/配置隔离测试，未做真实 Electron 窗口与 HTTPS VPS 联调；生产切换需由 Codex 部署根服务新路由并设置远程环境变量，且切换时停止本机旧桌面本地调度器，避免同库双调度器。组织目录在根服务上要求认证，直接浏览器访问不再免授权读取。
+
+## 2026-12-28 · 合并工具显式重绑定/调岗、Host 请求来源校验与远程模式路由边界（第二轮预审修正）
+
+- **完成者**：DSH（DeepSeek Harness）实现与自测；Codex 独立验收待执行。
+- **做了什么**：
+  - `src/office-merge.js` 支持真实旧库成员逐成员显式确认的仅所需变更：映射条目可写 `rebindAccountUuid`（必须等于对应源成员账号 UUID）+ `confirmRebind: true`、`departmentId` + `confirmTransfer: true`、`role` + `confirmRole: true`；缺任一确认或 UUID 不等于源成员时 fail closed。已有目标成员保留 member ID、token_hash、enabled、presence、last_seen、instance_id、name、provider_id 及全部任务/会议/事件历史；仅更新显式确认字段，并在事务内逐行校验其余列未变。公司经理校验使用更新后的角色/部门；被更新成员导致既有经理资格失效时拒绝。模板与 dry-run 报告同步更新（报告只输出变更布尔/新部门/角色，不输出账号 UUID 或令牌）。验证旧 Worker Token、旧 `mcc-muse-connector:<memberId>` 会话/instance_id、旧任务与会议历史在重绑定/调岗后仍可认证、领取并完成新任务，桌面 account-binding 指向新账号 UUID。
+  - `campus/host/server.mjs` 对代理侧 owner 认证注入/本地 operator token 替换增加有效本机 Host 校验：仅 loopback remoteAddress、Host 为 loopback 且端口等于实际本地监听端口、Origin/Referer 同源、`Sec-Fetch-Site` 仅 same-origin/none 时生效；跨站、DNS rebinding Host、错误端口、`Origin: null` 等不注入；未认证写请求不注入；Worker Token 与旧 `/api/office/*` 不注入/不替换。
+  - 远程权威模式明确路由边界：Host 新增 `remoteAuthority` 选项，`/api/campus/org/*` 代理到远端并代理侧认证；`/api/campus/account-station` 仍走本地账号站适配（GET/HEAD）；内容大厅、Muse 工作状态及其它非 org `/api/campus/*` 明确返回 `503 remote_campus_route_unavailable`，不再落到远端静默 404；旧 `/api/office/worker/*` 继续透传。
+- **改动文件**：`src/office-merge.js`、`campus/host/server.mjs`、`desktop/main.mjs`（远程模式选项，仍仅该段）、`tests/office-merge.test.js`、`tests/campus-host-remote-auth.test.js`、`docs/codex-evidence.md`。
+- **怎么验证的**：`node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none tests/office-merge.test.js tests/campus-org-bridge.test.js tests/campus-host-remote-auth.test.js` **10/10 通过**。新增合成用例覆盖：旧 pilot 部门两账号（旧 UUID 与桌面 UUID 不同、旧角色/部门不同）经逐成员显式 rebind/transfer/role 确认后迁移到三家公司；未 apply 前的原始目标副本上验证缺确认/缺部门/缺角色/错 UUID 均 fail closed；旧 Worker Token 认证、旧 connector instance_id 心跳/claim/complete、旧任务与会议历史保持；重复 apply 幂等；Host 对同源/无头本地请求注入，对伪造 Host/错误端口/跨站 Origin/Referer/Sec-Fetch-Site 不注入；远程模式非 org campus 路由 503 且 account-station 本地可用。
+- **未验证 / 已知边界**：仍仅合成隔离测试，无 VPS/真实库/真实凭据连接，无生产 apply；未做真实 Electron 窗口与 HTTPS VPS 联调。`desktop/main.mjs` 同时存在并行托盘改动，本轮未覆盖该文件中的托盘/云朵改动，也未代提交共享文件。
 
 ## 2026-12-28 · 桌面端托盘：最小化隐藏、托盘恢复/账号管理/退出与失败回退
 
-- **完成者**：DSH（DeepSeek Harness）实现、自测与隔离 Electron 实测；Codex 独立验收待执行。
+- **完成者**：DSH（DeepSeek Harness）实现、自测与隔离 Electron 实测；Codex 独立复跑。
 - **做了什么**：
   - 新增 `desktop/tray.mjs`，只使用 Electron 官方 `Tray` / `Menu` API：创建通知区图标、`打开园区` / `账号管理` / `退出` 菜单与左键 `click` 事件；托盘对象由模块活动引用保持，退出时幂等 `destroy()` 并清空引用。
   - `desktop/main.mjs` 仅在托盘/窗口生命周期处接线：Windows 且托盘可用时，主窗口 `minimize` 事件 `preventDefault()` 后 `hide()`；托盘点击、菜单「打开园区」、`second-instance` 快捷方式二次启动与 `activate` 统一走 `restoreMainWindow()`（先 `restore` 最小化窗口再 `show/focus`，主窗口已被关闭时重建）；托盘菜单「账号管理」复用 `openAccountsWindow()`，「退出」调用 `app.quit()`；`will-quit` 销毁托盘，`before-quit` 原有 `stopCampusChain()` 保持，显式退出关闭所有窗口并停止本地后台服务。
@@ -432,4 +472,13 @@
     - 开发目录：真实 `Tray` 创建成功，菜单为 `打开园区 / 账号管理 / 退出`，图标 bounds `32×48`；最小化后主窗口 `isVisible:false`（Windows 同时仍报告 `isMinimized:true`，以隐藏为准），园区 Host/后端接口仍返回 200，已打开的隔离云账号窗口与 Cookie/定时器继续运行；托盘对象未销毁；Tray `click` 事件和菜单「打开园区」均可恢复；再次启动同路径/同 userData 的 Electron 二实例会退出并恢复已隐藏主窗口，主窗口数量仍为 1；关闭主窗口（有账号/云窗口时）应用继续运行，托盘可重建园区窗口；菜单「退出」后进程退出码 0，Host 端口关闭、无页面残留；`accounts.json` 哈希前后一致。
     - 打包 `app.asar`：用 `@electron/asar` 将当前源码打成隔离 `app.asar`（含 `build/icon.ico`）并以 Electron 45 启动；Windows 原生 Tray 从 `app.asar/build/icon.ico` 成功读取图标（`available:true`、`bounds` 非零、菜单正确），最小化隐藏与 Tray 事件恢复通过；关闭最后一个主窗口仍正常退出并停止后台服务。
     - 无图标回退：移除隔离副本的 `build/icon.ico` 后托盘不可用但不崩溃、日志出现回退告警，最小化走普通任务栏最小化，关闭按钮正常退出。
+- **Codex 复验**：修正后的 `node desktop/tests/tray-e2e.mjs` 在单独的临时目录中 **25/25 通过**，包含打包图标、保留隔离账号会话、托盘菜单/快捷方式恢复以及显式正常退出。DSH 会话通过项目内 MCP 启动，`deepseek-v4-1-flash-261214` / `high`。
 - **未验证 / 已知边界（不写成已通过）**：真实用户桌面上的 OS 级托盘左键点击、右键菜单弹出/点击未纳入自动 E2E（已按要求移除鼠标/UIA 注入），需手工或可访问性验收，Codex 如需可单独执行；未重建/替换正式安装版，未测试 NSIS/portable 安装包；打包验证使用隔离 `app.asar` + Electron 45 可执行文件，不是正式安装目录。未读取或修改真实账号、真实登录分区、真实 AppData、旧叠号目录，也未推送/发布；并行远程配置/云朵任务对 `desktop/main.mjs` 的改动未触碰。
+
+## 2026-12-28 · 补齐参赛协作规则与上游署名
+
+- **日期**：2026-12-28。
+- **完成者与分工**：项目作者补充规则，Codex 对照仓库许可证和实现注释，更新文档并脱敏现行证据。
+- **做了什么**：保留真实工作记录并添加证据模板；明确小步验证、实际模型档位、疑似密钥处理和禁止提交真实账号信息。中英文 README 和第三方声明进一步区分叠号 Apache-2.0 代码、移植到 Electron 的账号环境逻辑与本项目新增的园区功能。
+- **改动文件**：`AGENTS.md`、`README.md`、`README.zh-CN.md`、`THIRD_PARTY_NOTICES.md`、`docs/codex-evidence.md`。
+- **怎么验证**：核对 `app/LICENSE`、`desktop/account-environment.mjs` 与 `desktop/preload-cloud.cjs` 的上游说明；`git diff --check`；按文件名和常见私钥格式扫描当前已跟踪文件，未匹配到密钥文件或私钥。检查已知账号标识与代理地址已从现行证据移除。历史提交未重写，公开前仍需审计。
