@@ -56,6 +56,7 @@ import {
 } from './proxy-test.mjs';
 import { registerCloudAssistantIpc } from './cloud-assistant.mjs';
 import { createHiddenReadOnlyCloudWindow } from './cloud-assistant-window.mjs';
+import { createTaskDeliveryApproval } from './task-delivery-approval.mjs';
 
 const require = createRequire(import.meta.url);
 const electron = require('electron');
@@ -145,6 +146,7 @@ const accountErrors = new Map(); // accountId -> last actionable load/setup erro
 const proxyAuthBySession = new WeakMap(); // Session -> fixed-node credentials
 const sessionEnvBySession = new WeakMap(); // Session -> non-secret applied env
 const managedSessions = new WeakSet(); // sessions with webRequest UA/Accept-Language guard
+const taskApprovalAllowedWebContents = new WeakSet(); // visible user windows allowed to ask for task rules
 const openQueues = new Map(); // accountId -> promise chain (serializes opens)
 let accountsStore = null;
 let secretStore = null;
@@ -234,6 +236,22 @@ function notifyPromptsChanged() {
   }
 }
 
+function sendToAccountWebContents(accountId, channel, payload) {
+  let all = [];
+  try {
+    all = webContents.getAllWebContents();
+  } catch {
+    all = [];
+  }
+  for (const wc of all) {
+    try {
+      if (webContentsAccount.get(wc.id) !== accountId) continue;
+      if (wc.isDestroyed && wc.isDestroyed()) continue;
+      wc.send(channel, payload);
+    } catch { /* ignore one window's failure */ }
+  }
+}
+
 function trackCloudWebContents(wc, accountId) {
   if (!wc || !accountId) return;
   webContentsAccount.set(wc.id, accountId);
@@ -309,25 +327,6 @@ async function startCampusChain() {
   accountsStore = new AccountStore(path.join(userData, 'accounts.json'));
   secretStore = new ProxySecretStore(path.join(userData, 'account-proxy-secrets.json'), safeStorage);
   baseCloudUserAgent = stripElectronUserAgent(session.defaultSession.getUserAgent());
-  const dataRoot = path.join(userData, 'campus-data');
-  fs.mkdirSync(dataRoot, { recursive: true });
-  const officeDb = path.join(dataRoot, 'campus', 'office.sqlite3');
-  let officeSource = 'unconfigured';
-  if (!fs.existsSync(officeDb)) {
-    try {
-      seedDemoDatabase({ dbPath: officeDb, total: 100 });
-      officeSource = 'demo';
-    } catch (error) {
-      console.error('[desktop] demo seed failed:', error?.message || error);
-      officeSource = 'unconfigured';
-    }
-  } else {
-    try {
-      officeSource = inspectDemoDatabase(officeDb).demo ? 'demo' : 'real';
-    } catch {
-      officeSource = 'unconfigured';
-    }
-  }
   adminToken = readOrCreateAdminToken(userData);
   const remoteConfig = resolveRemoteCampusConfig(process.env);
   if (remoteConfig) {
@@ -348,6 +347,25 @@ async function startCampusChain() {
     campusHostOrigin = `http://127.0.0.1:${remoteHostPort}`;
     console.log(`[desktop] campus host: ${campusHostOrigin} (remote authority: ${remoteConfig.backendOrigin})`);
     return;
+  }
+  const dataRoot = path.join(userData, 'campus-data');
+  fs.mkdirSync(dataRoot, { recursive: true });
+  const officeDb = path.join(dataRoot, 'campus', 'office.sqlite3');
+  let officeSource = 'unconfigured';
+  if (!fs.existsSync(officeDb)) {
+    try {
+      seedDemoDatabase({ dbPath: officeDb, total: 100 });
+      officeSource = 'demo';
+    } catch (error) {
+      console.error('[desktop] demo seed failed:', error?.message || error);
+      officeSource = 'unconfigured';
+    }
+  } else {
+    try {
+      officeSource = inspectDemoDatabase(officeDb).demo ? 'demo' : 'real';
+    } catch {
+      officeSource = 'unconfigured';
+    }
   }
   backendServer = createServer({
     adminToken,
@@ -555,6 +573,10 @@ function cloudPreloadArgs(env, accountId, options = {}) {
     environmentPreloadArg(env),
     autoApproveArg,
     `--muse-account-id=${accountId}`,
+    // Visible user account windows opt into the independent task-review
+    // approval module; read-only observer / hidden background callers must
+    // pass false or the explicit observer flag so it never auto-approves.
+    `--muse-task-approval=${options.taskApproval === false ? '0' : '1'}`,
   ];
   if (options.readonlyObserver === true) args.push('--muse-readonly-observer');
   if (options.hiddenBackground === true) args.push('--muse-hidden-background');
@@ -562,6 +584,13 @@ function cloudPreloadArgs(env, accountId, options = {}) {
   // Real https://muse.ai pages never receive this test-scan flag.
   if (/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(CLOUD_URL)) args.push('--muse-test-scan');
   return args;
+}
+
+function preloadArgsAllowTaskApproval(preloadArgs) {
+  return Array.isArray(preloadArgs)
+    && preloadArgs.includes('--muse-task-approval=1')
+    && !preloadArgs.includes('--muse-readonly-observer')
+    && !preloadArgs.includes('--muse-hidden-background');
 }
 
 function ensureSessionRequestHeaderGuard(ses) {
@@ -640,6 +669,40 @@ async function resolveAccountNetwork(account) {
   return { network: effectiveNetwork, credentials, autoProtocol };
 }
 
+const taskApprovalPreloadSessions = new WeakSet();
+
+function ensureTaskApprovalPreload(ses) {
+  if (!ses || taskApprovalPreloadSessions.has(ses)) return;
+  taskApprovalPreloadSessions.add(ses);
+  const filePath = path.join(__dirname, 'preload-task-approval.cjs');
+  try {
+    const matches = ['https://muse.ai/*', 'https://*.muse.ai/*'];
+    try {
+      const cloud = new URL(CLOUD_URL);
+      if (/^https?:$/.test(cloud.protocol)) {
+        const hostPattern = `${cloud.protocol}//${cloud.hostname}/*`;
+        if (!matches.includes(hostPattern)) matches.push(hostPattern);
+      }
+      if (/^(127\.0\.0\.1|localhost)$/i.test(cloud.hostname)) {
+        matches.push('http://127.0.0.1/*', 'http://localhost/*');
+      }
+    } catch { /* keep the Muse patterns */ }
+    ses.registerPreloadScript({
+      id: 'muse-task-delivery-approval',
+      type: 'frame',
+      filePath,
+      matches,
+    });
+  } catch {
+    // Older Electron builds only expose setPreloads. The preload still checks
+    // the per-window arguments + host before activating.
+    try {
+      const existing = typeof ses.getPreloads === 'function' ? ses.getPreloads() : [];
+      if (!existing.includes(filePath)) ses.setPreloads([...existing, filePath]);
+    } catch { /* ignore */ }
+  }
+}
+
 async function prepareAccountSession(account, ses) {
   const { network, credentials, autoProtocol } = await resolveAccountNetwork(account);
   let proxyConfig;
@@ -671,6 +734,7 @@ async function prepareAccountSession(account, ses) {
   ses.setUserAgent(env.userAgent, buildAcceptLanguages(env.locale));
   sessionEnvBySession.set(ses, env);
   ensureSessionRequestHeaderGuard(ses);
+  ensureTaskApprovalPreload(ses);
   return { env, network, node: network.node || null, autoProtocol };
 }
 
@@ -962,6 +1026,7 @@ function popupWebPreferences(partition, preloadArgs) {
 
 function configureAccountPopup(child, { account, env, network, node, partition, preloadArgs }) {
   trackCloudWebContents(child.webContents, account.id);
+  if (preloadArgsAllowTaskApproval(preloadArgs)) taskApprovalAllowedWebContents.add(child.webContents);
   try {
     child.webContents.setUserAgent(env.userAgent);
   } catch { /* session UA already applies */ }
@@ -1028,6 +1093,7 @@ async function openAccountWindowLocked(account) {
   cloudWindows.set(account.id, win);
   cloudWindowSignatures.set(account.id, signature);
   trackCloudWebContents(win.webContents, account.id);
+  if (preloadArgsAllowTaskApproval(preloadArgs)) taskApprovalAllowedWebContents.add(win.webContents);
   try {
     win.webContents.setUserAgent(env.userAgent);
   } catch { /* session UA already applies */ }
@@ -1201,7 +1267,29 @@ function isAccountsMainFrameSender(event) {
   }
 }
 
+function isTrustedSettingsSender(event) {
+  try {
+    if (!settingsWindow || settingsWindow.isDestroyed()) return false;
+    if (!event || event.sender !== settingsWindow.webContents) return false;
+    if (!event.senderFrame || event.senderFrame !== settingsWindow.webContents.mainFrame) return false;
+    const url = String(event.senderFrame.url || '');
+    return url.startsWith('file://') && /\/settings\.html(?:[?#].*)?$/.test(url);
+  } catch {
+    return false;
+  }
+}
+
 function registerIpc() {
+  const taskApproval = createTaskDeliveryApproval({
+    app,
+    accountsStore,
+    webContentsAccount,
+    broadcastToAccount: sendToAccountWebContents,
+    isTrustedSettingsSender,
+    isTaskApprovalAllowed: (wc) => Boolean(wc && taskApprovalAllowedWebContents.has(wc)),
+  });
+  taskApproval.register(ipcMain);
+
   // Campus window -> desktop
   ipcMain.handle('campus:operator-token', (event) => {
     if (!isTrustedCampusSender(event)) return null;
@@ -1332,6 +1420,7 @@ function registerIpc() {
     } catch { /* best effort */ }
     try { await secretStore?.remove(account.id); } catch { /* best effort */ }
     accountsStore.remove(account.id);
+    try { taskApproval.removeAccount(account.id); } catch { /* best effort */ }
     notifyAccountsChanged();
     return { ok: true };
   });

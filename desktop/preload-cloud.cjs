@@ -102,6 +102,24 @@ if (env && typeof env === 'object') {
   ];
   const DENY_PATTERN = /deny|reject|decline|cancel|never|block|拒绝|取消|不允许|不批准|禁止/i;
 
+  // The two-stage "A task needs review" delivery flow is owned by the
+  // independent task-approval preload. The legacy global Allow clicker must
+  // never click an Allow button inside that region, including cards that do
+  // not match an authorized task rule.
+  function isTaskReviewRegion(el) {
+    let node = el;
+    for (let depth = 0; depth < 8 && node && node !== document.body && node !== document.documentElement; depth += 1, node = node.parentElement) {
+      const text = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text || text.length > 5000) continue;
+      if (/A\s+task\s+needs\s+(?:your\s+)?review|Needs\s+review/i.test(text)) return true;
+      if (/(?:scheduled\s+task|计划任务|定时任务)/i.test(text)
+        && /(?:upload\s+this\s+file|上传(?:此|这个|该)?文件)/i.test(text)
+        && /(?:public\s+link|公开链接)/i.test(text)) return true;
+      if (/(?:有)?任务(?:需要|待)(?:你|您)?(?:审核|审阅|复核|审查)/.test(text)) return true;
+    }
+    return false;
+  }
+
   function isVisible(el) {
     try {
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
@@ -130,6 +148,7 @@ if (env && typeof env === 'object') {
     for (const el of nodes) {
       if (!(el instanceof HTMLElement)) continue;
       if (!isVisible(el)) continue;
+      if (isTaskReviewRegion(el)) continue;
       const raw = `${el.getAttribute('aria-label') || ''}\n${el.innerText || ''}`;
       const lines = raw.split(/\r?\n/).map((part) => part.replace(/\s+/g, ' ').trim()).filter(Boolean);
       for (const line of lines) {
@@ -247,6 +266,14 @@ if (env && typeof env === 'object') {
     }
   }
 
+  function isAutoApprovedTaskCard(el) {
+    try {
+      return Boolean(el.closest('[data-muse-task-approval="auto-approved"]'));
+    } catch {
+      return false;
+    }
+  }
+
   function labelOf(el) {
     const text = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
     if (text) return text.slice(0, 400);
@@ -264,6 +291,13 @@ if (env && typeof env === 'object') {
   }
 
   function contextBefore(el) {
+    try {
+      const card = el.closest?.('[data-muse-task-approval="pending"]');
+      if (card) {
+        const task = String(card.getAttribute('data-muse-task-approval-task') || '').replace(/\s+/g, ' ').trim();
+        if (task) return `任务交付待核对：${task}`.slice(0, 220);
+      }
+    } catch { /* ignore */ }
     let node = el;
     for (let depth = 0; depth < 4 && node; depth += 1) {
       let sibling = node.previousElementSibling;
@@ -285,7 +319,7 @@ if (env && typeof env === 'object') {
     let clickables = [];
     try {
       clickables = [...document.querySelectorAll(CLICKABLE)]
-        .filter((el) => el instanceof HTMLElement && isVisible(el));
+        .filter((el) => el instanceof HTMLElement && isVisible(el) && !isAutoApprovedTaskCard(el));
     } catch {
       return { prompts: [], elements: [] };
     }

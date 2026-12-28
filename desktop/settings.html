@@ -48,6 +48,17 @@
     button.primary { background: #1f8a74; border-color: #27a48a; color: #fff; font-weight: 600; }
     button.primary:hover { background: #25a086; }
     .note { color: #8da2b6; font-size: 12.5px; margin: 0; }
+    .task-list { display: grid; gap: 8px; }
+    .task-item {
+      border: 1px solid rgba(255, 255, 255, .07);
+      border-radius: 9px;
+      padding: 9px 10px;
+      background: #0f1a24;
+      display: grid;
+      gap: 4px;
+    }
+    .task-item .row { gap: 6px; }
+    .task-item button { padding: 4px 9px; font-size: 12.5px; }
     .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #1b2a37; border: 1px solid rgba(255, 255, 255, .14); border-radius: 10px; padding: 7px 13px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .18s ease; }
     .toast.show { opacity: 1; }
   </style>
@@ -78,7 +89,17 @@
           <span>自动同意 Muse 网页里的许可请求（Allow once / Allow / 允许 / 批准）</span>
         </label>
       </div>
-      <p class="note">开启后，每个 Muse 账号窗口会自动点击页面中出现的「Allow once / 允许」类按钮，立即对已打开的账号窗口生效，新打开的窗口也会继承。请自行确认账号内的定时任务允许被自动授权（包括共享信息、上传文件、读取网页等请求）。</p>
+      <p class="note">开启后，每个 Muse 账号窗口会自动点击页面中出现的「Allow once / 允许」类按钮，立即对已打开的账号窗口生效，新打开的窗口也会继承。请自行确认账号内的定时任务允许被自动授权（包括共享信息、上传文件、读取网页等请求）。「A task needs review / Needs review」两段式任务交付卡片不由此开关直接批准：它们会先打开详情，只有下方按账号 + 计划任务名记住的 ZIP 公开链接规则才会自动点对应卡片的 Allow；未匹配或敏感请求留待你核对。</p>
+    </section>
+    <section class="card" id="task-approval-card">
+      <h2>任务交付自动审批（ZIP 公开链接 · 最长 48 小时）</h2>
+      <p class="note">自动审批必须同时满足：绑定当前 Muse 账号、计划任务名已由你记住、卡片可核实为 ZIP 文件交付、公开范围为「Anyone with the link can access this file」、有效期不超过 48 小时。财务、账号权限、未知文件、非匹配任务不会自动批准；只记录任务名/文件类型/公开范围/有效期等必要元数据，不记录文件内容、文件名、凭据或公开链接。</p>
+      <div class="row"><span class="label">待核对</span><span class="note" id="task-approval-pending-note">—</span></div>
+      <div id="task-approval-pending"></div>
+      <div class="row"><span class="label">已记住规则</span><span class="note" id="task-approval-rules-note">—</span></div>
+      <div id="task-approval-rules"></div>
+      <div class="row"><span class="label">最近记录</span><span class="note" id="task-approval-report-note">—</span></div>
+      <div id="task-approval-report"></div>
     </section>
     <section class="card">
       <h2>数据</h2>

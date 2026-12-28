@@ -492,7 +492,7 @@
 
 ## 2026-12-28 · 工位白色小云朵：只读同步最近助手消息、园区全文与隐藏只读视图
 
-- **完成者**：DSH（DeepSeek Harness）实现与自测；Codex 独立验收待执行。模型 `deepseek-v4-1-flash-261214`；本轮推理档位未由工具回传。
+- **完成者**：DSH（DeepSeek Harness）实现与自测；通过现有 DSH 项目会话启动，创建响应返回 `deepseek-v4-1-flash-261214` / `high`。
 - **用户能感知的变化**：公司/部门近景中，点击某位 Muse 后，只在该成员头顶显示白色云朵气泡，最多 3 行显示最近实际已同步的一条助手消息；气泡尾尖锚定头像投影并随镜头旋转移动。点击气泡在园区内打开纯文本全文、来源与同步/消息时间。未选中的工位和全部总景不显示任何常驻云朵图标；保留原有仅悬停显示姓名。没有消息时明确区分「未绑定 Muse 账号」「尚未同步助手消息」「需登录 Muse 账号」；园区任务回执是独立来源，标为「园区任务回执（独立来源，非云端聊天）」，不冒充云端聊天。
 - **实现要点**：
   - 前端新增 `campus/frontend/cloud-assistant-core.js`（状态/来源标签/纯文本预览），`campus-overview.js/html/css` 增加云朵层、当前成员气泡、园区全文弹层、成员面板只读同步区；切换楼层、部门、成员时清理旧气泡/弹层；100 成员合成场景由 boot 测试覆盖；`snapshot()` 只暴露状态/位置/长度，不包含回复文本或预览。
@@ -515,3 +515,10 @@
   - 隐藏视图为 `show:false` 且 `paintWhenInitiallyHidden:true`，Chromium 在隐藏窗口内可能仍报告 `visibilityState=visible`（用于 DOM 布局读取）；E2E 以无可见页面 target/窗口选项单测验证隐藏与销毁，未做 OS 级窗口可见性断言。
   - 任务回执仅完成数据模型/来源标签/展示隔离，尚无实际任务回执生产路径；不会把任务回执称为云端聊天。
   - 未重建安装版/未推送/未发布；真实账号与正式运行程序未操作。
+
+## 2026-12-28 · 按 Muse 账号和计划任务记住 ZIP 交付审批
+
+- **完成者与分工**：Codex 定义匹配条件、检查旧 Allow 逻辑并独立验收；DSH 在现有项目中实现与自测，使用 `deepseek-v4-1-flash-261214` / `high`。
+- **做了什么**：支持打开「A task needs review」审批详情。账号和任务曾明确授权，且卡片为单个 ZIP、公开链接时长不超过 48 小时才会自动通过。原全局开关跳过这类审批卡片，用户可在设置查看待核对、记住或移除规则。详见 [本地合成审批验证](evidence/task-delivery-approval-2026-12-28/README.md)。
+- **改动文件**：`desktop/task-delivery-approval.mjs`、`desktop/preload-task-approval.cjs`、`desktop/main.mjs`、`desktop/preload-cloud.cjs`、`desktop/preload-settings.cjs`、`desktop/settings.html`、`desktop/settings.js`、`desktop/tests/task-delivery-approval.test.mjs`、`desktop/tests/task-delivery-approval-e2e.mjs`、本日志和关联证据。
+- **怎么验证**：Codex 复跑审批与旧提示逻辑的单元测试 **8/8**，并用本机临时 Electron 和两份合成账号复跑 `node desktop/tests/task-delivery-approval-e2e.mjs` **23/23**。覆盖首次待核对、同任务二次自动批准、中英文、不同账号、超过 48 小时、非 ZIP、受限可见性及非匹配请求。未使用真实 Muse 上载或发布文件，正式运行版未替换。
