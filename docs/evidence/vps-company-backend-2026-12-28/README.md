@@ -13,3 +13,9 @@
 改动涉及 `src/office-merge.js`、`src/office-directory.js`、`src/office-scheduler.js`、`start-muse-campus.cmd`、`tests/office-merge.test.js`、`tests/office-scheduler.test.js` 与相关证据。DSH 会话记录的模型为 `deepseek-v4-1-flash-261214`，推理档位为 `high`。本记录不包含凭据明文、个人账号映射或真实登录画面。
 
 远程模式下的公司组织与协作接口可用。现行远程权威配置中的内容大厅和个人工作状态接口仍有范围限制，共享账号站保持本机接入。以最新授权或计划任务状态为准，早先记录的登记或一时在线不能作为持续运行的证据。
+
+## 19:44–19:45 · Codex 在线状态独立复核
+
+- 核对桌面 Host 的后端指向，再读取桌面组织总览、VPS 组织总览与 VPS 组织快照。两次查询的桌面与 VPS 汇总一致。组织有 13 位在岗成员，5 位在线、8 位离线。8 位离线成员都匹配到了本机连接器登记和计划任务设置成功记录，独立快照中的最后心跳距查询约 75–126 分钟。7 位待聘成员另计，其中 5 位没有心跳，另外 2 位心跳已超时。
+- 源码中，云端连接器成功请求领取接口会先刷新心跳，空任务队列也会刷新。在线状态使用 10 分钟窗口。独立运行 `node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none --test-name-pattern='connector presence stays online' tests/office-scheduler.test.js`，1/1 通过，覆盖 5 分钟轮询间保持在线和静默超时。
+- 最新复核确认后续心跳中断。每次运行的审批提示及长期授权入口不可用来自此前 DSH 现场记录，本轮未逐账号重新打开页面或核对每次失败原因。未修改真实账号、审批或 VPS 状态。
