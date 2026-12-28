@@ -12,9 +12,12 @@ account station with fixed-egress-IP rules, and an organization layer for teams,
 Built for the **GeeksforGeeks × OpenAI "Build with Codex"** competition. All demo data is clearly labeled
 synthetic — no real accounts, passwords, cookies or tokens live in this repository.
 
-![3D campus overview with synthetic demo data](docs/evidence/floor-fix-2026-12-28/overview-all-desktop-1280x800.png)
+![English 3D campus overview with synthetic demo data](docs/evidence/english-demo-2026-12-28/overview-all-desktop-en-1280x800.png)
 
-*5-floor 3D campus overview — 100 synthetic demo members, labeled demo data.*
+*English 3D campus overview — 100 synthetic demo members, labeled `Demo data (synthetic)`.*
+
+**English demo entry:** [http://127.0.0.1:47962/campus-overview.html?lang=en](http://127.0.0.1:47962/campus-overview.html?lang=en)
+(the same entry supports `zone`, `member` and `panel` deep links; `lang=en` is preserved while navigating).
 
 | Component | Value |
 | --- | --- |
@@ -135,9 +138,13 @@ track of which account is where. Muse Creative Campus puts all of it in one plac
 
 | Overview | Brand floor |
 | --- | --- |
-| ![Overview](docs/evidence/floor-fix-2026-12-28/overview-all-desktop-1280x800.png) | ![TechCircuit floor](docs/evidence/floor-fix-2026-12-28/techcircuit-desktop-default-1280x800.png) |
+| ![English overview](docs/evidence/english-demo-2026-12-28/overview-all-desktop-en-1280x800.png) | ![English TechCircuit floor](docs/evidence/english-demo-2026-12-28/techcircuit-desktop-default-en-1280x800.png) |
 
-*All screenshots show synthetic demo data (100 demo members, labeled 演示数据（合成）).*
+![English member operations panel](docs/evidence/english-demo-2026-12-28/techcircuit-desktop-selected-en-1280x800.png)
+
+*Selecting a member opens the English operations panel and the English workstation cloud bubble.*
+
+*All screenshots were captured from the running browser at the `?lang=en` entry with synthetic demo data (100 demo members, labeled `Demo data (synthetic)`). The Chinese README keeps the existing Chinese screenshots.*
 
 ---
 
@@ -172,9 +179,16 @@ node scripts/seed-campus-org-demo.mjs --db "$env:CAMPUS_DATA_ROOT\campus\office.
 npm run campus:start
 ```
 
-Open `http://127.0.0.1:47962/campus-overview.html` for the 3D overview, `/org-preview.html` for the organization
-page, `/campus-meeting-room.html?room=shared-a` for a meeting room, or `/` for the sample studio.
+Open `http://127.0.0.1:47962/campus-overview.html` for the Chinese 3D overview (default) or
+`http://127.0.0.1:47962/campus-overview.html?lang=en` for the English demo entry; `/org-preview.html` is the
+organization page, `/campus-meeting-room.html?room=shared-a` is a meeting room, and `/` is the sample studio.
 Tokens needed for write operations are written to `tokens.json` inside that data directory — keep them local.
+
+To seed an isolated English synthetic demo database for screenshots or local evaluation:
+
+```powershell
+node scripts/seed-campus-org-demo.mjs --db "$env:CAMPUS_DATA_ROOT\campus\office.sqlite3" --total 100 --locale en --brands "TechCircuit,TechCypress,TechBalsam"
+```
 
 Standalone sample studio (no backend): `node campus/frontend/serve.mjs` → `http://127.0.0.1:47960/`.
 
@@ -250,7 +264,7 @@ node desktop/tests/proxy-paste-e2e.mjs
 ## Demo vs. Real Data
 
 - **Synthetic demo:** 100 demo Muse members, demo brands, demo meeting rooms, the local preview cloud/proxy. Always
-  labeled `演示数据（合成）` / demo data in the UI.
+  labeled `Demo data (synthetic)` in the English entry and `演示数据（合成）` in the Chinese entry.
 - **Real:** your local Muse account records (UUID, alias, per-account node/browser settings) live only in your local
   app data directory and are never committed. Real Muse login/cookies stay in each account's Chromium partition on
   your machine.

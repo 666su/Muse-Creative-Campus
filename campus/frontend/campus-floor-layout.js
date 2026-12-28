@@ -7,6 +7,7 @@
 // the direct floor carries the coordination/manager room and direct departments.
 
 import { PUBLIC_ZONE, buildCampusFloors } from './campus-floors.js';
+import { campusPick, normalizeCampusLang } from './campus-i18n.js';
 
 const ALL_ZONE = 'all';
 const DIRECT_ZONE = 'direct';
@@ -38,9 +39,9 @@ function sortStaff(a, b) {
     || String(a.memberId ?? '').localeCompare(String(b.memberId ?? ''));
 }
 
-function floorSignFor(floor, rooms) {
+function floorSignFor(floor, rooms, lang = 'zh-CN') {
   const matter = floor.kind === 'public'
-    ? '人才市场 / 共享会议区 / 共享账号站'
+    ? campusPick(lang, '人才市场 / 共享会议区 / 共享账号站', 'Talent Market / Shared Meeting Area / Shared Account Station')
     : floor.subtitle || floor.name;
   return {
     kicker: floor.code,
@@ -54,12 +55,12 @@ function floorSignFor(floor, rooms) {
   };
 }
 
-function roomSignFor(room, floor) {
+function roomSignFor(room, floor, lang = 'zh-CN') {
   return {
     kicker: floor.code,
     title: room.name,
     subtitle: room.managerRoom?.vacant
-      ? (room.managerRoom.note || '未指定')
+      ? (room.managerRoom.note || campusPick(lang, '未指定', 'Not assigned'))
       : room.managerRoom?.displayName
         ? room.managerRoom.displayName
         : room.managerRoom?.subtitle || '',
@@ -73,8 +74,9 @@ function roomSignFor(room, floor) {
   };
 }
 
-export function buildCampusLayout(directory) {
-  const floors = buildCampusFloors(directory);
+export function buildCampusLayout(directory, { lang = 'zh-CN' } = {}) {
+  const locale = normalizeCampusLang(lang);
+  const floors = buildCampusFloors(directory, { lang: locale });
   const employees = Array.isArray(directory?.employees) ? directory.employees : [];
   const talentPool = Array.isArray(directory?.talentPool) ? directory.talentPool : [];
   const departments = Array.isArray(directory?.departments) ? directory.departments : [];
@@ -113,13 +115,13 @@ export function buildCampusLayout(directory) {
     talentRoomId: TALENT_ZONE,
     hasLobby: true,
   };
-  publicFloor.sign = floorSignFor(publicFloor, []);
+  publicFloor.sign = floorSignFor(publicFloor, [], locale);
   layoutFloors.push(publicFloor);
   floorById.set(publicFloor.id, publicFloor);
 
   const talentRoom = {
     id: TALENT_ZONE,
-    name: '人才市场',
+    name: campusPick(locale, '人才市场', 'Talent Market'),
     kind: 'talent',
     roomType: 'talent',
     floorId: publicFloor.id,
@@ -135,8 +137,8 @@ export function buildCampusLayout(directory) {
   };
   talentRoom.sign = {
     kicker: publicFloor.code,
-    title: '人才市场',
-    subtitle: `${talentPool.length} 位待聘（非在岗）`,
+    title: campusPick(locale, '人才市场', 'Talent Market'),
+    subtitle: campusPick(locale, `${talentPool.length} 位待聘（非在岗）`, `${talentPool.length} open candidates (not staffed)`),
     width: Math.min(talentWidth * 0.56, 18),
     height: 1.35,
     x: talentRoom.x,
@@ -235,7 +237,7 @@ export function buildCampusLayout(directory) {
     const managerRoomId = `manager:${floor.id}`;
     const managerRoom = {
       id: managerRoomId,
-      name: floor.managerRoom?.title || '管理室',
+      name: floor.managerRoom?.title || campusPick(locale, '管理室', 'Manager Office'),
       kind: 'manager',
       roomType: 'manager',
       floorId: layoutFloor.id,
@@ -252,7 +254,7 @@ export function buildCampusLayout(directory) {
       depth: MANAGER_DEPTH,
       carpetIndex: 5,
     };
-    managerRoom.sign = roomSignFor(managerRoom, layoutFloor);
+    managerRoom.sign = roomSignFor(managerRoom, layoutFloor, locale);
     layoutFloor.managerRoomId = managerRoomId;
     layoutFloor.roomIds.push(managerRoomId);
     layoutRooms.push(managerRoom);
@@ -264,7 +266,7 @@ export function buildCampusLayout(directory) {
       const x = cursorX + ROOM_WIDTH / 2;
       const room = {
         id: String(department.id),
-        name: String(department.name ?? '未命名部门'),
+        name: String(department.name ?? campusPick(locale, '未命名部门', 'Unnamed Department')),
         kind: department.companyId ? 'brand' : 'direct',
         roomType: 'department',
         floorId: layoutFloor.id,
@@ -280,7 +282,7 @@ export function buildCampusLayout(directory) {
         depth,
         carpetIndex: index % 6,
       };
-      room.sign = roomSignFor(room, layoutFloor);
+      room.sign = roomSignFor(room, layoutFloor, locale);
       layoutFloor.departmentRoomIds.push(room.id);
       layoutFloor.roomIds.push(room.id);
       layoutRooms.push(room);
@@ -318,7 +320,7 @@ export function buildCampusLayout(directory) {
         });
       });
     });
-    layoutFloor.sign = floorSignFor(layoutFloor, []);
+    layoutFloor.sign = floorSignFor(layoutFloor, [], locale);
   }
 
   // ---- Zones ---------------------------------------------------------------
@@ -327,14 +329,14 @@ export function buildCampusLayout(directory) {
   zones.set(ALL_ZONE, {
     key: ALL_ZONE,
     kind: 'all',
-    name: '全部员工总景',
+    name: campusPick(locale, '全部员工总景', 'All Staff Overview'),
     roomIds: layoutRooms.map(room => room.id),
     memberIds: allIds,
   });
   zones.set(PUBLIC_ZONE, {
     key: PUBLIC_ZONE,
     kind: 'public',
-    name: '公共层',
+    name: campusPick(locale, '公共层', 'Public Floor'),
     floorId: publicFloor.id,
     floorCode: publicFloor.code,
     roomIds: [TALENT_ZONE],
@@ -362,7 +364,7 @@ export function buildCampusLayout(directory) {
         key,
         kind: 'department',
         name: department.name,
-        companyName: department.companyId ? floor.companyName : '集团直属',
+        companyName: department.companyId ? floor.companyName : campusPick(locale, '集团直属', 'Group Direct'),
         companyId: department.companyId ?? null,
         floorId: floor.id,
         floorCode: floor.code,
@@ -378,7 +380,7 @@ export function buildCampusLayout(directory) {
   zones.set(DIRECT_ZONE, {
     key: DIRECT_ZONE,
     kind: 'direct',
-    name: '集团直属',
+    name: campusPick(locale, '集团直属', 'Group Direct'),
     floorId: directFloor?.id || 'floor:direct',
     floorCode: directFloor?.code || '',
     roomIds: directFloor ? directFloor.roomIds : [],
@@ -387,7 +389,7 @@ export function buildCampusLayout(directory) {
   zones.set(TALENT_ZONE, {
     key: TALENT_ZONE,
     kind: 'talent',
-    name: '人才市场',
+    name: campusPick(locale, '人才市场', 'Talent Market'),
     floorId: publicFloor.id,
     floorCode: publicFloor.code,
     roomIds: [TALENT_ZONE],
@@ -396,7 +398,7 @@ export function buildCampusLayout(directory) {
   zones.set(MEETING_ZONE, {
     key: MEETING_ZONE,
     kind: 'meeting',
-    name: '共享会议区',
+    name: campusPick(locale, '共享会议区', 'Shared Meeting Area'),
     floorId: publicFloor.id,
     floorCode: publicFloor.code,
     roomIds: [],

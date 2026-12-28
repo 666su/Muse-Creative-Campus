@@ -31,15 +31,28 @@ import {
   cloudStatusLabel,
   normalizeCloudAssistantState,
 } from './cloud-assistant-core.js';
+import {
+  applyCampusOverviewStaticI18n,
+  createCampusI18n,
+  resolveCampusLang,
+} from './campus-i18n.js';
 
 const $ = id => document.getElementById(id);
+const i18n = createCampusI18n(resolveCampusLang(location.search));
+const L = (zh, en) => i18n.isEnglish ? en : zh;
+applyCampusOverviewStaticI18n(i18n);
 const AUTO_REFRESH_MS = 20000;
 const CHAT_POLL_MS = 2000;
 const CHAT_POLL_MAX = 20;
 const PANEL_PREFS_KEY = 'mcc.campusOverview.panels.v1';
 const jobStateLabels = {
-  queued: '排队中', leased: '已接单', running: '执行中', uncertain: '待核实',
-  succeeded: '已完成', failed: '失败', cancelled: '已取消',
+  queued: L('排队中', 'Queued'),
+  leased: L('已接单', 'Assigned'),
+  running: L('执行中', 'Running'),
+  uncertain: L('待核实', 'Needs verification'),
+  succeeded: L('已完成', 'Completed'),
+  failed: L('失败', 'Failed'),
+  cancelled: L('已取消', 'Cancelled'),
 };
 const jobStateTones = {
   queued: 'offline', leased: 'busy', running: 'busy', uncertain: 'uncertain',
@@ -117,7 +130,7 @@ function newRequestId() {
 function formatTime(ms) {
   if (!Number.isFinite(ms)) return '—';
   try {
-    return new Date(ms).toLocaleString('zh-CN', {
+    return new Date(ms).toLocaleString(i18n.isEnglish ? 'en-US' : 'zh-CN', {
       month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
     });
   } catch {
@@ -156,7 +169,7 @@ function evidenceTime() {
 
 function renderBanner() {
   if (state.error) {
-    setBanner(`总景加载失败：${state.error.message || state.error}`, 'error');
+    setBanner(L(`总景加载失败：${state.error.message || state.error}`, `Overview failed to load: ${state.error.message || state.error}`), 'error');
     return;
   }
   if (!state.directory) {
@@ -165,13 +178,28 @@ function renderBanner() {
   }
   const { dataKind, connectors } = sourceInfo();
   const t = state.directory.totals;
-  const evidence = `状态来源：组织目录 status/available 与任务状态（目录生成 ${formatTime(evidenceTime())}）。3D 人物动作仅作展示，不代表实时工作。`;
+  const evidence = L(
+    `状态来源：组织目录 status/available 与任务状态（目录生成 ${formatTime(evidenceTime())}）。3D 人物动作仅作展示，不代表实时工作。`,
+    `Status source: organization directory status/available and task state (directory generated ${formatTime(evidenceTime())}). 3D character animations are illustrative and do not represent live work.`,
+  );
   const base = dataKind === 'demo'
-    ? `本地演示数据：${t.members} 位成员均为合成 Muse，不代表真实账号。在岗 ${t.employees} 人；人才市场 ${t.talentPool} 位（应聘中，不按在岗员工计）。${evidence} 本页只读取最小组织投影、分页目录与最小任务摘要。`
+    ? L(
+      `本地演示数据：${t.members} 位成员均为合成 Muse，不代表真实账号。在岗 ${t.employees} 人；人才市场 ${t.talentPool} 位（应聘中，不按在岗员工计）。${evidence} 本页只读取最小组织投影、分页目录与最小任务摘要。`,
+      `Local demo data: all ${t.members} members are synthetic Muse members and do not represent real accounts. Staffed: ${t.employees}; Talent Market: ${t.talentPool} (applying, not counted as staffed). ${evidence} This page reads only the minimal organization projection, paginated directories and minimal task summaries.`,
+    )
     : dataKind === 'real'
-      ? `真实来源声明（CAMPUS_ORG_SOURCE=real）。当前在线 Muse 连接器 ${connectors} 位；全部离线仍按真实来源显示。在岗 ${t.employees} 人；人才市场 ${t.talentPool} 位（应聘中，不按在岗员工计）。${evidence}`
-      : `未声明数据来源：当前是本地隔离链路，可能是合成/演示数据。在岗 ${t.employees} 人；人才市场 ${t.talentPool} 位（应聘中，不按在岗员工计）。${evidence}`;
-  const extra = [state.notice, state.avatarError ? '部分高细节角色模型加载失败；轻量标记与导航仍可用。' : ''].filter(Boolean).join(' ');
+      ? L(
+        `真实来源声明（CAMPUS_ORG_SOURCE=real）。当前在线 Muse 连接器 ${connectors} 位；全部离线仍按真实来源显示。在岗 ${t.employees} 人；人才市场 ${t.talentPool} 位（应聘中，不按在岗员工计）。${evidence}`,
+        `Real-source declaration (CAMPUS_ORG_SOURCE=real). Online Muse connectors: ${connectors}; when all are offline, the real source is still shown. Staffed: ${t.employees}; Talent Market: ${t.talentPool} (applying, not counted as staffed). ${evidence}`,
+      )
+      : L(
+        `未声明数据来源：当前是本地隔离链路，可能是合成/演示数据。在岗 ${t.employees} 人；人才市场 ${t.talentPool} 位（应聘中，不按在岗员工计）。${evidence}`,
+        `Data source not declared: this is a local isolated chain and may be synthetic / demo data. Staffed: ${t.employees}; Talent Market: ${t.talentPool} (applying, not counted as staffed). ${evidence}`,
+      );
+  const extra = [
+    state.notice,
+    state.avatarError ? L('部分高细节角色模型加载失败；轻量标记与导航仍可用。', 'Some high-detail character models failed to load; lightweight markers and navigation still work.') : '',
+  ].filter(Boolean).join(' ');
   const kind = state.noticeKind === 'error' ? 'error' : state.noticeKind === 'warning' ? 'warning' : dataKind === 'demo' ? 'demo' : 'info';
   setBanner(extra ? `${base} ${extra}` : base, kind);
 }
@@ -181,31 +209,34 @@ function renderSource() {
   const subtitle = $('ov-subtitle');
   if (state.error) {
     badge.className = 'ov-badge is-unconfigured';
-    badge.textContent = '加载失败';
-    subtitle.textContent = '组织目录未加载';
+    badge.textContent = L('加载失败', 'Load failed');
+    subtitle.textContent = L('组织目录未加载', 'Organization directory not loaded');
     renderBanner();
     return;
   }
   if (!state.directory) {
     badge.className = 'ov-badge';
-    badge.textContent = '连接中';
-    subtitle.textContent = '正在读取全部成员与区域…';
+    badge.textContent = L('连接中', 'Connecting');
+    subtitle.textContent = L('正在读取全部成员与区域…', 'Loading all members and zones…');
     renderBanner();
     return;
   }
   const { dataKind } = sourceInfo();
   badge.className = 'ov-badge is-' + dataKind;
-  badge.textContent = dataKind === 'demo' ? '演示数据（合成）'
-    : dataKind === 'real' ? '真实来源声明' : '未声明来源';
+  badge.textContent = dataKind === 'demo' ? L('演示数据（合成）', 'Demo data (synthetic)')
+    : dataKind === 'real' ? L('真实来源声明', 'Real-source declaration') : L('未声明来源', 'Undeclared source');
   const t = state.directory.totals;
-  subtitle.textContent = `${t.members} 位成员 · 在岗 ${t.employees} 人 · 人才市场 ${t.talentPool} 位（应聘中） · ${t.companies} 品牌 · ${t.departments} 部门 · ${state.directory.pages.total} 页目录`;
+  subtitle.textContent = L(
+    `${t.members} 位成员 · 在岗 ${t.employees} 人 · 人才市场 ${t.talentPool} 位（应聘中） · ${t.companies} 品牌 · ${t.departments} 部门 · ${state.directory.pages.total} 页目录`,
+    `${t.members} members · ${t.employees} staffed · ${t.talentPool} in Talent Market (applying) · ${t.companies} companies · ${t.departments} departments · ${state.directory.pages.total} directory pages`,
+  );
   renderBanner();
 }
 
 function updateAutoRefreshButton() {
   const button = $('ov-auto-toggle');
   if (!button) return;
-  button.textContent = state.autoRefresh ? '暂停自动刷新' : '恢复自动刷新';
+  button.textContent = state.autoRefresh ? L('暂停自动刷新', 'Pause auto-refresh') : L('恢复自动刷新', 'Resume auto-refresh');
   button.setAttribute('aria-pressed', String(state.autoRefresh));
 }
 
@@ -213,19 +244,19 @@ function renderUpdated() {
   const el = $('ov-updated');
   if (!el) return;
   if (!state.directory) {
-    el.textContent = state.error ? '数据未加载' : '';
+    el.textContent = state.error ? L('数据未加载', 'Data not loaded') : '';
     return;
   }
   const parts = [];
-  parts.push(`目录生成 ${formatTime(evidenceTime())}`);
-  if (state.lastRefreshAt) parts.push(`本页刷新 ${formatTime(state.lastRefreshAt)}`);
+  parts.push(L(`目录生成 ${formatTime(evidenceTime())}`, `Directory generated ${formatTime(evidenceTime())}`));
+  if (state.lastRefreshAt) parts.push(L(`本页刷新 ${formatTime(state.lastRefreshAt)}`, `Page refreshed ${formatTime(state.lastRefreshAt)}`));
   if (state.autoRefresh) {
-    parts.push(`自动刷新 ${AUTO_REFRESH_MS / 1000}s`);
-    if (state.nextRefreshAt) parts.push(`下次 ${formatTime(state.nextRefreshAt)}`);
+    parts.push(L(`自动刷新 ${AUTO_REFRESH_MS / 1000}s`, `Auto-refresh ${AUTO_REFRESH_MS / 1000}s`));
+    if (state.nextRefreshAt) parts.push(L(`下次 ${formatTime(state.nextRefreshAt)}`, `Next ${formatTime(state.nextRefreshAt)}`));
   } else {
-    parts.push('自动刷新已停止（无后台轮询）');
+    parts.push(L('自动刷新已停止（无后台轮询）', 'Auto-refresh stopped (no background polling)'));
   }
-  if (state.lastRefreshError) parts.push(`刷新失败：${state.lastRefreshError}`);
+  if (state.lastRefreshError) parts.push(L(`刷新失败：${state.lastRefreshError}`, `Refresh failed: ${state.lastRefreshError}`));
   el.textContent = parts.join(' · ');
 }
 
@@ -235,14 +266,23 @@ function setLoadingProgress(progress) {
   const pct = expected > 0 ? Math.min(100, Math.round(loaded / expected * 100)) : 0;
   $('loading-bar').style.width = pct + '%';
   if (progress.phase === 'overview') {
-    $('loading-text').textContent = '读取组织总览…';
-    $('loading-detail').textContent = '组织总览只返回计数与部门摘要，随后逐页读取成员目录。';
+    $('loading-text').textContent = L('读取组织总览…', 'Reading organization overview…');
+    $('loading-detail').textContent = L(
+      '组织总览只返回计数与部门摘要，随后逐页读取成员目录。',
+      'The organization overview returns only counts and department summaries; member directories are then read page by page.',
+    );
   } else if (progress.phase === 'done') {
-    $('loading-text').textContent = '目录读取完成';
-    $('loading-detail').textContent = `已读取 ${loaded} / ${expected} 位成员 · 共 ${progress.pages} 页目录`;
+    $('loading-text').textContent = L('目录读取完成', 'Directory loading complete');
+    $('loading-detail').textContent = L(
+      `已读取 ${loaded} / ${expected} 位成员 · 共 ${progress.pages} 页目录`,
+      `Read ${loaded} / ${expected} members · ${progress.pages} directory pages total`,
+    );
   } else {
-    $('loading-text').textContent = `加载 ${progress.label}…`;
-    $('loading-detail').textContent = `已读取 ${loaded} / ${expected} 位成员 · 已请求 ${progress.pages} 页目录`;
+    $('loading-text').textContent = L(`加载 ${progress.label}…`, `Loading ${progress.label}…`);
+    $('loading-detail').textContent = L(
+      `已读取 ${loaded} / ${expected} 位成员 · 已请求 ${progress.pages} 页目录`,
+      `Read ${loaded} / ${expected} members · requested ${progress.pages} directory pages`,
+    );
   }
 }
 
@@ -266,12 +306,12 @@ async function api(path, { method = 'GET', headers = {}, body, signal = null, ti
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { /* reported below */ }
   if (!response.ok) {
-    const error = new Error(data?.message || data?.error || `请求失败 HTTP ${response.status}`);
+    const error = new Error(data?.message || data?.error || L(`请求失败 HTTP ${response.status}`, `Request failed HTTP ${response.status}`));
     error.status = response.status;
     error.data = data;
     throw error;
   }
-  if (!data || typeof data !== 'object') throw new Error(`接口返回空或非 JSON 响应（HTTP ${response.status}）`);
+  if (!data || typeof data !== 'object') throw new Error(L(`接口返回空或非 JSON 响应（HTTP ${response.status}）`, `API returned an empty or non-JSON response (HTTP ${response.status})`));
   return data;
 }
 
@@ -285,16 +325,17 @@ function companyForMember(member) {
 }
 
 function roleLabelFor(member) {
-  if (member.inTalentPool) return '待聘（未分配，无经理权限）';
+  if (member.inTalentPool) return L('待聘（未分配，无经理权限）', 'Open Candidate (unassigned, no manager permissions)');
   const company = companyForMember(member);
   return orgMemberRoleLabel(member, {
     departmentId: member.departmentId ?? null,
     companyManagerId: company?.manager?.memberId ?? null,
+    lang: i18n.lang,
   });
 }
 
 function statusInfoFor(member) {
-  return memberStatusInfo(member);
+  return memberStatusInfo(member, i18n.lang);
 }
 
 function statusLabelFor(member) {
@@ -302,20 +343,20 @@ function statusLabelFor(member) {
 }
 
 function affiliationFor(member) {
-  if (member.inTalentPool) return '人才市场（应聘中 / 待聘）';
-  if (member.companyId) return `${member.companyName || companyForMember(member)?.name || '品牌公司'} / ${member.departmentName || '—'}`;
-  return `集团直属 / ${member.departmentName || '—'}`;
+  if (member.inTalentPool) return L('人才市场（应聘中 / 待聘）', 'Talent Market (applying / open candidate)');
+  if (member.companyId) return `${member.companyName || companyForMember(member)?.name || L('品牌公司', 'Company')} / ${member.departmentName || '—'}`;
+  return `${L('集团直属', 'Group Direct')} / ${member.departmentName || '—'}`;
 }
 
 function memberMeta(person) {
-  if (person.inTalentPool) return '待聘 · 应聘中 · 非在岗';
+  if (person.inTalentPool) return L('待聘 · 应聘中 · 非在岗', 'Open Candidate · applying · not staffed');
   return `${roleLabelFor(person)} · ${statusInfoFor(person).label}`;
 }
 
 function memberContext(person) {
-  if (person.inTalentPool) return '人才市场 · 应聘中（非在岗）';
-  if (person.companyId) return `${person.companyName || '品牌公司'} / ${person.departmentName || '—'}`;
-  return `集团直属 / ${person.departmentName || '—'}`;
+  if (person.inTalentPool) return L('人才市场 · 应聘中（非在岗）', 'Talent Market · applying (not staffed)');
+  if (person.companyId) return `${person.companyName || L('品牌公司', 'Company')} / ${person.departmentName || '—'}`;
+  return `${L('集团直属', 'Group Direct')} / ${person.departmentName || '—'}`;
 }
 
 function activeZone() {
@@ -338,6 +379,7 @@ function updateUrl({ replace = false } = {}) {
     zone: state.zoneKey,
     memberKey: selected?.officeKey || null,
     panel: selected ? state.panelView : 'summary',
+    lang: i18n.lang,
   });
   const target = urlWithEmbedHash(url);
   if (location.pathname + location.search + String(location.hash || '') === target) return;
@@ -388,13 +430,15 @@ function applySidePanelsDom() {
   if (detailPane) detailPane.hidden = !detailOpen;
   if (navBtn) {
     navBtn.setAttribute('aria-expanded', String(navOpen));
-    navBtn.textContent = navOpen ? '隐藏导航' : '显示导航';
-    navBtn.title = navOpen ? '隐藏总景导航' : '显示总景导航';
+    navBtn.textContent = navOpen ? L('隐藏导航', 'Hide navigation') : L('显示导航', 'Show navigation');
+    navBtn.title = navOpen ? L('隐藏总景导航', 'Hide overview navigation') : L('显示总景导航', 'Show overview navigation');
   }
   if (detailBtn) {
     detailBtn.setAttribute('aria-expanded', String(detailOpen));
-    detailBtn.textContent = detailOpen ? '隐藏成员面板' : '显示成员面板';
-    detailBtn.title = detailOpen ? '隐藏成员操作面板与当前分区名单' : '显示成员操作面板与当前分区名单';
+    detailBtn.textContent = detailOpen ? L('隐藏成员面板', 'Hide member panel') : L('显示成员面板', 'Show member panel');
+    detailBtn.title = detailOpen
+      ? L('隐藏成员操作面板与当前分区名单', 'Hide member operations panel and current zone roster')
+      : L('显示成员操作面板与当前分区名单', 'Show member operations panel and current zone roster');
   }
 }
 
@@ -446,7 +490,9 @@ function renderFinderResults() {
   if (!resultsEl) return;
   if (!state.directory) {
     resultsEl.innerHTML = '';
-    if (note) note.textContent = state.error ? '目录未加载，暂时无法查找成员。' : '正在加载组织目录…';
+    if (note) note.textContent = state.error
+      ? L('目录未加载，暂时无法查找成员。', 'Directory not loaded; member search is unavailable right now.')
+      : L('正在加载组织目录…', 'Loading organization directory…');
     if (input) input.setAttribute('aria-expanded', String(state.finder.open));
     return;
   }
@@ -463,8 +509,11 @@ function renderFinderResults() {
   }).join('');
   if (note) {
     note.textContent = total
-      ? `共 ${total} 位匹配${total > items.length ? `，显示前 ${items.length} 位，请继续输入缩小范围` : ''} · 回车打开成员面板，再点「进入 3D 工作室」`
-      : '没有匹配的成员（仅在已加载目录内按姓名/显示名称过滤，包含待聘）';
+      ? L(
+        `共 ${total} 位匹配${total > items.length ? `，显示前 ${items.length} 位，请继续输入缩小范围` : ''} · 回车打开成员面板，再点「进入 3D 工作室」`,
+        `${total} matches${total > items.length ? `; showing the first ${items.length}, keep typing to narrow` : ''} · Press Enter to open the member panel, then choose Enter 3D Studio`,
+      )
+      : L('没有匹配的成员（仅在已加载目录内按姓名/显示名称过滤，包含待聘）', 'No matching members (filters only the loaded directory by name / display name, including open candidates)');
   }
   if (input) {
     input.setAttribute('aria-expanded', String(state.finder.open));
@@ -544,22 +593,27 @@ function operatorToken() {
 
 function operatorStateText() {
   const op = state.operator;
-  if (op.checking) return '正在验证…';
+  if (op.checking) return L('正在验证…', 'Verifying…');
   if (op.error) return op.error;
   if (op.verified) {
-    if (op.legacy) return '旧版后端未提供身份接口；提交时由服务端校验凭证';
-    return '已验证：' + operatorLabel(op.identity);
+    if (op.legacy) return L('旧版后端未提供身份接口；提交时由服务端校验凭证', 'Older backend has no identity endpoint; the server verifies the credential on submit');
+    return L('已验证：' + operatorLabel(op.identity), 'Verified: ' + operatorLabel(op.identity));
   }
-  return op.token.trim() ? '未验证（点击验证或在提交时验证）' : '未填写凭证';
+  return op.token.trim()
+    ? L('未验证（点击验证或在提交时验证）', 'Not verified (click Verify or verify on submit)')
+    : L('未填写凭证', 'No credential entered');
 }
 
 function operatorLabel(identity) {
-  if (!identity) return '未知';
-  if (identity.kind === 'owner') return '园区所有者（owner，可跨部门派活）';
-  const role = identity.role === 'manager' ? '经理/负责人' : '普通成员';
-  const company = identity.isCompanyManager ? ' · 公司经理' : '';
-  const managed = (identity.managedDepartments || []).map(d => d.name).join('、');
-  return `${identity.displayName || '成员'} · ${role}${company} · 可管理部门：${managed || '无'}${identity.inTalentPool ? ' · 待聘' : ''}`;
+  if (!identity) return L('未知', 'Unknown');
+  if (identity.kind === 'owner') return L('园区所有者（owner，可跨部门派活）', 'Campus Owner (owner, can dispatch across departments)');
+  const role = identity.role === 'manager' ? L('经理/负责人', 'Manager / Lead') : L('普通成员', 'Member');
+  const company = identity.isCompanyManager ? L(' · 公司经理', ' · Company Manager') : '';
+  const managed = (identity.managedDepartments || []).map(d => d.name).join(L('、', ', '));
+  return L(
+    `${identity.displayName || '成员'} · ${role}${company} · 可管理部门：${managed || '无'}${identity.inTalentPool ? ' · 待聘' : ''}`,
+    `${identity.displayName || 'Member'} · ${role}${company} · Managed departments: ${managed || 'none'}${identity.inTalentPool ? ' · Open Candidate' : ''}`,
+  );
 }
 
 function operatorScopeNote(person) {
@@ -568,7 +622,10 @@ function operatorScopeNote(person) {
   const dept = person.effectiveDepartmentId || person.departmentId || null;
   const managed = (identity.managedDepartments || []).some(item => item.id === dept);
   if (!identity.canDispatch || !managed) {
-    return '当前操作者不在该成员当前部门的管理范围内；提交将由服务端拒绝，且不会创建任务。';
+    return L(
+      '当前操作者不在该成员当前部门的管理范围内；提交将由服务端拒绝，且不会创建任务。',
+      'The current operator does not manage this member\'s current department; the server will reject the submission and no task will be created.',
+    );
   }
   return '';
 }
@@ -586,7 +643,10 @@ async function verifyOperator({ silent = false } = {}) {
     state.operator.verified = false;
     state.operator.legacy = false;
     state.operator.identity = null;
-    state.operator.error = '请先填写操作者凭证（经理/负责人 Worker Token；owner 可填本地管理员令牌）';
+    state.operator.error = L(
+      '请先填写操作者凭证（经理/负责人 Worker Token；owner 可填本地管理员令牌）',
+      'Enter an operator credential first (manager / lead Worker Token; owner may use the local admin token)',
+    );
     if (!silent) renderSelected();
     return false;
   }
@@ -601,7 +661,7 @@ async function verifyOperator({ silent = false } = {}) {
     state.operator.legacy = false;
     state.operator.identity = identity;
     state.operator.error = '';
-    if (!silent) setNotice('操作者凭证已通过同源园区后端验证。', '');
+    if (!silent) setNotice(L('操作者凭证已通过同源园区后端验证。', 'Operator credential verified by the same-origin campus backend.'), '');
     if (state.selectedId) {
       void refreshTaskSummary(state.selectedId, { silent: true });
       if (state.panelView === 'chat') void refreshChatStatus(state.selectedId, { silent: true });
@@ -617,15 +677,15 @@ async function verifyOperator({ silent = false } = {}) {
       state.operator.legacy = true;
       state.operator.identity = null;
       state.operator.error = '';
-      if (!silent) setNotice('当前后端未提供身份校验接口；提交时由服务端校验凭证。', 'warning');
+      if (!silent) setNotice(L('当前后端未提供身份校验接口；提交时由服务端校验凭证。', 'This backend has no identity endpoint; the server verifies the credential on submit.'), 'warning');
       return true;
     }
     state.operator.verified = false;
     state.operator.legacy = false;
     state.operator.identity = null;
-    state.operator.error = error.status === 401 ? '凭证未通过验证（401）'
-      : error.status === 403 ? '该凭证没有组织操作权限（403）'
-        : `验证失败：${error.message || error}`;
+    state.operator.error = error.status === 401 ? L('凭证未通过验证（401）', 'Credential failed verification (401)')
+      : error.status === 403 ? L('该凭证没有组织操作权限（403）', 'This credential has no organization operation permission (403)')
+        : L(`验证失败：${error.message || error}`, `Verification failed: ${error.message || error}`);
     return false;
   } finally {
     state.operator.checking = false;
@@ -644,26 +704,33 @@ function renderNav() {
   const summary = $('ov-nav-summary');
   const nav = $('ov-nav');
   if (!state.directory || !state.layout) {
-    summary.textContent = state.error ? '目录未加载' : '加载中…';
-    nav.innerHTML = state.error ? '<p class="ov-empty">组织目录不可用，未显示任何成员。</p>' : '';
+    summary.textContent = state.error ? L('目录未加载', 'Directory not loaded') : L('加载中…', 'Loading…');
+    nav.innerHTML = state.error ? `<p class="ov-empty">${L('组织目录不可用，未显示任何成员。', 'Organization directory unavailable; no members are shown.')}</p>` : '';
     renderFloorNav();
     return;
   }
   const t = state.directory.totals;
-  summary.innerHTML = `<strong>${t.members}</strong> 位成员 · 在岗 <strong>${t.employees}</strong> 人<br>
+  summary.innerHTML = L(
+    `<strong>${t.members}</strong> 位成员 · 在岗 <strong>${t.employees}</strong> 人<br>
     <span class="talent-count">${t.talentPool} 位应聘中（非在岗）</span><br>
-    ${t.companies} 品牌 · ${t.departments} 部门 · ${state.layout.floors?.length || 0} 层 · ${state.directory.pages.total} 页目录`;
+    ${t.companies} 品牌 · ${t.departments} 部门 · ${state.layout.floors?.length || 0} 层 · ${state.directory.pages.total} 页目录`,
+    `<strong>${t.members}</strong> members · <strong>${t.employees}</strong> staffed<br>
+    <span class="talent-count">${t.talentPool} applying (not staffed)</span><br>
+    ${t.companies} companies · ${t.departments} departments · ${state.layout.floors?.length || 0} floors · ${state.directory.pages.total} directory pages`,
+  );
   const zoneCount = key => state.layout.zones.get(key)?.memberIds.length ?? 0;
   const button = (key, label, { sub = false, talent = false, meeting = false } = {}) => {
     const active = state.zoneKey === key;
     const classes = ['ov-nav-btn', sub ? 'is-sub' : '', talent ? 'is-talent' : '', meeting ? 'is-meeting' : '', active ? 'is-active' : ''].filter(Boolean).join(' ');
-    const count = meeting ? '导航' : `${zoneCount(key)} 人`;
+    const count = meeting ? L('导航', 'Open') : L(`${zoneCount(key)} 人`, `${zoneCount(key)} members`);
     return `<button type="button" class="${classes}" data-zone="${esc(key)}" aria-pressed="${active}">
       <span class="nav-label">${esc(label)}</span><span class="nav-count">${esc(count)}</span></button>`;
   };
   const floorButton = floor => {
     const active = state.zoneKey === floor.zoneKey;
-    const count = floor.kind === 'public' ? `${floor.memberCount} 位待聘` : `${floor.memberCount} 人`;
+    const count = floor.kind === 'public'
+      ? L(`${floor.memberCount} 位待聘`, `${floor.memberCount} open candidates`)
+      : L(`${floor.memberCount} 人`, `${floor.memberCount} members`);
     return `<button type="button" class="ov-nav-btn ov-floor-row-btn${active ? ' is-active' : ''}" data-zone="${esc(floor.zoneKey)}" data-floor-id="${esc(floor.id)}" aria-pressed="${active}">
       <span class="nav-label">${esc(floor.code)} · ${esc(floor.name)}</span><span class="nav-count">${esc(count)}</span></button>`;
   };
@@ -675,18 +742,18 @@ function renderNav() {
     if (floor.kind === 'public') {
       parts.push(`<p class="ov-nav-floor-note">${esc(floor.subtitle || '')}</p>`);
       parts.push('<div class="ov-nav-floor-sub">');
-      parts.push(button(TALENT_ZONE, '人才市场（待聘）', { sub: true, talent: true }));
-      parts.push(button(MEETING_ZONE, '共享会议区', { sub: true, meeting: true }));
+      parts.push(button(TALENT_ZONE, L('人才市场（待聘）', 'Talent Market (open candidates)'), { sub: true, talent: true }));
+      parts.push(button(MEETING_ZONE, L('共享会议区', 'Shared Meeting Area'), { sub: true, meeting: true }));
       parts.push('</div>');
-      parts.push('<a class="ov-nav-floor-link" href="/campus-account-station.html">共享账号站入口 →</a>');
+      parts.push(`<a class="ov-nav-floor-link" href="/campus-account-station.html">${L('共享账号站入口 →', 'Shared Account Station entrance →')}</a>`);
     } else {
       const manager = floor.managerRoom;
       if (!manager || manager.vacant) {
-        parts.push(`<p class="ov-nav-manager is-vacant">${esc(manager?.title || '经理室')} · ${esc(manager?.note || '未指定（空置）')}</p>`);
+        parts.push(`<p class="ov-nav-manager is-vacant">${esc(manager?.title || L('经理室', 'Manager Office'))} · ${esc(manager?.note || L('未指定（空置）', 'Not assigned (vacant)'))}</p>`);
       } else if (manager.kind === 'direct_coordination') {
-        parts.push(`<div class="ov-nav-manager"><span>${esc(manager.title)} · ${esc(manager.subtitle || '现有部门负责人入口')}</span>${(manager.links || []).map(link => `<a href="${esc(managerStudioHref(floor, link))}" data-manager-office="${esc(link.officeKey)}">${esc(link.displayName)}${link.departmentName ? `（${esc(link.departmentName)}）` : ''} · 个人办公室 →</a>`).join('')}</div>`);
+        parts.push(`<div class="ov-nav-manager"><span>${esc(manager.title)} · ${esc(manager.subtitle || L('现有部门负责人入口', 'Entrances for existing department leads'))}</span>${(manager.links || []).map(link => `<a href="${esc(managerStudioHref(floor, link))}" data-manager-office="${esc(link.officeKey)}">${esc(link.displayName)}${link.departmentName ? L(`（${esc(link.departmentName)}）`, ` (${esc(link.departmentName)})`) : ''} · ${L('个人办公室 →', 'Personal office →')}</a>`).join('')}</div>`);
       } else {
-        parts.push(`<div class="ov-nav-manager"><span>${esc(manager.title)}</span><a href="${esc(managerStudioHref(floor, manager))}" data-manager-office="${esc(manager.officeKey)}">${esc(manager.displayName)} · 个人办公室 →</a></div>`);
+        parts.push(`<div class="ov-nav-manager"><span>${esc(manager.title)}</span><a href="${esc(managerStudioHref(floor, manager))}" data-manager-office="${esc(manager.officeKey)}">${esc(manager.displayName)} · ${L('个人办公室 →', 'Personal office →')}</a></div>`);
       }
       parts.push('<div class="ov-nav-floor-sub">');
       for (const department of floor.departments || []) {
@@ -710,11 +777,13 @@ function renderFloorNav() {
   }
   const activeFloor = floorForZone(state.layout, state.zoneKey);
   const parts = [
-    `<button type="button" class="ov-floor-btn${state.zoneKey === ALL_ZONE ? ' is-active' : ''}" data-zone="${ALL_ZONE}" aria-pressed="${state.zoneKey === ALL_ZONE}"><strong>总景</strong><span>全部 ${state.layout.floors.length} 层</span></button>`,
+    `<button type="button" class="ov-floor-btn${state.zoneKey === ALL_ZONE ? ' is-active' : ''}" data-zone="${ALL_ZONE}" aria-pressed="${state.zoneKey === ALL_ZONE}"><strong>${L('总景', 'Overview')}</strong><span>${L(`全部 ${state.layout.floors.length} 层`, `All ${state.layout.floors.length} floors`)}</span></button>`,
   ];
   for (const floor of state.layout.floors) {
     const active = Boolean(activeFloor && activeFloor.id === floor.id);
-    const count = floor.kind === 'public' ? `${floor.memberCount} 位待聘` : `${floor.memberCount} 人`;
+    const count = floor.kind === 'public'
+      ? L(`${floor.memberCount} 位待聘`, `${floor.memberCount} open candidates`)
+      : L(`${floor.memberCount} 人`, `${floor.memberCount} members`);
     parts.push(`<button type="button" class="ov-floor-btn${active ? ' is-active' : ''}" data-zone="${esc(floor.zoneKey)}" data-floor-id="${esc(floor.id)}" aria-pressed="${active}" title="${esc(floor.subtitle || floor.name)}"><strong>${esc(floor.code)}</strong><span>${esc(floor.name)}</span><em>${esc(count)}</em></button>`);
   }
   el.innerHTML = parts.join('');
@@ -732,7 +801,7 @@ function renderRoster() {
   const note = $('ov-roster-note');
   const roster = $('ov-roster');
   if (!state.directory || !state.layout) {
-    title.textContent = '当前分区成员';
+    title.textContent = L('当前分区成员', 'Current Zone Members');
     count.textContent = '';
     note.textContent = '';
     roster.innerHTML = '';
@@ -744,34 +813,55 @@ function renderRoster() {
   const floor = floorForZone(state.layout, state.zoneKey);
   title.textContent = floor ? `${floor.code} · ${zone.name}` : zone.name;
   count.textContent = zone.kind === 'public'
-    ? `${floor?.memberCount ?? 0} 位待聘`
+    ? L(`${floor?.memberCount ?? 0} 位待聘`, `${floor?.memberCount ?? 0} open candidates`)
     : zone.kind === 'talent'
-      ? `${members.length} 位应聘中`
+      ? L(`${members.length} 位应聘中`, `${members.length} applying`)
       : zone.kind === 'meeting'
-        ? '入口'
-        : `${members.length} 人`;
+        ? L('入口', 'Open')
+        : L(`${members.length} 人`, `${members.length} members`);
   if (zone.kind === 'all') {
-    note.textContent = `全部 ${members.length} 位成员：在岗 ${state.directory.totals.employees} 人，人才市场 ${state.directory.totals.talentPool} 位（应聘中，不按在岗员工计）。点击成员打开操作面板。`;
+    note.textContent = L(
+      `全部 ${members.length} 位成员：在岗 ${state.directory.totals.employees} 人，人才市场 ${state.directory.totals.talentPool} 位（应聘中，不按在岗员工计）。点击成员打开操作面板。`,
+      `All ${members.length} members: ${state.directory.totals.employees} staffed, ${state.directory.totals.talentPool} in the Talent Market (applying, not counted as staffed). Click a member to open the operations panel.`,
+    );
   } else if (zone.kind === 'public') {
-    note.textContent = '1F 公共层：人才市场（待聘，非在岗）、共享会议区（shared-a / shared-b）与共享账号站入口；点击楼层导航进入品牌层或集团直属层。';
+    note.textContent = L(
+      '1F 公共层：人才市场（待聘，非在岗）、共享会议区（shared-a / shared-b）与共享账号站入口；点击楼层导航进入品牌层或集团直属层。',
+      '1F Public Floor: Talent Market (open candidates, not staffed), Shared Meeting Area (shared-a / shared-b) and the Shared Account Station entrance; use floor navigation to enter a brand floor or the Group Direct Floor.',
+    );
   } else if (zone.kind === 'company') {
-    note.textContent = `${floor?.code || ''} 品牌公司层 · ${floor?.departments?.length ?? 0} 个部门 + 经理室 · ${members.length} 人。当前近景只突出本层成员与工位。`;
+    note.textContent = L(
+      `${floor?.code || ''} 品牌公司层 · ${floor?.departments?.length ?? 0} 个部门 + 经理室 · ${members.length} 人。当前近景只突出本层成员与工位。`,
+      `${floor?.code || ''} company floor · ${floor?.departments?.length ?? 0} departments + manager office · ${members.length} members. This close-up highlights only this floor's members and workstations.`,
+    );
   } else if (zone.kind === 'department') {
-    note.textContent = `${floor?.code || ''} ${zone.companyName || '集团直属'} / ${zone.name} · 当前部门 ${members.length} 人。当前近景只突出本部门成员与工位。`;
+    note.textContent = L(
+      `${floor?.code || ''} ${zone.companyName || '集团直属'} / ${zone.name} · 当前部门 ${members.length} 人。当前近景只突出本部门成员与工位。`,
+      `${floor?.code || ''} ${zone.companyName || 'Group Direct'} / ${zone.name} · ${members.length} members in this department. This close-up highlights only this department's members and workstations.`,
+    );
   } else if (zone.kind === 'direct') {
-    note.textContent = `${floor?.code || ''} 集团直属层 · ${floor?.departments?.length ?? 0} 个部门 + 统筹办公室 · ${members.length} 人。当前近景只突出本层成员与工位。`;
+    note.textContent = L(
+      `${floor?.code || ''} 集团直属层 · ${floor?.departments?.length ?? 0} 个部门 + 统筹办公室 · ${members.length} 人。当前近景只突出本层成员与工位。`,
+      `${floor?.code || ''} Group Direct Floor · ${floor?.departments?.length ?? 0} departments + coordination office · ${members.length} members. This close-up highlights only this floor's members and workstations.`,
+    );
   } else if (zone.kind === 'talent') {
-    note.textContent = '应聘中 · 非在岗 · 未分配部门；不参与普通派单、借调或会议，也不具备经理权限。';
+    note.textContent = L(
+      '应聘中 · 非在岗 · 未分配部门；不参与普通派单、借调或会议，也不具备经理权限。',
+      'Applying · not staffed · no department assigned; not included in regular dispatch, secondment or meetings, and has no manager permissions.',
+    );
   } else if (zone.kind === 'meeting') {
-    note.textContent = `共享会议区导航；当前进行中会议 ${Number(state.directory.overview?.totals?.activeMeetings) || 0} 场（按组织总览计数）。`;
+    note.textContent = L(
+      `共享会议区导航；当前进行中会议 ${Number(state.directory.overview?.totals?.activeMeetings) || 0} 场（按组织总览计数）。`,
+      `Shared Meeting Area navigation; ${Number(state.directory.overview?.totals?.activeMeetings) || 0} active meetings (counted by the organization overview).`,
+    );
   }
   if (zone.kind === 'meeting') {
     roster.innerHTML = `<div class="ov-empty ov-meeting-roster">
-      <p>共享会议区总入口与两间会议室由独立页面提供：</p>
-      <p><a class="ov-meeting-link" href="/campus-meeting-room.html">进入共享会议区</a></p>
+      <p>${L('共享会议区总入口与两间会议室由独立页面提供：', 'The Shared Meeting Area entrance and two meeting rooms are provided by a separate page:')}</p>
+      <p><a class="ov-meeting-link" href="/campus-meeting-room.html">${L('进入共享会议区', 'Open the Shared Meeting Area')}</a></p>
       <div class="ov-meeting-room-links">
-        <a href="/campus-meeting-room.html?room=shared-a">共享会议室 A</a>
-        <a href="/campus-meeting-room.html?room=shared-b">共享会议室 B</a>
+        <a href="/campus-meeting-room.html?room=shared-a">${L('共享会议室 A', 'Shared Meeting Room A')}</a>
+        <a href="/campus-meeting-room.html?room=shared-b">${L('共享会议室 B', 'Shared Meeting Room B')}</a>
       </div>
     </div>`;
     return;
@@ -784,7 +874,7 @@ function renderRoster() {
     return;
   }
   if (!members.length) {
-    roster.innerHTML = '<div class="ov-empty">当前分区没有成员。</div>';
+    roster.innerHTML = `<div class="ov-empty">${L('当前分区没有成员。', 'This zone has no members.')}</div>`;
     return;
   }
   roster.innerHTML = members.map(person => {
@@ -806,7 +896,7 @@ function renderQuickRoster(zone, members) {
     return;
   }
   host.hidden = false;
-  host.innerHTML = `<span class="ov-quick-label">${zone.kind === 'all' ? '全部名单' : '名单'}</span>${members.map(person => {
+  host.innerHTML = `<span class="ov-quick-label">${zone.kind === 'all' ? L('全部名单', 'All members') : L('名单', 'Members')}</span>${members.map(person => {
     const info = statusInfoFor(person);
     return `<button type="button" class="ov-quick-member${state.selectedId === person.id ? ' is-selected' : ''}" data-member-id="${esc(person.id)}" data-office-key="${esc(person.officeKey || '')}" title="${esc(person.name)} · ${esc(info.label)}"><span class="ov-quick-dot is-${esc(info.tone)}"></span>${esc(person.name)}</button>`;
   }).join('')}`;
@@ -843,50 +933,50 @@ function operatorBoxMarkup() {
   const op = state.operator;
   const stateClass = op.error ? 'ov-block' : op.verified ? 'ov-ok' : 'ov-hint';
   return `<div class="ov-operator">
-    <label>操作者凭证（经理/负责人 Worker Token；owner 可填本地管理员令牌）
-      <input id="ov-operator-token" type="password" autocomplete="off" spellcheck="false" placeholder="仅在需要时发送到同源园区后端验证" />
+    <label>${L('操作者凭证（经理/负责人 Worker Token；owner 可填本地管理员令牌）', 'Operator credential (manager / lead Worker Token; owner may use the local admin token)')}
+      <input id="ov-operator-token" type="password" autocomplete="off" spellcheck="false" placeholder="${L('仅在需要时发送到同源园区后端验证', 'Sent to the same-origin campus backend for verification only when needed')}" />
     </label>
     <div class="ov-operator-row">
-      <button type="button" id="ov-operator-verify" ${op.checking ? 'disabled' : ''}>${op.checking ? '验证中…' : '验证身份'}</button>
+      <button type="button" id="ov-operator-verify" ${op.checking ? 'disabled' : ''}>${op.checking ? L('验证中…', 'Verifying…') : L('验证身份', 'Verify identity')}</button>
       <span class="${stateClass}" data-operator-state>${esc(operatorStateText())}</span>
     </div>
-    <p class="ov-hint">凭证只保存在本页内存，不写入 URL/日志，不传给第三方；页面不内置管理员令牌。普通操作优先使用经理或成员自己的 Worker Token，仅在需要时验证。</p>
+    <p class="ov-hint">${L('凭证只保存在本页内存，不写入 URL/日志，不传给第三方；页面不内置管理员令牌。普通操作优先使用经理或成员自己的 Worker Token，仅在需要时验证。', 'The credential stays in this page\'s memory only; it is not written to URLs/logs or sent to third parties, and the page embeds no admin token. Prefer the manager or member\'s own Worker Token for normal operations and verify only when needed.')}</p>
   </div>`;
 }
 
 function renderTaskSummary(person) {
   if (!state.operator.verified) {
-    return '<p class="ov-hint">验证操作者凭证后可读取该成员的最小任务摘要（仅状态与时间，不含任务标题、正文、结果或可见回复）。</p>';
+    return `<p class="ov-hint">${L('验证操作者凭证后可读取该成员的最小任务摘要（仅状态与时间，不含任务标题、正文、结果或可见回复）。', 'Verify an operator credential to read this member\'s minimal task summary (status and timestamps only; no task title, body, result or visible reply).')}</p>`;
   }
   const summary = state.taskSummaries.get(person.officeKey);
-  const refreshButton = '<button type="button" class="ov-inline-btn" data-refresh-tasks>刷新进度</button>';
-  if (!summary) return `<p class="ov-hint">尚未读取任务摘要。 ${refreshButton}</p>`;
-  if (summary.loading) return '<p class="ov-hint">正在读取最小任务摘要…</p>';
+  const refreshButton = `<button type="button" class="ov-inline-btn" data-refresh-tasks>${L('刷新进度', 'Refresh progress')}</button>`;
+  if (!summary) return `<p class="ov-hint">${L('尚未读取任务摘要。', 'Task summary not read yet.')} ${refreshButton}</p>`;
+  if (summary.loading) return `<p class="ov-hint">${L('正在读取最小任务摘要…', 'Reading minimal task summary…')}</p>`;
   if (summary.error) return `<div class="ov-warn">${esc(summary.error)} ${refreshButton}</div>`;
-  if (!summary.jobs.length) return `<p class="ov-hint">暂无任务摘要（只显示以该成员为实际目标或已领取的任务状态）。 ${refreshButton}</p>`;
+  if (!summary.jobs.length) return `<p class="ov-hint">${L('暂无任务摘要（只显示以该成员为实际目标或已领取的任务状态）。', 'No task summaries (only tasks targeted at or claimed by this member are shown).')} ${refreshButton}</p>`;
   const items = summary.jobs.map(job => {
-    const label = jobStateLabels[job.state] || job.state || '未知';
+    const label = jobStateLabels[job.state] || job.state || L('未知', 'Unknown');
     const tone = jobStateTones[job.state] || 'offline';
     const shortId = String(job.jobId || '').slice(0, 8);
-    const updated = job.updatedAt ? `更新 ${formatTime(job.updatedAt)}` : '更新时间未知';
-    const progress = job.progressAt ? ` · 最近进展 ${formatTime(job.progressAt)}` : '';
+    const updated = job.updatedAt ? L(`更新 ${formatTime(job.updatedAt)}`, `Updated ${formatTime(job.updatedAt)}`) : L('更新时间未知', 'Update time unknown');
+    const progress = job.progressAt ? L(` · 最近进展 ${formatTime(job.progressAt)}`, ` · Latest progress ${formatTime(job.progressAt)}`) : '';
     return `<div class="ov-task-item">
       <span class="status-pill is-${tone}">${esc(label)}</span>
-      <span>任务摘要 #${esc(shortId)}${job.isMeeting ? ' · 会议轮次' : ''}</span>
-      <small>${esc(updated)}${esc(progress)} · 仅状态与时间，不显示任务正文/结果</small>
+      <span>${L('任务摘要', 'Task summary')} #${esc(shortId)}${job.isMeeting ? L(' · 会议轮次', ' · Meeting round') : ''}</span>
+      <small>${esc(updated)}${esc(progress)} · ${L('仅状态与时间，不显示任务正文/结果', 'Status and timestamps only; no task body/result')}</small>
     </div>`;
   }).join('');
   return `<div class="ov-task-list">${items}</div>
-    <p class="ov-hint">摘要生成 ${esc(formatTime(summary.generatedAt))} · 本页读取 ${esc(formatTime(summary.fetchedAt))} ${refreshButton}</p>`;
+    <p class="ov-hint">${L('摘要生成', 'Summary generated')} ${esc(formatTime(summary.generatedAt))} · ${L('本页读取', 'Read by this page')} ${esc(formatTime(summary.fetchedAt))} ${refreshButton}</p>`;
 }
 
 function jobBlockedReason(person, info) {
-  if (person.inTalentPool) return '待聘（非在岗）：不能派活。请先由 owner 或经理雇佣到部门后再派发任务。';
-  if (person.enabled === false || info.key === 'disabled') return '成员已停用：不能派活。';
+  if (person.inTalentPool) return L('待聘（非在岗）：不能派活。请先由 owner 或经理雇佣到部门后再派发任务。', 'Open candidate (not staffed): cannot dispatch work. Have the owner or a manager hire them into a department first.');
+  if (person.enabled === false || info.key === 'disabled') return L('成员已停用：不能派活。', 'Member is disabled: cannot dispatch work.');
   if ((person.capabilities && person.capabilities.execute === false) || (person.providerId && person.providerId !== 'muse')) {
-    return '该成员的提供者不支持云端执行，不能派活。';
+    return L('该成员的提供者不支持云端执行，不能派活。', 'This member\'s provider does not support cloud execution; work cannot be dispatched.');
   }
-  if (!(person.effectiveDepartmentId || person.departmentId)) return '成员缺少当前部门，不能派活。';
+  if (!(person.effectiveDepartmentId || person.departmentId)) return L('成员缺少当前部门，不能派活。', 'Member has no current department; work cannot be dispatched.');
   return '';
 }
 
@@ -896,36 +986,36 @@ function renderJobSection(person, info) {
   const blocked = jobBlockedReason(person, info);
   const scopeNote = operatorScopeNote(person);
   return `<div class="ov-section">
-    <h3>派活给 ${esc(person.name)}</h3>
-    <p class="ov-hint">实际目标：<code>${esc(person.officeKey)}</code> · 当前部门 <code>${esc(deptId || '—')}</code> · 状态：${esc(info.label)}。提交到 <code>POST /api/campus/org/jobs</code>，复用经理/公司负责人/直属部门/owner 权限与现有任务状态。</p>
+    <h3>${L('派活给', 'Dispatch work to')} ${esc(person.name)}</h3>
+    <p class="ov-hint">${L('实际目标：', 'Actual target:')} <code>${esc(person.officeKey)}</code> · ${L('当前部门', 'Current department')} <code>${esc(deptId || '—')}</code> · ${L('状态：', 'Status:')} ${esc(info.label)}. ${L('提交到', 'Submit to')} <code>POST /api/campus/org/jobs</code>${L('，复用经理/公司负责人/直属部门/owner 权限与现有任务状态。', '; reuses manager / company manager / direct-department / owner permissions and the existing task state.')}</p>
     ${blocked ? `<div class="ov-block">${esc(blocked)}</div>` : ''}
     ${operatorBoxMarkup()}
     ${scopeNote ? `<div class="ov-warn">${esc(scopeNote)}</div>` : ''}
     <form id="ov-job-form" class="ov-form" data-target-member-id="${esc(person.memberId)}" data-target-office-key="${esc(person.officeKey)}" data-target-dept-id="${esc(deptId || '')}">
-      <label>任务标题（最多 120 字）
-        <input id="ov-job-title" name="title" type="text" maxlength="120" autocomplete="off" value="${esc(draft.title)}" ${blocked ? 'disabled' : ''} placeholder="给该成员的任务标题" />
+      <label>${L('任务标题（最多 120 字）', 'Task title (up to 120 characters)')}
+        <input id="ov-job-title" name="title" type="text" maxlength="120" autocomplete="off" value="${esc(draft.title)}" ${blocked ? 'disabled' : ''} placeholder="${L('给该成员的任务标题', 'Task title for this member')}" />
       </label>
-      <label>任务说明（最多 20000 字；仅发送到同源园区后端，不在详情或摘要中回显）
-        <textarea id="ov-job-prompt" name="prompt" maxlength="20000" ${blocked ? 'disabled' : ''} placeholder="描述要完成的交付与验收标准">${esc(draft.prompt)}</textarea>
+      <label>${L('任务说明（最多 20000 字；仅发送到同源园区后端，不在详情或摘要中回显）', 'Task instructions (up to 20,000 characters; sent only to the same-origin campus backend and never echoed in details or summaries)')}
+        <textarea id="ov-job-prompt" name="prompt" maxlength="20000" ${blocked ? 'disabled' : ''} placeholder="${L('描述要完成的交付与验收标准', 'Describe the deliverable and acceptance criteria')}">${esc(draft.prompt)}</textarea>
       </label>
       <div class="ov-form-row">
-        <button type="submit" class="ov-primary" id="ov-job-submit" ${blocked || draft.submitting ? 'disabled' : ''}>${draft.submitting ? '提交中…' : '提交派活'}</button>
-        <button type="button" class="ov-secondary" data-refresh-tasks>刷新任务进度</button>
-        <span class="ov-hint">同一请求编号自动防重复；网络失败重试不会重复新建。</span>
+        <button type="submit" class="ov-primary" id="ov-job-submit" ${blocked || draft.submitting ? 'disabled' : ''}>${draft.submitting ? L('提交中…', 'Submitting…') : L('提交派活', 'Dispatch work')}</button>
+        <button type="button" class="ov-secondary" data-refresh-tasks>${L('刷新任务进度', 'Refresh task progress')}</button>
+        <span class="ov-hint">${L('同一请求编号自动防重复；网络失败重试不会重复新建。', 'The same request ID prevents duplicates automatically; retrying after a network failure will not create a duplicate.')}</span>
       </div>
     </form>
     ${resultMarkup(draft.result)}
-    <h3>任务进度（最小摘要）</h3>
+    <h3>${L('任务进度（最小摘要）', 'Task Progress (minimal summary)')}</h3>
     ${renderTaskSummary(person)}
   </div>`;
 }
 
 function chatReasonText(reason, person) {
-  if (reason === 'bridge_offline') return '本机桌面端尚未绑定该成员，或对话桥未运行。';
-  if (reason === 'target_disabled') return '该成员已停用，不能发起对话。';
-  if (reason === 'self_target') return '不能给自己发单聊。';
-  if (reason === 'unsupported_provider') return '该成员提供者暂不支持园区对话桥（当前仅支持 Muse 桌面单聊）。';
-  return `当前不可发送${person ? `（${person.name}）` : ''}。`;
+  if (reason === 'bridge_offline') return L('本机桌面端尚未绑定该成员，或对话桥未运行。', 'This member is not bound on the local desktop app yet, or the chat bridge is not running.');
+  if (reason === 'target_disabled') return L('该成员已停用，不能发起对话。', 'This member is disabled; a chat cannot be started.');
+  if (reason === 'self_target') return L('不能给自己发单聊。', 'You cannot start a direct chat with yourself.');
+  if (reason === 'unsupported_provider') return L('该成员提供者暂不支持园区对话桥（当前仅支持 Muse 桌面单聊）。', 'This member\'s provider is not supported by the campus chat bridge yet (currently only Muse desktop direct chat is supported).');
+  return L(`当前不可发送${person ? `（${person.name}）` : ''}。`, `Currently unavailable to send${person ? ` (${person.name})` : ''}.`);
 }
 
 /** Only an explicit desktop origin from the fragment is accepted as postMessage target. */
@@ -979,7 +1069,7 @@ function cloudAssistantState(person) {
 }
 
 function cloudAssistantFor(person) {
-  return cloudAssistantView(person, cloudAssistantState(person));
+  return cloudAssistantView(person, cloudAssistantState(person), { lang: i18n.lang });
 }
 
 function setCloudAssistantState(officeKey, nextState) {
@@ -1109,16 +1199,16 @@ async function syncCloudAssistantForMember(memberId) {
   if (!person) return null;
   const officeKey = person.officeKey;
   if (person.accountLinked === false || (person.providerId && person.providerId !== 'muse')) {
-    setNotice('该成员尚未绑定 Muse 账号，无法同步助手消息。', 'warning');
+    setNotice(L('该成员尚未绑定 Muse 账号，无法同步助手消息。', 'This member has no Muse account linked; assistant messages cannot be synced.'), 'warning');
     return cloudAssistantFor(person);
   }
   const desktop = electronDesktop();
   if (!desktop || typeof desktop.syncCloudAssistant !== 'function') {
-    setNotice('需在 Muse Creative Campus 桌面端中同步该账号的助手消息。', 'warning');
+    setNotice(L('需在 Muse Creative Campus 桌面端中同步该账号的助手消息。', 'Sync this account\'s assistant messages in the Muse Creative Campus desktop app.'), 'warning');
     return cloudAssistantFor(person);
   }
   if (!(await ensureOperator())) {
-    setNotice(state.operator.error || '操作者凭证未通过验证，未同步助手消息。', 'warning');
+    setNotice(state.operator.error || L('操作者凭证未通过验证，未同步助手消息。', 'Operator credential was not verified; assistant messages were not synced.'), 'warning');
     return cloudAssistantFor(person);
   }
   const version = bumpCloudAssistantVersion(officeKey);
@@ -1139,7 +1229,12 @@ async function syncCloudAssistantForMember(memberId) {
         message: null,
         loading: false,
       }));
-      setNotice(reason === 'unbound' ? '该成员尚未绑定 Muse 账号。' : '未能读取该成员的账号绑定，未同步助手消息。', 'warning');
+      setNotice(
+        reason === 'unbound'
+          ? L('该成员尚未绑定 Muse 账号。', 'This member has no Muse account linked.')
+          : L('未能读取该成员的账号绑定，未同步助手消息。', 'Could not read this member\'s account binding; assistant messages were not synced.'),
+        'warning',
+      );
     } else {
       const result = await desktop.syncCloudAssistant({ providerId: 'muse', accountUuid: binding.accountUuid });
       if (cloudAssistantVersion(officeKey) !== version) return cloudAssistantFor(person);
@@ -1154,11 +1249,11 @@ async function syncCloudAssistantForMember(memberId) {
         }));
       }
       if (!result?.ok) {
-        setNotice(result?.error || '未能读取该账号页面上的可见助手消息；未伪造消息。', 'warning');
+        setNotice(result?.error || L('未能读取该账号页面上的可见助手消息；未伪造消息。', 'Could not read a visible assistant message from the account page; no message is fabricated.'), 'warning');
       } else if (state.cloudAssistantByOfficeKey.get(officeKey)?.status === CLOUD_STATUS.LOGIN_REQUIRED) {
-        setNotice('该账号页面当前需要登录，尚未读取到助手消息。', 'warning');
+        setNotice(L('该账号页面当前需要登录，尚未读取到助手消息。', 'The account page requires sign-in; no assistant message was read.'), 'warning');
       } else if (state.cloudAssistantByOfficeKey.get(officeKey)?.status === CLOUD_STATUS.READY) {
-        setNotice('已同步最近一条可见助手消息（只读）。', '');
+        setNotice(L('已同步最近一条可见助手消息（只读）。', 'Synced the latest visible assistant message (read-only).'), '');
       }
     }
   } catch (error) {
@@ -1166,7 +1261,7 @@ async function syncCloudAssistantForMember(memberId) {
     state.cloudAssistantByOfficeKey.set(officeKey, normalizeCloudAssistantState({
       status: CLOUD_STATUS.NOT_SYNCED, reason: 'sync_failed', message: null, loading: false,
     }));
-    setNotice('同步助手消息失败；未伪造消息。', 'warning');
+    setNotice(L('同步助手消息失败；未伪造消息。', 'Failed to sync assistant messages; no message is fabricated.'), 'warning');
   }
   if (selectedMember()?.officeKey === officeKey) renderSelected({ preserveFocus: true });
   if (state.cloudDetailMemberId && state.memberById.get(state.cloudDetailMemberId)?.officeKey === officeKey) renderCloudDetail();
@@ -1209,36 +1304,36 @@ function renderCloudDetail() {
   modal.innerHTML = `<div class="ov-cloud-dialog" role="document">
     <div class="ov-cloud-dialog-head">
       <div>
-        <span class="ov-cloud-kicker">工位云朵 · 园区内只读查看</span>
+        <span class="ov-cloud-kicker">${L('工位云朵 · 园区内只读查看', 'Workstation cloud · read-only campus view')}</span>
         <h2>${esc(person.name)}</h2>
       </div>
-      <button type="button" class="ov-cloud-close" data-close-cloud-detail aria-label="关闭全文与来源">×</button>
+      <button type="button" class="ov-cloud-close" data-close-cloud-detail aria-label="${L('关闭全文与来源', 'Close full text and source')}">×</button>
     </div>
     <div class="ov-cloud-status is-${esc(statusTone)}">${esc(view.statusLabel)}</div>
     <div id="cloud-detail-body" class="ov-cloud-fulltext"></div>
     <div class="ov-cloud-meta">
-      <div>来源：<strong id="cloud-detail-source"></strong></div>
-      <div id="cloud-detail-synced-row">同步时间：<span id="cloud-detail-synced"></span></div>
-      <div id="cloud-detail-message-time-row">消息时间：<span id="cloud-detail-message-at"></span></div>
+      <div>${L('来源：', 'Source:')}<strong id="cloud-detail-source"></strong></div>
+      <div id="cloud-detail-synced-row">${L('同步时间：', 'Synced:')}<span id="cloud-detail-synced"></span></div>
+      <div id="cloud-detail-message-time-row">${L('消息时间：', 'Message time:')}<span id="cloud-detail-message-at"></span></div>
       <div id="cloud-detail-detail" class="ov-muted"></div>
     </div>
     <div class="ov-cloud-actions">
-      <button type="button" class="ov-primary" data-sync-cloud-assistant ${canSync ? '' : 'disabled'}>${desktop ? '同步最近助手消息' : '需在桌面端同步'}</button>
-      <button type="button" class="ov-secondary" data-close-cloud-detail>关闭</button>
+      <button type="button" class="ov-primary" data-sync-cloud-assistant ${canSync ? '' : 'disabled'}>${desktop ? L('同步最近助手消息', 'Sync latest assistant message') : L('需在桌面端同步', 'Sync in the desktop app')}</button>
+      <button type="button" class="ov-secondary" data-close-cloud-detail>${L('关闭', 'Close')}</button>
     </div>
-    <p class="ov-hint">点击同步时会在该账号自己的会话中短暂打开隐藏只读视图，读取已登录页面中可见的助手消息，完成后立即销毁；不会弹出可见云端窗口，不发送、不点击、不调用私有接口、不读取凭据。未登录会提示去登录。园区任务回执是独立来源，不会被标成云端聊天。</p>
+    <p class="ov-hint">${L('点击同步时会在该账号自己的会话中短暂打开隐藏只读视图，读取已登录页面中可见的助手消息，完成后立即销毁；不会弹出可见云端窗口，不发送、不点击、不调用私有接口、不读取凭据。未登录会提示去登录。园区任务回执是独立来源，不会被标成云端聊天。', 'Clicking Sync briefly opens a hidden read-only view in that account\'s own session, reads visible assistant messages from the signed-in page, and destroys the view immediately afterward. It opens no visible cloud window, sends nothing, clicks nothing, calls no private API and reads no credentials. If not signed in, it says so. Campus task receipts are a separate source and are never labeled as cloud chat.')}</p>
   </div>`;
   const body = $('cloud-detail-body');
   if (body) body.textContent = view.isMessage ? view.message.text : view.detail;
   const sourceEl = $('cloud-detail-source');
-  if (sourceEl) sourceEl.textContent = view.isMessage ? view.sourceLabel : '无消息';
+  if (sourceEl) sourceEl.textContent = view.isMessage ? view.sourceLabel : L('无消息', 'No message');
   const syncedRow = $('cloud-detail-synced-row');
   const syncedEl = $('cloud-detail-synced');
   if (syncedEl) syncedEl.textContent = view.isMessage ? formatTime(view.message.syncedAt) : '—';
   if (syncedRow) syncedRow.hidden = !view.isMessage;
   const messageTimeRow = $('cloud-detail-message-time-row');
   const messageAtEl = $('cloud-detail-message-at');
-  if (messageAtEl) messageAtEl.textContent = view.isMessage && view.message.messageAt ? formatTime(view.message.messageAt) : '页面未提供';
+  if (messageAtEl) messageAtEl.textContent = view.isMessage && view.message.messageAt ? formatTime(view.message.messageAt) : L('页面未提供', 'Not provided by page');
   if (messageTimeRow) messageTimeRow.hidden = !view.isMessage;
   const detailEl = $('cloud-detail-detail');
   if (detailEl) detailEl.textContent = view.detail || '';
@@ -1249,13 +1344,16 @@ function renderCloudAssistantSection(person) {
   const desktop = Boolean(electronDesktop()?.syncCloudAssistant);
   const canSync = desktop && person.providerId === 'muse' && person.accountLinked !== false;
   const sourceLine = view.isMessage
-    ? `来源：${esc(view.sourceLabel)} · 同步时间：${esc(formatTime(view.message.syncedAt))}${view.message.messageAt ? ` · 消息时间：${esc(formatTime(view.message.messageAt))}` : ''}`
+    ? L(
+      `来源：${esc(view.sourceLabel)} · 同步时间：${esc(formatTime(view.message.syncedAt))}${view.message.messageAt ? ` · 消息时间：${esc(formatTime(view.message.messageAt))}` : ''}`,
+      `Source: ${esc(view.sourceLabel)} · Synced: ${esc(formatTime(view.message.syncedAt))}${view.message.messageAt ? ` · Message time: ${esc(formatTime(view.message.messageAt))}` : ''}`,
+    )
     : '';
   const loginNote = view.isMessage && view.loginRequired
-    ? '<div class="ov-warn">该账号页面当前需要登录；以上为上次实际同步的消息。</div>'
+    ? `<div class="ov-warn">${L('该账号页面当前需要登录；以上为上次实际同步的消息。', 'The account page now requires sign-in; the message above is the last one actually synced.')}</div>`
     : '';
   return `<div class="ov-section ov-cloud-assistant">
-    <h3>工位云朵 · 最近助手消息</h3>
+    <h3>${L('工位云朵 · 最近助手消息', 'Workstation Cloud · Latest Assistant Message')}</h3>
     <div class="ov-cloud-summary is-${esc(view.status)}">
       <span class="ov-cloud-badge">${esc(view.statusLabel)}</span>
       ${view.isMessage ? `<p class="ov-cloud-preview">${esc(view.preview)}</p>` : `<p class="ov-hint">${esc(view.detail)}</p>`}
@@ -1263,10 +1361,10 @@ function renderCloudAssistantSection(person) {
       ${sourceLine ? `<p class="ov-hint">${sourceLine}</p>` : ''}
     </div>
     <div class="ov-form-row">
-      <button type="button" class="ov-secondary" data-open-cloud-detail ${person.accountLinked === false ? 'disabled' : ''}>查看全文 / 来源 / 时间</button>
-      <button type="button" class="ov-secondary" data-sync-cloud-assistant ${canSync ? '' : 'disabled'}>${desktop ? '同步最近助手消息' : '需在桌面端同步'}</button>
+      <button type="button" class="ov-secondary" data-open-cloud-detail ${person.accountLinked === false ? 'disabled' : ''}>${L('查看全文 / 来源 / 时间', 'View full text / source / time')}</button>
+      <button type="button" class="ov-secondary" data-sync-cloud-assistant ${canSync ? '' : 'disabled'}>${desktop ? L('同步最近助手消息', 'Sync latest assistant message') : L('需在桌面端同步', 'Sync in the desktop app')}</button>
     </div>
-    <p class="ov-hint">点击同步会在该账号自己的会话中短暂打开隐藏只读视图，读取已登录页面中可见的助手消息，完成后立即销毁；不会弹出可见云端窗口，不发送、不点击、不读取凭据。未登录会提示去登录。园区任务回执若作为来源会单独标注，绝不冒充云端聊天。</p>
+    <p class="ov-hint">${L('点击同步会在该账号自己的会话中短暂打开隐藏只读视图，读取已登录页面中可见的助手消息，完成后立即销毁；不会弹出可见云端窗口，不发送、不点击、不读取凭据。未登录会提示去登录。园区任务回执若作为来源会单独标注，绝不冒充云端聊天。', 'Clicking Sync briefly opens a hidden read-only view in that account\'s own session, reads visible assistant messages from the signed-in page, and destroys the view immediately afterward. It opens no visible cloud window, sends nothing, clicks nothing and reads no credentials. If not signed in, it says so. Campus task receipts are labeled separately as a source and never presented as cloud chat.')}</p>
   </div>`;
 }
 
@@ -1337,8 +1435,13 @@ function drawCloudLayer(matrix, width, height, visibleLayout) {
     entry.bubble.dataset.status = view.status;
     entry.bubble.dataset.source = view.source || '';
     entry.bubbleText.textContent = view.preview;
-    entry.bubble.title = view.isMessage ? `${view.statusLabel} · 点击在园区读全文、来源与时间` : `${view.statusLabel} · 点击查看详情`;
-    entry.bubble.setAttribute('aria-label', `${person.name}，${view.statusLabel}${view.isMessage ? '，点击读全文、来源与时间' : '，点击查看详情'}`);
+    entry.bubble.title = view.isMessage
+      ? L(`${view.statusLabel} · 点击在园区读全文、来源与时间`, `${view.statusLabel} · Click to read full text, source and time in the campus`)
+      : L(`${view.statusLabel} · 点击查看详情`, `${view.statusLabel} · Click to view details`);
+    entry.bubble.setAttribute('aria-label', L(
+      `${person.name}，${view.statusLabel}${view.isMessage ? '，点击读全文、来源与时间' : '，点击查看详情'}`,
+      `${person.name}, ${view.statusLabel}${view.isMessage ? ', click to read full text, source and time' : ', click to view details'}`,
+    ));
     snapshot.visibleBubbles += 1;
     const avatar = project(matrix, [ax, 1.85, az], width, height);
     snapshot.bubble = {
@@ -1366,16 +1469,16 @@ function renderCloudChatSection(person) {
   const desktop = Boolean(electronDesktop());
   const isMuse = !person.providerId || person.providerId === 'muse';
   const guidance = desktop
-    ? '当前在 Muse Creative Campus 桌面端（Chromium 内核）内：点击后会打开该成员绑定的 Muse 账号自己的云端对话页窗口（muse.ai，独立会话）。本机还没有该账号时会提示到「账号管理」新增并登录。'
+    ? L('当前在 Muse Creative Campus 桌面端（Chromium 内核）内：点击后会打开该成员绑定的 Muse 账号自己的云端对话页窗口（muse.ai，独立会话）。本机还没有该账号时会提示到「账号管理」新增并登录。', 'You are inside the Muse Creative Campus desktop app (Chromium): clicking opens the cloud chat page window for the Muse account bound to this member (muse.ai, an isolated session). If this machine does not have the account yet, you will be prompted to add and sign in to it in Account Manager.')
     : embedded
-      ? '当前页面已嵌入 Muse Creative Campus 桌面端：验证操作者凭证后点击，会在桌面端切换到该成员绑定的 Muse 账号并打开它的云端对话页（muse.ai）。'
-      : '当前页面不在桌面端中：独立浏览器不能直接打开桌面端账号窗口。可在桌面端主窗口（3D 园区）里点击，或为该成员启动「Muse 执行端」后通过桌面桥请求打开。';
+      ? L('当前页面已嵌入 Muse Creative Campus 桌面端：验证操作者凭证后点击，会在桌面端切换到该成员绑定的 Muse 账号并打开它的云端对话页（muse.ai）。', 'This page is embedded in the Muse Creative Campus desktop app: after verifying an operator credential, clicking switches the desktop app to the Muse account bound to this member and opens its cloud chat page (muse.ai).')
+      : L('当前页面不在桌面端中：独立浏览器不能直接打开桌面端账号窗口。可在桌面端主窗口（3D 园区）里点击，或为该成员启动「Muse 执行端」后通过桌面桥请求打开。', 'This page is not inside the desktop app: a standalone browser cannot directly open desktop account windows. Click from the desktop main window (3D campus), or start the Muse runner for this member and request it through the desktop bridge.');
   return `<div class="ov-section ov-cloud-chat">
-    <h3>云端 Muse 对话页</h3>
-    <p class="ov-hint">对话在 Muse 自己的云端页面里进行，不是在园区里直接给它发命令。点击后只切换到该成员绑定的 Muse 账号并打开它的云端对话页。</p>
-    ${isMuse ? '' : `<div class="ov-block">该成员的提供者为 ${esc(person.providerId)}，当前只支持打开 Muse 账号的云端对话页。</div>`}
+    <h3>${L('云端 Muse 对话页', 'Muse Cloud Chat Page')}</h3>
+    <p class="ov-hint">${L('对话在 Muse 自己的云端页面里进行，不是在园区里直接给它发命令。点击后只切换到该成员绑定的 Muse 账号并打开它的云端对话页。', 'Chat happens on Muse\'s own cloud page; this does not send commands directly from the campus. Clicking only switches to the Muse account bound to this member and opens its cloud chat page.')}</p>
+    ${isMuse ? '' : `<div class="ov-block">${L(`该成员的提供者为 ${esc(person.providerId)}，当前只支持打开 Muse 账号的云端对话页。`, `This member's provider is ${esc(person.providerId)}; currently only Muse account cloud chat pages can be opened.`)}</div>`}
     <div class="ov-form-row">
-      <button type="button" class="ov-primary" data-open-cloud-chat ${entry.loading || !isMuse ? 'disabled' : ''}>${entry.loading ? '正在请求打开…' : '打开云端 Muse 对话页'}</button>
+      <button type="button" class="ov-primary" data-open-cloud-chat ${entry.loading || !isMuse ? 'disabled' : ''}>${entry.loading ? L('正在请求打开…', 'Requesting to open…') : L('打开云端 Muse 对话页', 'Open Muse Cloud Chat Page')}</button>
       <span class="ov-hint">${esc(guidance)}</span>
     </div>
     ${resultMarkup(entry.result)}
@@ -1387,42 +1490,42 @@ function renderChatSection(person, info) {
   const entry = state.chatStatuses.get(person.officeKey);
   let bridgeBlock = '';
   if (!state.operator.verified) {
-    bridgeBlock = '<p class="ov-hint">验证操作者凭证后可检测该成员的桌面对话桥。未验证前不会发送凭证，也不会登记请求。</p>';
+    bridgeBlock = `<p class="ov-hint">${L('验证操作者凭证后可检测该成员的桌面对话桥。未验证前不会发送凭证，也不会登记请求。', 'Verify an operator credential to test this member\'s desktop chat bridge. Before verification, no credential is sent and no request is registered.')}</p>`;
   } else if (!entry || entry.loading) {
-    bridgeBlock = '<p class="ov-hint">正在检测桌面对话桥…</p>';
+    bridgeBlock = `<p class="ov-hint">${L('正在检测桌面对话桥…', 'Testing the desktop chat bridge…')}</p>`;
   } else if (entry.error) {
-    bridgeBlock = `<div class="ov-warn">${esc(entry.error)} <button type="button" class="ov-inline-btn" data-chat-recheck>重新检测</button></div>`;
+    bridgeBlock = `<div class="ov-warn">${esc(entry.error)} <button type="button" class="ov-inline-btn" data-chat-recheck>${L('重新检测', 'Test again')}</button></div>`;
   } else if (entry.data?.eligible) {
-    bridgeBlock = `<div class="ov-ok"><strong>已连接</strong>：本机桌面端已用该成员自己的 Worker Token 完成 providerId + account UUID 绑定校验。可以登记对话请求；发送结果由桌面端现有单聊通道回执确认。</div>`;
+    bridgeBlock = `<div class="ov-ok"><strong>${L('已连接', 'Connected')}</strong>${L('：本机桌面端已用该成员自己的 Worker Token 完成 providerId + account UUID 绑定校验。可以登记对话请求；发送结果由桌面端现有单聊通道回执确认。', ': the local desktop app verified the providerId + account UUID binding with this member\'s own Worker Token. Chat requests can be registered; delivery is confirmed by the desktop app\'s existing direct-chat receipt.')}</div>`;
   } else {
-    bridgeBlock = `<div class="ov-warn"><strong>未连接</strong>：${esc(chatReasonText(entry.data?.reason, person))} 未连接时不会登记或假装发送。 <button type="button" class="ov-inline-btn" data-chat-recheck>重新检测</button></div>`;
+    bridgeBlock = `<div class="ov-warn"><strong>${L('未连接', 'Not connected')}</strong>${L('：', ': ')}${esc(chatReasonText(entry.data?.reason, person))} ${L('未连接时不会登记或假装发送。', 'While disconnected, no request is registered or pretended to be sent.')} <button type="button" class="ov-inline-btn" data-chat-recheck>${L('重新检测', 'Test again')}</button></div>`;
   }
   const canSend = Boolean(state.operator.verified && entry?.data?.eligible && !draft.submitting);
   const pendingNote = person.inTalentPool
-    ? '<div class="ov-warn">待聘（非在岗）：可以检测桌面桥；派活不可用，需先雇佣到部门。</div>'
+    ? `<div class="ov-warn">${L('待聘（非在岗）：可以检测桌面桥；派活不可用，需先雇佣到部门。', 'Open candidate (not staffed): the desktop bridge can be tested, but work dispatch is unavailable until the member is hired into a department.')}</div>`
     : '';
   return `<div class="ov-section">
-    <h3>对话 ${esc(person.name)}</h3>
+    <h3>${L('对话', 'Chat')} ${esc(person.name)}</h3>
     ${pendingNote}
     ${operatorBoxMarkup()}
     ${renderCloudChatSection(person)}
     ${renderCloudAssistantSection(person)}
     <details class="ov-chat-optional">
-      <summary>通过桌面单聊发送文字（可选，不是云端对话页）</summary>
+      <summary>${L('通过桌面单聊发送文字（可选，不是云端对话页）', 'Send text through desktop direct chat (optional, not the cloud chat page)')}</summary>
       ${bridgeBlock}
       <ol class="ov-chat-steps">
-        <li>打开本机 Muse Creative Campus 桌面端 →「指挥中心 / 本地扩展」→「Muse 执行端」，选择该成员对应的本机 Muse 账号，填入该成员自己的 Worker Token 并启动。</li>
-        <li>桌面桥通过 <code>/api/office/worker/self</code> 校验 providerId + account UUID 与本机账号一致后，才会用现有单聊通道（sendOfficeDirectMessage / 直接单聊）领取并发送。</li>
-        <li>本页只登记经认证的请求，不读取凭据、不跨域调用桌面端、不按显示名猜账号；只有桌面端回执 delivered 才显示已发送，pending / failed / uncertain 都不会伪装成成功。</li>
+        <li>${L('打开本机 Muse Creative Campus 桌面端 →「指挥中心 / 本地扩展」→「Muse 执行端」，选择该成员对应的本机 Muse 账号，填入该成员自己的 Worker Token 并启动。', 'Open the local Muse Creative Campus desktop app → Command Center / Local Extensions → Muse Runner, choose the local Muse account for this member, enter this member\'s own Worker Token and start it.')}</li>
+        <li>${L('桌面桥通过', 'Only after the desktop bridge verifies providerId + account UUID against the local account through')} <code>/api/office/worker/self</code> ${L('校验 providerId + account UUID 与本机账号一致后，才会用现有单聊通道（sendOfficeDirectMessage / 直接单聊）领取并发送。', 'will it claim and send through the existing direct-chat channel (sendOfficeDirectMessage / direct chat).')}</li>
+        <li>${L('本页只登记经认证的请求，不读取凭据、不跨域调用桌面端、不按显示名猜账号；只有桌面端回执 delivered 才显示已发送，pending / failed / uncertain 都不会伪装成成功。', 'This page registers authenticated requests only; it reads no credentials, makes no cross-origin desktop calls and never guesses accounts by display name. Only a desktop receipt of delivered is shown as sent; pending / failed / uncertain are never presented as success.')}</li>
       </ol>
       <form id="ov-chat-form" class="ov-form" data-target-member-id="${esc(person.memberId)}" data-target-office-key="${esc(person.officeKey)}">
-        <label>消息内容（最多 4000 字）
-          <textarea id="ov-chat-content" maxlength="4000" ${canSend ? '' : 'disabled'} placeholder="先验证操作者凭证并等待桌面桥连接">${esc(draft.content)}</textarea>
+        <label>${L('消息内容（最多 4000 字）', 'Message (up to 4,000 characters)')}
+          <textarea id="ov-chat-content" maxlength="4000" ${canSend ? '' : 'disabled'} placeholder="${L('先验证操作者凭证并等待桌面桥连接', 'Verify an operator credential and wait for the desktop bridge to connect first')}">${esc(draft.content)}</textarea>
         </label>
         <div class="ov-form-row">
-          <button type="submit" class="ov-primary" id="ov-chat-send" ${canSend ? '' : 'disabled'}>${draft.submitting ? '登记中…' : '登记并等待桌面发送'}</button>
-          <button type="button" class="ov-secondary" data-chat-recheck>重新检测桌面桥</button>
-          <span class="ov-hint">本页不会生成模拟回复或临时成功提示。</span>
+          <button type="submit" class="ov-primary" id="ov-chat-send" ${canSend ? '' : 'disabled'}>${draft.submitting ? L('登记中…', 'Registering…') : L('登记并等待桌面发送', 'Register and wait for desktop delivery')}</button>
+          <button type="button" class="ov-secondary" data-chat-recheck>${L('重新检测桌面桥', 'Test desktop bridge again')}</button>
+          <span class="ov-hint">${L('本页不会生成模拟回复或临时成功提示。', 'This page never generates simulated replies or temporary success notices.')}</span>
         </div>
       </form>
       ${resultMarkup(draft.result)}
@@ -1431,7 +1534,7 @@ function renderChatSection(person, info) {
 }
 
 function renderSummarySection(person, info) {
-  const statusAt = Number.isFinite(person.statusUpdatedAt) ? formatTime(person.statusUpdatedAt) : '未提供';
+  const statusAt = Number.isFinite(person.statusUpdatedAt) ? formatTime(person.statusUpdatedAt) : L('未提供', 'Not provided');
   const generated = formatTime(evidenceTime());
   return `<div class="ov-section">
     <div class="ov-key-row">
@@ -1439,17 +1542,20 @@ function renderSummarySection(person, info) {
       <span class="ov-muted">${esc(info.detail)}</span>
     </div>
     <div class="ov-selected-meta">
-      <div>归属：${esc(affiliationFor(person))}</div>
-      <div>身份：${esc(roleLabelFor(person))}</div>
-      <div>状态证据：组织目录 status / available${person.statusUpdatedAt ? ` · 状态时间 ${esc(statusAt)}` : ''}${person.available ? ' · 当前可接单' : ' · 当前不可接单'}</div>
-      <div>提供者：${esc(person.providerId || '—')} · 已登记组织账号：${person.accountLinked ? '是（不代表桌面绑定）' : '否'}</div>
-      <div>${person.inTalentPool ? '应聘中成员不参与普通派单、借调或会议；可进入 3D 工作室。' : '状态来自现有组织目录与任务状态，不由 3D 动作推断。'}</div>
-      <div class="ov-key">officeKey：${esc(person.officeKey || '—')}</div>
+      <div>${L('归属：', 'Affiliation: ')}${esc(affiliationFor(person))}</div>
+      <div>${L('身份：', 'Role: ')}${esc(roleLabelFor(person))}</div>
+      <div>${L('状态证据：组织目录 status / available', 'Status evidence: organization directory status / available')}${person.statusUpdatedAt ? L(` · 状态时间 ${esc(statusAt)}`, ` · Status time ${esc(statusAt)}`) : ''}${person.available ? L(' · 当前可接单', ' · Available for work') : L(' · 当前不可接单', ' · Not available for work')}</div>
+      <div>${L('提供者：', 'Provider: ')}${esc(person.providerId || '—')} · ${L('已登记组织账号：', 'Organization account registered: ')}${person.accountLinked ? L('是（不代表桌面绑定）', 'Yes (does not mean desktop binding)') : L('否', 'No')}</div>
+      <div>${person.inTalentPool ? L('应聘中成员不参与普通派单、借调或会议；可进入 3D 工作室。', 'Applying members do not take part in regular dispatch, secondment or meetings; they can enter the 3D studio.') : L('状态来自现有组织目录与任务状态，不由 3D 动作推断。', 'Status comes from the existing organization directory and task state, not from 3D animations.')}</div>
+      <div class="ov-key">${L('officeKey：', 'officeKey: ')}${esc(person.officeKey || '—')}</div>
     </div>
-    <p class="ov-hint">目录生成 ${esc(generated)} · 本页刷新 ${esc(formatTime(state.lastRefreshAt))} · 自动刷新${state.autoRefresh ? '开启' : '已停止'}。任务正文、其他成员私聊、账号 UUID 与凭据不会在本面板显示。</p>
+    <p class="ov-hint">${L(
+      `目录生成 ${esc(generated)} · 本页刷新 ${esc(formatTime(state.lastRefreshAt))} · 自动刷新${state.autoRefresh ? '开启' : '已停止'}。任务正文、其他成员私聊、账号 UUID 与凭据不会在本面板显示。`,
+      `Directory generated ${esc(generated)} · Page refreshed ${esc(formatTime(state.lastRefreshAt))} · Auto-refresh${state.autoRefresh ? ' on' : ' stopped'}. Task bodies, other members' private chats, account UUIDs and credentials are never shown in this panel.`,
+    )}</p>
     <div class="ov-form-row">
-      <button type="button" class="ov-secondary" data-focus-member>在 3D 中聚焦</button>
-      <button type="button" class="ov-secondary" data-close-selected>关闭选择</button>
+      <button type="button" class="ov-secondary" data-focus-member>${L('在 3D 中聚焦', 'Focus in 3D')}</button>
+      <button type="button" class="ov-secondary" data-close-selected>${L('关闭选择', 'Clear selection')}</button>
     </div>
     ${renderCloudAssistantSection(person)}
   </div>`;
@@ -1460,7 +1566,7 @@ function renderSelected({ preserveFocus = true } = {}) {
   const focus = preserveFocus ? capturePanelFocus() : null;
   const person = selectedMember();
   if (!person) {
-    el.innerHTML = '<h2>成员操作面板</h2><p class="ov-muted">单击人物、工位或当前分区列表中的成员，先打开操作面板，再选择「对话」「派活」或「进入 3D 工作室」（原资料页作为「成员资料」次级入口）。</p>';
+    el.innerHTML = `<h2>${L('成员操作面板', 'Member Operations Panel')}</h2><p class="ov-muted">${L('单击人物、工位或当前分区列表中的成员，先打开操作面板，再选择「对话」「派活」或「进入 3D 工作室」（原资料页作为「成员资料」次级入口）。', 'Click a person, workstation, or member in the current zone list to open the operations panel first, then choose Chat, Dispatch, or Enter 3D Studio (the original profile page is a secondary Member Profile entry).')}</p>`;
     return;
   }
   const info = statusInfoFor(person);
@@ -1472,32 +1578,32 @@ function renderSelected({ preserveFocus = true } = {}) {
   });
   const view = state.panelView;
   const tabs = [
-    { key: 'summary', label: '详情' },
-    { key: 'chat', label: '对话' },
-    { key: 'job', label: '派活' },
+    { key: 'summary', label: L('详情', 'Details') },
+    { key: 'chat', label: L('对话', 'Chat') },
+    { key: 'job', label: L('派活', 'Dispatch') },
   ];
   const tabButtons = tabs.map(tab =>
     `<button type="button" class="${view === tab.key ? 'is-active' : ''}" data-panel-view="${tab.key}" aria-pressed="${view === tab.key}">${tab.label}</button>`).join('');
   const primaryAction = studioHref
-    ? `<a class="ov-primary ov-enter-studio" data-enter-studio href="${esc(studioHref)}">进入 3D 工作室</a>`
-    : '<span class="ov-block">缺少稳定办公室地址</span>';
+    ? `<a class="ov-primary ov-enter-studio" data-enter-studio href="${esc(studioHref)}">${L('进入 3D 工作室', 'Enter 3D Studio')}</a>`
+    : `<span class="ov-block">${L('缺少稳定办公室地址', 'Missing stable office address')}</span>`;
   const secondaryAction = profileRoute
-    ? `<a class="ov-secondary ov-member-profile" data-open-profile href="${esc(profileRoute)}">成员资料</a>`
+    ? `<a class="ov-secondary ov-member-profile" data-open-profile href="${esc(profileRoute)}">${L('成员资料', 'Member Profile')}</a>`
     : '';
   const body = view === 'chat' ? renderChatSection(person, info)
     : view === 'job' ? renderJobSection(person, info)
       : renderSummarySection(person, info);
-  el.innerHTML = `<h2>成员操作面板</h2>
+  el.innerHTML = `<h2>${L('成员操作面板', 'Member Operations Panel')}</h2>
     <div class="ov-panel-target">
       <p class="ov-selected-name">${esc(person.name)}</p>
       <div class="ov-panel-badges">
         <span class="status-pill is-${esc(info.tone)}">${esc(info.label)}</span>
-        <span class="ov-demo-tag">${sourceInfo().dataKind === 'demo' ? '演示数据（合成）' : sourceInfo().dataKind === 'real' ? '真实来源声明' : '未声明来源'}</span>
-        ${person.inTalentPool ? '<span class="ov-selected-badge">应聘中 · 非在岗</span>' : ''}
+        <span class="ov-demo-tag">${sourceInfo().dataKind === 'demo' ? L('演示数据（合成）', 'Demo data (synthetic)') : sourceInfo().dataKind === 'real' ? L('真实来源声明', 'Real-source declaration') : L('未声明来源', 'Undeclared source')}</span>
+        ${person.inTalentPool ? `<span class="ov-selected-badge">${L('应聘中 · 非在岗', 'Applying · not staffed')}</span>` : ''}
       </div>
     </div>
     <div class="ov-selected-actions ov-panel-actions">
-      <div class="ov-panel-tabs" role="tablist" aria-label="成员面板页签">${tabButtons}</div>
+      <div class="ov-panel-tabs" role="tablist" aria-label="${L('成员面板页签', 'Member panel tabs')}">${tabButtons}</div>
       <div class="ov-panel-cta">${primaryAction}${secondaryAction}</div>
     </div>
     <div class="ov-panel-body">${body}</div>`;
@@ -1512,8 +1618,8 @@ function renderScope() {
   const title = $('ov-scope-title');
   const note = $('ov-scope-note');
   if (!state.directory || !state.layout) {
-    title.textContent = state.error ? '总景加载失败' : '全部员工总景';
-    note.textContent = state.error ? '请重新加载。' : '正在加载…';
+    title.textContent = state.error ? L('总景加载失败', 'Overview failed to load') : L('全部员工总景', 'All Staff Overview');
+    note.textContent = state.error ? L('请重新加载。', 'Please reload.') : L('正在加载…', 'Loading…');
     document.body.dataset.zone = state.zoneKey;
     return;
   }
@@ -1523,22 +1629,55 @@ function renderScope() {
   document.body.dataset.zone = zone.key;
   applyRegionLabelVisibility();
   if (zone.kind === 'all') {
-    title.textContent = `全部员工总景 · ${state.directory.totals.members} 位成员 · ${state.layout.floors?.length || 0} 层`;
-    note.textContent = `在岗 ${state.directory.totals.employees} 人 · 人才市场 ${state.directory.totals.talentPool} 位应聘中（非在岗） · 每层含经理室/统筹办公室与部门，品牌层与直属层分开；总景显示全部楼层与轻量标记，进入楼层或部门后只突出当前分区的人与工位`;
+    title.textContent = L(
+      `全部员工总景 · ${state.directory.totals.members} 位成员 · ${state.layout.floors?.length || 0} 层`,
+      `All Staff Overview · ${state.directory.totals.members} members · ${state.layout.floors?.length || 0} floors`,
+    );
+    note.textContent = L(
+      `在岗 ${state.directory.totals.employees} 人 · 人才市场 ${state.directory.totals.talentPool} 位应聘中（非在岗） · 每层含经理室/统筹办公室与部门，品牌层与直属层分开；总景显示全部楼层与轻量标记，进入楼层或部门后只突出当前分区的人与工位`,
+      `${state.directory.totals.employees} staffed · ${state.directory.totals.talentPool} applying in the Talent Market (not staffed) · each floor includes a manager/coordination office and departments; brand floors and the Group Direct Floor are separate. The overview shows all floors and lightweight markers; entering a floor or department highlights only that zone's people and workstations.`,
+    );
   } else if (zone.kind === 'public') {
-    title.textContent = `${floor?.code || '1F'} ${floor?.name || '公共层'} · 人才市场 ${state.directory.totals.talentPool} 位待聘 · 共享会议区 · 共享账号站`;
-    note.textContent = '公共层：人才市场（待聘，非在岗）、共享会议区（shared-a / shared-b）与共享账号站入口（/campus-account-station.html）；点击楼层导航进入品牌层或集团直属层';
+    title.textContent = L(
+      `${floor?.code || '1F'} ${floor?.name || '公共层'} · 人才市场 ${state.directory.totals.talentPool} 位待聘 · 共享会议区 · 共享账号站`,
+      `${floor?.code || '1F'} ${floor?.name || 'Public Floor'} · Talent Market ${state.directory.totals.talentPool} open candidates · Shared Meeting Area · Shared Account Station`,
+    );
+    note.textContent = L(
+      '公共层：人才市场（待聘，非在岗）、共享会议区（shared-a / shared-b）与共享账号站入口（/campus-account-station.html）；点击楼层导航进入品牌层或集团直属层',
+      'Public Floor: Talent Market (open candidates, not staffed), Shared Meeting Area (shared-a / shared-b) and the Shared Account Station entrance (/campus-account-station.html); use floor navigation to enter a brand floor or the Group Direct Floor.',
+    );
   } else if (zone.kind === 'talent') {
-    title.textContent = `${floor?.code || '1F'} 人才市场 · ${count} 位应聘中（非在岗）`;
-    note.textContent = '公共层 · 只显示待聘成员与工位；显眼琥珀标记 · 未分配部门，不按在岗员工计';
+    title.textContent = L(
+      `${floor?.code || '1F'} 人才市场 · ${count} 位应聘中（非在岗）`,
+      `${floor?.code || '1F'} Talent Market · ${count} applying (not staffed)`,
+    );
+    note.textContent = L(
+      '公共层 · 只显示待聘成员与工位；显眼琥珀标记 · 未分配部门，不按在岗员工计',
+      'Public Floor · shows only open-candidate members and workstations; prominent amber markers · no department assigned, not counted as staffed.',
+    );
   } else if (zone.kind === 'meeting') {
-    title.textContent = `${floor?.code || '1F'} 共享会议区 · 导航`;
-    note.textContent = '公共层 · 仅定位到中央共享会议区；可进入 /campus-meeting-room.html 总入口与 shared-a / shared-b 会议室（由独立会议页提供）';
+    title.textContent = L(
+      `${floor?.code || '1F'} 共享会议区 · 导航`,
+      `${floor?.code || '1F'} Shared Meeting Area · Navigation`,
+    );
+    note.textContent = L(
+      '公共层 · 仅定位到中央共享会议区；可进入 /campus-meeting-room.html 总入口与 shared-a / shared-b 会议室（由独立会议页提供）',
+      'Public Floor · only navigates to the central Shared Meeting Area; open /campus-meeting-room.html for the main entrance and the shared-a / shared-b rooms (provided by the separate meeting page).',
+    );
   } else {
-    title.textContent = `${floor?.code ? floor.code + ' · ' : ''}${floor?.kind === 'direct' ? floor.name : zone.name} · ${count} 人`;
+    title.textContent = L(
+      `${floor?.code ? floor.code + ' · ' : ''}${floor?.kind === 'direct' ? floor.name : zone.name} · ${count} 人`,
+      `${floor?.code ? floor.code + ' · ' : ''}${floor?.kind === 'direct' ? floor.name : zone.name} · ${count} members`,
+    );
     note.textContent = zone.kind === 'department'
-      ? `${floor?.code ? floor.code + ' · ' : ''}${zone.companyName || '集团直属'} / ${zone.name} · 部门近景：只突出本部门 ${count} 位成员与工位；同层经理室与部门工位区在楼层视图区分`
-      : `${floor?.code ? floor.code + ' · ' : ''}${zone.kind === 'direct' ? '集团直属层' : '品牌公司层'}近景：含经理室与 ${floor?.departments?.length ?? 0} 个部门；只突出本分区 ${count} 位成员与工位；其他分区不在当前场景显示`;
+      ? L(
+        `${floor?.code ? floor.code + ' · ' : ''}${zone.companyName || '集团直属'} / ${zone.name} · 部门近景：只突出本部门 ${count} 位成员与工位；同层经理室与部门工位区在楼层视图区分`,
+        `${floor?.code ? floor.code + ' · ' : ''}${zone.companyName || 'Group Direct'} / ${zone.name} · department close-up: highlights only this department's ${count} members and workstations; the manager office and department work areas are separated in the floor view`,
+      )
+      : L(
+        `${floor?.code ? floor.code + ' · ' : ''}${zone.kind === 'direct' ? '集团直属层' : '品牌公司层'}近景：含经理室与 ${floor?.departments?.length ?? 0} 个部门；只突出本分区 ${count} 位成员与工位；其他分区不在当前场景显示`,
+        `${floor?.code ? floor.code + ' · ' : ''}${zone.kind === 'direct' ? 'Group Direct Floor' : 'Company floor'} close-up: includes the manager office and ${floor?.departments?.length ?? 0} departments; highlights only this zone's ${count} members and workstations; other zones are not shown in this scene`,
+      );
   }
 }
 
@@ -1617,10 +1756,16 @@ function initOverlayLabels() {
     const title = document.createElement('strong');
     title.textContent = person.name;
     const meta = document.createElement('small');
-    meta.textContent = person.inTalentPool ? '待聘 · 应聘中' : info.label;
+    meta.textContent = person.inTalentPool ? L('待聘 · 应聘中', 'Open Candidate · applying') : info.label;
     el.append(title, meta);
-    el.title = `${person.name} · ${memberContext(person)} · ${info.label}（${info.detail}）`;
-    el.setAttribute('aria-label', `${person.name}，${memberContext(person)}，${info.label}`);
+    el.title = L(
+      `${person.name} · ${memberContext(person)} · ${info.label}（${info.detail}）`,
+      `${person.name} · ${memberContext(person)} · ${info.label} (${info.detail})`,
+    );
+    el.setAttribute('aria-label', L(
+      `${person.name}，${memberContext(person)}，${info.label}`,
+      `${person.name}, ${memberContext(person)}, ${info.label}`,
+    ));
     labels.append(el);
     memberLabels.set(person.id, { el, person });
   }
@@ -1674,7 +1819,10 @@ function openManagerRoom(floor, room) {
   const info = room?.managerRoom;
   if (!floor || !info) return;
   if (info.vacant) {
-    setNotice(`${info.title}：${info.note || '未指定负责人（空置）'}`, 'warning');
+    setNotice(
+      L(`${info.title}：${info.note || '未指定负责人（空置）'}`, `${info.title}: ${info.note || 'No lead assigned (vacant)'}`),
+      'warning',
+    );
     return;
   }
   if (info.kind === 'direct_coordination') {
@@ -1685,10 +1833,13 @@ function openManagerRoom(floor, room) {
       return;
     }
     if (links.length > 1) {
-      setNotice('直属层含多位部门负责人：请在左侧楼层导航选择具体负责人的个人办公室入口。', 'warning');
+      setNotice(
+        L('直属层含多位部门负责人：请在左侧楼层导航选择具体负责人的个人办公室入口。', 'The Group Direct Floor has several department leads: choose a specific lead\'s personal office entrance in the left floor navigation.'),
+        'warning',
+      );
       return;
     }
-    setNotice(`${info.title}：未指定负责人（空置）`, 'warning');
+    setNotice(L(`${info.title}：未指定负责人（空置）`, `${info.title}: no lead assigned (vacant)`), 'warning');
     return;
   }
   const href = managerStudioHref(floor, info);
@@ -1925,7 +2076,7 @@ function setZone(zoneKey, { push = true, clearMember = true } = {}) {
   if (!state.layout) return;
   const zone = resolveCampusZone(state.layout, zoneKey);
   if (!zone) {
-    setNotice(`未找到分区：${zoneKey}`, 'warning');
+    setNotice(L(`未找到分区：${zoneKey}`, `Zone not found: ${zoneKey}`), 'warning');
     return;
   }
   state.viewVersion += 1;
@@ -2029,7 +2180,7 @@ function hoverAt(x, y) {
 function openMemberOffice(person) {
   const route = officeRouteForMember(person);
   if (!route) {
-    setNotice('该成员缺少稳定办公室地址，未跳转。', 'error');
+    setNotice(L('该成员缺少稳定办公室地址，未跳转。', 'This member has no stable office address; navigation was not performed.'), 'error');
     return;
   }
   window.location.assign(route);
@@ -2040,29 +2191,29 @@ function applyDeepLinkFromLocation({ initial = false } = {}) {
   state.viewVersion += 1;
   stopChatPoll();
   closeCloudDetail();
-  const parsed = parseCampusDeepLink(location.search);
+  const parsed = parseCampusDeepLink(location.search, { lang: i18n.lang });
   const notices = [];
   let zoneKey = ALL_ZONE;
   if (parsed.zoneError) {
-    notices.push(`${parsed.zoneError}，已回到全部总景。`);
+    notices.push(L(`${parsed.zoneError}，已回到全部总景。`, `${parsed.zoneError}; returned to the all-staff overview.`));
   } else {
     const zone = resolveCampusZone(state.layout, parsed.zone);
     if (zone) zoneKey = zone.key;
-    else notices.push(`未找到分区「${parsed.rawZone}」，已回到全部总景。`);
+    else notices.push(L(`未找到分区「${parsed.rawZone}」，已回到全部总景。`, `Zone "${parsed.rawZone}" was not found; returned to the all-staff overview.`));
   }
   let member = null;
   if (parsed.memberError) {
-    notices.push(`${parsed.memberError}，已忽略成员参数。`);
+    notices.push(L(`${parsed.memberError}，已忽略成员参数。`, `${parsed.memberError}; the member parameter was ignored.`));
   } else if (parsed.memberKey) {
     member = findMemberByOfficeKey(state.layout, parsed.memberKey);
-    if (!member) notices.push(`未找到成员 ${parsed.memberKey}，已回到全部总景。`);
+    if (!member) notices.push(L(`未找到成员 ${parsed.memberKey}，已回到全部总景。`, `Member ${parsed.memberKey} was not found; returned to the all-staff overview.`));
   }
-  if (parsed.panelError) notices.push(`${parsed.panelError}，已回到详情页签。`);
+  if (parsed.panelError) notices.push(L(`${parsed.panelError}，已回到详情页签。`, `${parsed.panelError}; returned to the Details tab.`));
   if (member) {
     const requestedZone = resolveCampusZone(state.layout, zoneKey);
     const inZone = requestedZone?.memberIds?.includes(member.id);
     if (zoneKey === ALL_ZONE || !inZone) {
-      if (zoneKey !== ALL_ZONE && !inZone) notices.push('该成员不在指定分区，已切换到其所在分区。');
+      if (zoneKey !== ALL_ZONE && !inZone) notices.push(L('该成员不在指定分区，已切换到其所在分区。', 'This member is not in the requested zone; switched to the member\'s zone.'));
       zoneKey = zoneForMember(state.layout, member);
     }
   }
@@ -2086,6 +2237,7 @@ function applyDeepLinkFromLocation({ initial = false } = {}) {
     zone: state.zoneKey,
     memberKey: member?.officeKey || null,
     panel: member ? state.panelView : 'summary',
+    lang: i18n.lang,
   }));
   if (location.pathname + location.search + String(location.hash || '') !== canonical) history.replaceState({}, '', canonical);
 }
@@ -2128,7 +2280,15 @@ function stopChatPoll({ note = false } = {}) {
   if (note) {
     const draft = chatDraft(poll.officeKey);
     if (draft.result?.requestId === poll.requestId) {
-      draft.result = { tone: 'warning', message: '自动刷新已停止，已停止对话回执轮询；发送结果待核实，可点击「重新检测桌面桥」或手动刷新。', requestId: poll.requestId, state: 'pending' };
+      draft.result = {
+        tone: 'warning',
+        message: L(
+          '自动刷新已停止，已停止对话回执轮询；发送结果待核实，可点击「重新检测桌面桥」或手动刷新。',
+          'Auto-refresh stopped and chat receipt polling has ended; delivery is unverified. Click "Test desktop bridge again" or refresh manually.',
+        ),
+        requestId: poll.requestId,
+        state: 'pending',
+      };
     }
   }
 }
@@ -2142,7 +2302,10 @@ function setAutoRefresh(enabled) {
     const hadPoll = Boolean(state.chatPoll);
     stopChatPoll({ note: hadPoll });
     abortRefresh();
-    state.notice = '自动刷新已停止；不再后台轮询当前分区、任务进度或对话回执。';
+    state.notice = L(
+      '自动刷新已停止；不再后台轮询当前分区、任务进度或对话回执。',
+      'Auto-refresh stopped; the current zone, task progress and chat receipts are no longer polled in the background.',
+    );
     state.noticeKind = 'warning';
   } else {
     state.notice = '';
@@ -2219,14 +2382,14 @@ async function refreshTaskSummary(memberId, { silent = false, signal = null } = 
     let message;
     if (error.status === 401) {
       resetOperatorVerification();
-      state.operator.error = '凭证未通过验证或已失效（401）';
-      message = '凭证未通过验证或已失效，请重新验证操作者凭证。';
+      state.operator.error = L('凭证未通过验证或已失效（401）', 'Credential failed verification or has expired (401)');
+      message = L('凭证未通过验证或已失效，请重新验证操作者凭证。', 'The credential failed verification or has expired; verify the operator credential again.');
     } else if (error.status === 403) {
-      message = '越权：当前操作者无权查看该成员的任务摘要（403）。';
+      message = L('越权：当前操作者无权查看该成员的任务摘要（403）。', 'Forbidden: the current operator cannot view this member\'s task summary (403).');
     } else if (error.status === 404) {
-      message = '当前后端未提供最小任务摘要接口（需要重启后端以加载新路由）。';
+      message = L('当前后端未提供最小任务摘要接口（需要重启后端以加载新路由）。', 'This backend does not provide the minimal task summary endpoint (restart the backend to load the new route).');
     } else {
-      message = `读取任务摘要失败：${error.message || error}`;
+      message = L(`读取任务摘要失败：${error.message || error}`, `Failed to read task summary: ${error.message || error}`);
     }
     state.taskSummaries.set(officeKey, { ...previous, loading: false, error: message });
   }
@@ -2256,12 +2419,12 @@ async function refreshChatStatus(memberId, { silent = false, force = false } = {
     let message;
     if (error.status === 401) {
       resetOperatorVerification();
-      state.operator.error = '凭证未通过验证或已失效（401）';
-      message = '凭证未通过验证或已失效，请重新验证操作者凭证。';
+      state.operator.error = L('凭证未通过验证或已失效（401）', 'Credential failed verification or has expired (401)');
+      message = L('凭证未通过验证或已失效，请重新验证操作者凭证。', 'The credential failed verification or has expired; verify the operator credential again.');
     } else if (error.status === 404) {
-      message = '未连接：当前后端未提供对话桥接口（需要重启后端以加载新路由）。';
+      message = L('未连接：当前后端未提供对话桥接口（需要重启后端以加载新路由）。', 'Not connected: this backend does not provide the chat bridge endpoint (restart the backend to load the new route).');
     } else {
-      message = `检测桌面对话桥失败：${error.message || error}`;
+      message = L(`检测桌面对话桥失败：${error.message || error}`, `Failed to test the desktop chat bridge: ${error.message || error}`);
     }
     state.chatStatuses.set(officeKey, { ...(previous || {}), loading: false, error: message });
     if (state.selectedId === memberId && state.panelView === 'chat') renderSelected();
@@ -2273,20 +2436,29 @@ function applyChatRequestStatus(officeKey, requestId, data) {
   if (!data) return;
   const draft = chatDraft(officeKey);
   let tone = 'warning';
-  let message = `请求状态：${data.state}`;
+  let message = L(`请求状态：${data.state}`, `Request status: ${data.state}`);
   if (data.state === 'pending') {
-    message = '已登记待发送，等待本机桌面端领取（尚未发送）。';
+    message = L('已登记待发送，等待本机桌面端领取（尚未发送）。', 'Registered as pending; waiting for the local desktop app to claim it (not sent yet).');
   } else if (data.state === 'delivering') {
-    message = '本机桌面端已领取，正在通过现有单聊通道发送，等待回执。';
+    message = L('本机桌面端已领取，正在通过现有单聊通道发送，等待回执。', 'The local desktop app claimed it and is sending through the existing direct-chat channel; waiting for a receipt.');
   } else if (data.state === 'delivered') {
     tone = 'success';
-    message = `已由本机桌面端确认发送（桌面通道回执${data.deliveredAt ? ' · ' + formatTime(data.deliveredAt) : ''}）。`;
+    message = L(
+      `已由本机桌面端确认发送（桌面通道回执${data.deliveredAt ? ' · ' + formatTime(data.deliveredAt) : ''}）。`,
+      `Confirmed as sent by the local desktop app (desktop channel receipt${data.deliveredAt ? ' · ' + formatTime(data.deliveredAt) : ''}).`,
+    );
   } else if (data.state === 'failed') {
     tone = 'error';
-    message = `桌面端发送失败，未送达${data.errorCode ? '（' + data.errorCode + '）' : ''}。`;
+    message = L(
+      `桌面端发送失败，未送达${data.errorCode ? '（' + data.errorCode + '）' : ''}。`,
+      `Desktop delivery failed; not delivered${data.errorCode ? ' (' + data.errorCode + ')' : ''}.`,
+    );
   } else if (data.state === 'uncertain') {
     tone = 'warning';
-    message = '发送状态待核实：桌面端领取后未回执，不会自动重发；请到桌面单聊核对。';
+    message = L(
+      '发送状态待核实：桌面端领取后未回执，不会自动重发；请到桌面单聊核对。',
+      'Delivery is unverified: the desktop app claimed it but sent no receipt, and it will not be retried automatically; check desktop direct chat.',
+    );
   }
   draft.result = { tone, message, requestId, state: data.state };
   if (state.selectedId && state.memberById.get(state.selectedId)?.officeKey === officeKey) renderSelected();
@@ -2304,7 +2476,7 @@ async function refreshChatRequest(requestId, officeKey, { signal = null } = {}) 
     if (error?.name === 'AbortError') return null;
     if (error.status === 401) {
       resetOperatorVerification();
-      state.operator.error = '凭证未通过验证或已失效（401）';
+      state.operator.error = L('凭证未通过验证或已失效（401）', 'Credential failed verification or has expired (401)');
       if (state.selectedId) renderSelected();
     }
     return null;
@@ -2319,7 +2491,13 @@ function pollCloudChatOpen(requestId, officeKey) {
   const schedule = () => {
     if (attempts >= 8) {
       if (selectedMember()?.officeKey === officeKey && entry.result?.tone !== 'error') {
-        entry.result = { tone: 'warning', message: '等待桌面端确认超时；如果桌面端已切换账号并显示该 Muse 的页面，说明已打开。' };
+        entry.result = {
+          tone: 'warning',
+          message: L(
+            '等待桌面端确认超时；如果桌面端已切换账号并显示该 Muse 的页面，说明已打开。',
+            'Timed out waiting for desktop confirmation; if the desktop app switched accounts and shows this Muse page, it has opened.',
+          ),
+        };
         renderSelected();
       }
       return;
@@ -2333,20 +2511,20 @@ function pollCloudChatOpen(requestId, officeKey) {
           const view = await apiAuth(`/api/campus/org/chat/open/${encodeURIComponent(requestId)}`, token, { timeout: 8000 });
           if (selectedMember()?.officeKey !== officeKey) return;
           if (view.state === 'opened') {
-            entry.result = { tone: 'success', message: '桌面端已打开该成员的云端 Muse 对话页。' };
+            entry.result = { tone: 'success', message: L('桌面端已打开该成员的云端 Muse 对话页。', 'The desktop app opened this member\'s Muse cloud chat page.') };
             renderSelected();
             return;
           }
           if (view.state === 'failed' || view.state === 'expired') {
             const reason = view.errorCode === 'local_account_unavailable'
-              ? '本机该 Muse 账号未登录或不可用。'
+              ? L('本机该 Muse 账号未登录或不可用。', 'That Muse account is not signed in or is unavailable on this machine.')
               : view.errorCode === 'open_unsupported'
-                ? '桌面端版本暂不支持打开云端对话页。'
+                ? L('桌面端版本暂不支持打开云端对话页。', 'This desktop version does not support opening the cloud chat page yet.')
                 : view.errorCode === 'binding_mismatch'
-                  ? '桌面端账号与该成员绑定不一致。'
+                  ? L('桌面端账号与该成员绑定不一致。', 'The desktop account does not match this member\'s binding.')
                   : view.errorCode === 'open_request_expired'
-                    ? '桌面端未及时响应，请求已过期；请重新点击。'
-                    : '桌面端未能打开该成员的云端对话页。';
+                    ? L('桌面端未及时响应，请求已过期；请重新点击。', 'The desktop app did not respond in time and the request expired; click again.')
+                    : L('桌面端未能打开该成员的云端对话页。', 'The desktop app could not open this member\'s cloud chat page.');
             entry.result = { tone: 'error', message: reason };
             renderSelected();
             return;
@@ -2369,7 +2547,10 @@ async function openCloudChatForSelected() {
   if (entry.loading) return;
   if (!(await ensureOperator())) {
     if (selectedMember()?.officeKey === officeKey) {
-      entry.result = { tone: 'error', message: state.operator.error || '操作者凭证未通过验证，未请求打开云端对话页。' };
+      entry.result = {
+        tone: 'error',
+        message: state.operator.error || L('操作者凭证未通过验证，未请求打开云端对话页。', 'Operator credential was not verified; the cloud chat page was not requested to open.'),
+      };
       renderSelected();
     }
     return;
@@ -2387,25 +2568,43 @@ async function openCloudChatForSelected() {
     const providerId = String(binding?.providerId || '');
     const accountUuid = String(binding?.accountUuid || '');
     if (providerId !== 'muse' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(accountUuid)) {
-      entry.result = { tone: 'error', message: '该成员缺少可打开的 Muse 账号绑定。' };
+      entry.result = { tone: 'error', message: L('该成员缺少可打开的 Muse 账号绑定。', 'This member has no openable Muse account binding.') };
       return;
     }
     const desktop = electronDesktop();
     if (desktop && typeof desktop.openCloudChat === 'function') {
       const opened = await desktop.openCloudChat({ providerId, accountUuid });
       if (opened?.ok) {
-        entry.result = { tone: 'success', message: `已在桌面端打开该成员的云端 Muse 对话页${opened.alias ? `（${opened.alias}）` : ''}。` };
+        entry.result = {
+          tone: 'success',
+          message: L(
+            `已在桌面端打开该成员的云端 Muse 对话页${opened.alias ? `（${opened.alias}）` : ''}。`,
+            `Opened this member's Muse cloud chat page in the desktop app${opened.alias ? ` (${opened.alias})` : ''}.`,
+          ),
+        };
       } else if (opened?.reason === 'account_not_found') {
-        entry.result = { tone: 'warning', message: '本机桌面端还没有这个 Muse 账号：请打开桌面端「账号管理」新增并登录该账号（它的账号 UUID 需与该成员的账号绑定一致）。' };
+        entry.result = {
+          tone: 'warning',
+          message: L(
+            '本机桌面端还没有这个 Muse 账号：请打开桌面端「账号管理」新增并登录该账号（它的账号 UUID 需与该成员的账号绑定一致）。',
+            'The local desktop app does not have this Muse account yet: open Account Manager in the desktop app to add and sign in to it (its account UUID must match this member\'s account binding).',
+          ),
+        };
       } else {
-        entry.result = { tone: 'error', message: '桌面端未能打开该成员的云端 Muse 对话页。' };
+        entry.result = { tone: 'error', message: L('桌面端未能打开该成员的云端 Muse 对话页。', 'The desktop app could not open this member\'s Muse cloud chat page.') };
       }
       return;
     }
     const parentOrigin = embeddedParentOrigin();
     if (parentOrigin) {
       window.parent.postMessage({ type: 'mcc:open-account', providerId, accountUuid }, parentOrigin);
-      entry.result = { tone: 'success', message: '已请求桌面端切换到该成员的 Muse 账号并打开云端对话页。如未跳转，请确认桌面端已添加并登录这个账号。' };
+      entry.result = {
+        tone: 'success',
+        message: L(
+          '已请求桌面端切换到该成员的 Muse 账号并打开云端对话页。如未跳转，请确认桌面端已添加并登录这个账号。',
+          'Requested the desktop app to switch to this member\'s Muse account and open the cloud chat page. If it did not switch, confirm the account has been added and signed in on the desktop app.',
+        ),
+      };
       return;
     }
     const created = await apiAuth('/api/campus/org/chat/open', operatorToken(), {
@@ -2413,19 +2612,28 @@ async function openCloudChatForSelected() {
       timeout: 12000,
       body: { officeKey, requestId: newRequestId() },
     });
-    entry.result = { tone: 'success', message: '已通知桌面端（Muse 执行端）打开该成员的云端 Muse 对话页，等待桌面端确认…' };
+    entry.result = {
+      tone: 'success',
+      message: L('已通知桌面端（Muse 执行端）打开该成员的云端 Muse 对话页，等待桌面端确认…', 'Notified the desktop app (Muse runner) to open this member\'s Muse cloud chat page; waiting for desktop confirmation…'),
+    };
     pollCloudChatOpen(created?.id, officeKey);
   } catch (error) {
     if (selectedMember()?.officeKey !== officeKey) return;
     if (error?.status === 403) {
-      entry.result = { tone: 'error', message: '越权：只有园区所有者凭证可以读取账号绑定并打开云端对话页。' };
+      entry.result = { tone: 'error', message: L('越权：只有园区所有者凭证可以读取账号绑定并打开云端对话页。', 'Forbidden: only the campus owner credential can read account bindings and open the cloud chat page.') };
     } else if (error?.status === 409 && /bridge offline/i.test(error.message || '')) {
-      entry.result = { tone: 'warning', message: '桌面端未连接：请在 Muse Creative Campus 桌面端「指挥中心 → 本地扩展 → 3D 园区」中打开本页后点击，或先在「Muse 执行端」为该成员启动对话桥。' };
+      entry.result = {
+        tone: 'warning',
+        message: L(
+          '桌面端未连接：请在 Muse Creative Campus 桌面端「指挥中心 → 本地扩展 → 3D 园区」中打开本页后点击，或先在「Muse 执行端」为该成员启动对话桥。',
+          'Desktop not connected: open this page from Command Center → Local Extensions → 3D Campus in the Muse Creative Campus desktop app and click, or start the chat bridge for this member in Muse Runner first.',
+        ),
+      };
     } else if (error?.status === 401) {
       resetOperatorVerification();
-      entry.result = { tone: 'error', message: '操作者凭证已失效（401），请重新验证。' };
+      entry.result = { tone: 'error', message: L('操作者凭证已失效（401），请重新验证。', 'Operator credential has expired (401); verify it again.') };
     } else {
-      entry.result = { tone: 'error', message: `无法打开云端对话页：${error?.message || error}` };
+      entry.result = { tone: 'error', message: L(`无法打开云端对话页：${error?.message || error}`, `Could not open the cloud chat page: ${error?.message || error}`) };
     }
   } finally {
     entry.loading = false;
@@ -2440,7 +2648,10 @@ function pollChatRequest(requestId, officeKey, memberId) {
     if (draft.result?.requestId === requestId) {
       draft.result = {
         tone: 'warning',
-        message: '已登记发送请求（尚未确认送达）。自动刷新已停止，不会后台轮询回执；可手动刷新或恢复自动刷新后重新检测。',
+        message: L(
+          '已登记发送请求（尚未确认送达）。自动刷新已停止，不会后台轮询回执；可手动刷新或恢复自动刷新后重新检测。',
+          'Send request registered (delivery not confirmed). Auto-refresh is stopped and receipts are not polled in the background; refresh manually or resume auto-refresh, then test again.',
+        ),
         requestId,
         state: 'pending',
       };
@@ -2460,7 +2671,13 @@ function pollChatRequest(requestId, officeKey, memberId) {
       state.chatPoll = null;
       const draft = chatDraft(officeKey);
       if (draft.result?.requestId === requestId && draft.result.state === 'pending') {
-        draft.result = { ...draft.result, message: '发送回执仍在等待桌面端；已停止自动轮询，可点击「重新检测桌面桥」查看最新回执。' };
+        draft.result = {
+          ...draft.result,
+          message: L(
+            '发送回执仍在等待桌面端；已停止自动轮询，可点击「重新检测桌面桥」查看最新回执。',
+            'Still waiting for a desktop receipt; automatic polling has stopped. Click "Test desktop bridge again" to check the latest receipt.',
+          ),
+        };
       }
       if (state.selectedId === memberId) renderSelected();
       return;
@@ -2504,7 +2721,11 @@ async function refreshCurrent({ manual = false, silent = false } = {}) {
   let reloaded = false;
   try {
     if (zone && ['department', 'company', 'direct', 'talent'].includes(zone.kind)) {
-      const result = await fetchZoneMembers(path => api(path, { signal: controller.signal }), zone, { limit: DIRECTORY_PAGE_LIMIT });
+      const result = await fetchZoneMembers(
+        path => api(path, { signal: controller.signal }),
+        zone,
+        { limit: DIRECTORY_PAGE_LIMIT, lang: i18n.lang },
+      );
       if (version !== state.loadVersion || state.viewVersion !== viewVersion || state.zoneKey !== zoneAtStart) return;
       const expectedIds = new Set(zone.memberIds);
       const fetchedIds = new Set(result.items.map(item => item.memberId));
@@ -2525,10 +2746,13 @@ async function refreshCurrent({ manual = false, silent = false } = {}) {
     } else if (zone && zone.kind === 'all') {
       let directory;
       try {
-        directory = await loadCampusDirectory(path => api(path, { signal: controller.signal }), { limit: DIRECTORY_PAGE_LIMIT });
+        directory = await loadCampusDirectory(
+          path => api(path, { signal: controller.signal }),
+          { limit: DIRECTORY_PAGE_LIMIT, lang: i18n.lang },
+        );
       } catch (error) {
         if (error?.name === 'AbortError') throw error;
-        if (/不一致|不完整/.test(String(error?.message || ''))) {
+        if (/不一致|不完整|does not match|incomplete/i.test(String(error?.message || ''))) {
           reloaded = true;
           await reloadPreservingView(zoneAtStart, selectedKey);
           return;
@@ -2596,7 +2820,7 @@ async function refreshCurrent({ manual = false, silent = false } = {}) {
   } catch (error) {
     if (error?.name === 'AbortError' || version !== state.loadVersion) return;
     state.lastRefreshError = error?.message || String(error);
-    if (!silent && manual) setNotice(`刷新失败：${state.lastRefreshError}`, 'error');
+    if (!silent && manual) setNotice(L(`刷新失败：${state.lastRefreshError}`, `Refresh failed: ${state.lastRefreshError}`), 'error');
   } finally {
     if (state.refreshController === controller) state.refreshController = null;
     if (version === state.loadVersion) {
@@ -2849,7 +3073,7 @@ async function submitJob(form) {
   const officeKey = form.dataset.targetOfficeKey;
   const memberId = form.dataset.targetMemberId;
   if (!officeKey || officeKey !== person.officeKey || memberId !== person.memberId) {
-    setNotice('目标成员已切换，未提交派活；请重新确认对象。', 'warning');
+    setNotice(L('目标成员已切换，未提交派活；请重新确认对象。', 'The target member changed; work was not dispatched. Confirm the target again.'), 'warning');
     return;
   }
   const draft = jobDraft(person.officeKey);
@@ -2864,23 +3088,23 @@ async function submitJob(form) {
   const title = draft.title.trim();
   const prompt = draft.prompt.trim();
   if (!title || !prompt) {
-    draft.result = { tone: 'error', message: '请填写任务标题与任务说明后再提交；未发送请求。' };
+    draft.result = { tone: 'error', message: L('请填写任务标题与任务说明后再提交；未发送请求。', 'Enter a task title and instructions before submitting; no request was sent.') };
     renderSelected();
     return;
   }
   if (!(await ensureOperator())) {
-    draft.result = { tone: 'error', message: state.operator.error || '操作者凭证未通过验证，未提交任务。' };
+    draft.result = { tone: 'error', message: state.operator.error || L('操作者凭证未通过验证，未提交任务。', 'Operator credential was not verified; the task was not submitted.') };
     if (state.selectedId === memberId) renderSelected();
     return;
   }
   if (state.selectedId !== memberId || state.memberById.get(memberId)?.officeKey !== officeKey) {
-    draft.result = { tone: 'warning', message: '操作期间已切换成员，本次提交未发出；请回到原成员面板重试。' };
+    draft.result = { tone: 'warning', message: L('操作期间已切换成员，本次提交未发出；请回到原成员面板重试。', 'The member changed during the operation; this submission was not sent. Return to the original member panel and try again.') };
     return;
   }
   const token = operatorToken();
   const departmentId = person.effectiveDepartmentId || person.departmentId;
   if (!departmentId) {
-    draft.result = { tone: 'error', message: '成员缺少当前部门，未提交任务。' };
+    draft.result = { tone: 'error', message: L('成员缺少当前部门，未提交任务。', 'The member has no current department; the task was not submitted.') };
     renderSelected();
     return;
   }
@@ -2903,9 +3127,15 @@ async function submitJob(form) {
       },
     });
     if (data.repeated) {
-      draft.result = { tone: 'warning', message: '重复提交：服务端返回同一任务，未新建。' };
+      draft.result = { tone: 'warning', message: L('重复提交：服务端返回同一任务，未新建。', 'Duplicate submission: the server returned the same task; no new task was created.') };
     } else {
-      draft.result = { tone: 'success', message: '已创建任务（排队中），等待成员领取。任务正文不会在详情或任务摘要中显示。' };
+      draft.result = {
+        tone: 'success',
+        message: L(
+          '已创建任务（排队中），等待成员领取。任务正文不会在详情或任务摘要中显示。',
+          'Task created (queued) and waiting for the member to claim it. The task body is not shown in details or task summaries.',
+        ),
+      };
     }
     draft.title = '';
     draft.prompt = '';
@@ -2914,25 +3144,25 @@ async function submitJob(form) {
     await refreshTaskSummary(memberId, { silent: true });
   } catch (error) {
     if (error?.name === 'AbortError') {
-      draft.result = { tone: 'warning', message: '提交超时：结果未知，可能已到达服务端。请先刷新任务进度，或用同一请求编号重试（不会重复新建）。' };
+      draft.result = { tone: 'warning', message: L('提交超时：结果未知，可能已到达服务端。请先刷新任务进度，或用同一请求编号重试（不会重复新建）。', 'Submission timed out: the result is unknown and may have reached the server. Refresh task progress first, or retry with the same request ID (no duplicate will be created).') };
     } else if (error.status === 401) {
       resetOperatorVerification();
-      state.operator.error = '凭证未通过验证或已失效（401）';
-      draft.result = { tone: 'error', message: '凭证未通过验证或已失效（401），未创建任务。请重新验证操作者凭证。' };
+      state.operator.error = L('凭证未通过验证或已失效（401）', 'Credential failed verification or has expired (401)');
+      draft.result = { tone: 'error', message: L('凭证未通过验证或已失效（401），未创建任务。请重新验证操作者凭证。', 'The credential failed verification or has expired (401); no task was created. Verify the operator credential again.') };
     } else if (error.status === 403) {
-      draft.result = { tone: 'error', message: '越权：当前操作者无权给该成员所在部门派活，服务端已拒绝，未创建任务。' };
+      draft.result = { tone: 'error', message: L('越权：当前操作者无权给该成员所在部门派活，服务端已拒绝，未创建任务。', 'Forbidden: the current operator cannot dispatch work to this member\'s department; the server rejected it and no task was created.') };
     } else if (error.status === 409 && /request ID already used/i.test(error.message)) {
       draft.requestId = newRequestId();
       draft.lastSubmittedFingerprint = null;
-      draft.result = { tone: 'error', message: '请求编号冲突：同一请求编号被用于不同内容，未新建任务；已生成新请求编号，请重新提交。' };
+      draft.result = { tone: 'error', message: L('请求编号冲突：同一请求编号被用于不同内容，未新建任务；已生成新请求编号，请重新提交。', 'Request ID conflict: the same request ID was used for different content; no new task was created. A new request ID was generated; submit again.') };
     } else if (error.status === 409) {
-      draft.result = { tone: 'error', message: `服务端拒绝（409）：${error.message || '任务限制或重复冲突'}；未新建任务。` };
+      draft.result = { tone: 'error', message: L(`服务端拒绝（409）：${error.message || '任务限制或重复冲突'}；未新建任务。`, `Server rejected the request (409): ${error.message || 'task limit or duplicate conflict'}; no new task was created.`) };
     } else if (error.status === 404) {
-      draft.result = { tone: 'error', message: '成员或部门不存在（404），未创建任务。' };
+      draft.result = { tone: 'error', message: L('成员或部门不存在（404），未创建任务。', 'Member or department not found (404); no task was created.') };
     } else if (error.status === 400) {
-      draft.result = { tone: 'error', message: `请求格式或目标无效（400）：${error.message || ''}；未创建任务。` };
+      draft.result = { tone: 'error', message: L(`请求格式或目标无效（400）：${error.message || ''}；未创建任务。`, `Invalid request format or target (400): ${error.message || ''}; no task was created.`) };
     } else {
-      draft.result = { tone: 'warning', message: `结果未知：请求可能已到达服务端，但未收到确认（${error.message || error}）。请先刷新任务进度，或用同一请求编号重试；不会重复新建。` };
+      draft.result = { tone: 'warning', message: L(`结果未知：请求可能已到达服务端，但未收到确认（${error.message || error}）。请先刷新任务进度，或用同一请求编号重试；不会重复新建。`, `Result unknown: the request may have reached the server but no confirmation was received (${error.message || error}). Refresh task progress first, or retry with the same request ID; no duplicate will be created.`) };
     }
   } finally {
     draft.submitting = false;
@@ -2949,24 +3179,24 @@ async function submitChat(form) {
   const officeKey = form.dataset.targetOfficeKey;
   const memberId = form.dataset.targetMemberId;
   if (!officeKey || officeKey !== person.officeKey || memberId !== person.memberId) {
-    setNotice('目标成员已切换，未发送对话请求；请重新确认对象。', 'warning');
+    setNotice(L('目标成员已切换，未发送对话请求；请重新确认对象。', 'The target member changed; the chat request was not sent. Confirm the target again.'), 'warning');
     return;
   }
   const draft = chatDraft(person.officeKey);
   if (draft.submitting) return;
   const content = draft.content.trim();
   if (!content) {
-    draft.result = { tone: 'error', message: '请填写消息内容后再登记；未发送请求。' };
+    draft.result = { tone: 'error', message: L('请填写消息内容后再登记；未发送请求。', 'Enter message content before registering; no request was sent.') };
     renderSelected();
     return;
   }
   if (!(await ensureOperator())) {
-    draft.result = { tone: 'error', message: state.operator.error || '操作者凭证未通过验证，未登记对话请求。' };
+    draft.result = { tone: 'error', message: state.operator.error || L('操作者凭证未通过验证，未登记对话请求。', 'Operator credential was not verified; the chat request was not registered.') };
     if (state.selectedId === memberId) renderSelected();
     return;
   }
   if (state.selectedId !== memberId || state.memberById.get(memberId)?.officeKey !== officeKey) {
-    draft.result = { tone: 'warning', message: '操作期间已切换成员，本次对话请求未发出。' };
+    draft.result = { tone: 'warning', message: L('操作期间已切换成员，本次对话请求未发出。', 'The member changed during the operation; this chat request was not sent.') };
     return;
   }
   const token = operatorToken();
@@ -2978,7 +3208,7 @@ async function submitChat(form) {
     if (!status?.eligible) {
       draft.submitting = false;
       const detail = state.chatStatuses.get(officeKey)?.error || chatReasonText(status?.reason, person);
-      draft.result = { tone: 'error', message: `未连接或不可发送：${detail} 未登记请求。` };
+      draft.result = { tone: 'error', message: L(`未连接或不可发送：${detail} 未登记请求。`, `Not connected or cannot send: ${detail} No request was registered.`) };
       if (state.selectedId === memberId) renderSelected();
       return;
     }
@@ -2995,7 +3225,9 @@ async function submitChat(form) {
     draft.submitting = false;
     draft.result = {
       tone: data.repeated ? 'warning' : 'warning',
-      message: data.repeated ? '重复提交：服务端返回同一请求，未重复发送。' : '已登记发送请求（尚未发送），等待本机桌面端领取并回执。',
+      message: data.repeated
+        ? L('重复提交：服务端返回同一请求，未重复发送。', 'Duplicate submission: the server returned the same request; nothing was sent again.')
+        : L('已登记发送请求（尚未发送），等待本机桌面端领取并回执。', 'Send request registered (not sent yet); waiting for the local desktop app to claim it and return a receipt.'),
       requestId: data.id,
       state: data.state || 'pending',
     };
@@ -3007,24 +3239,24 @@ async function submitChat(form) {
   } catch (error) {
     draft.submitting = false;
     if (error?.name === 'AbortError') {
-      draft.result = { tone: 'warning', message: '登记超时：结果未知，可能已登记。请重新检测回执，不要用新请求编号重复发送。' };
+      draft.result = { tone: 'warning', message: L('登记超时：结果未知，可能已登记。请重新检测回执，不要用新请求编号重复发送。', 'Registration timed out: the result is unknown and may have been registered. Check the receipt again; do not resend with a new request ID.') };
     } else if (error.status === 401) {
       resetOperatorVerification();
-      state.operator.error = '凭证未通过验证或已失效（401）';
-      draft.result = { tone: 'error', message: '凭证未通过验证或已失效（401），未登记对话请求。请重新验证操作者凭证。' };
+      state.operator.error = L('凭证未通过验证或已失效（401）', 'Credential failed verification or has expired (401)');
+      draft.result = { tone: 'error', message: L('凭证未通过验证或已失效（401），未登记对话请求。请重新验证操作者凭证。', 'The credential failed verification or has expired (401); the chat request was not registered. Verify the operator credential again.') };
     } else if (error.status === 403) {
-      draft.result = { tone: 'error', message: '当前操作者身份不能向该成员发起对话（403），未登记请求。' };
+      draft.result = { tone: 'error', message: L('当前操作者身份不能向该成员发起对话（403），未登记请求。', 'The current operator identity cannot start a chat with this member (403); no request was registered.') };
     } else if (error.status === 409 && /chat bridge offline/i.test(error.message)) {
-      draft.result = { tone: 'error', message: '未连接：桌面对话桥离线，未登记请求。请先在本机桌面端完成该成员的绑定并启动执行端。' };
+      draft.result = { tone: 'error', message: L('未连接：桌面对话桥离线，未登记请求。请先在本机桌面端完成该成员的绑定并启动执行端。', 'Not connected: the desktop chat bridge is offline and no request was registered. Complete this member\'s binding and start the runner in the local desktop app first.') };
       void refreshChatStatus(memberId, { silent: true, force: true });
     } else if (error.status === 409 && /request ID already used/i.test(error.message)) {
       draft.requestId = newRequestId();
       draft.lastSubmittedFingerprint = null;
-      draft.result = { tone: 'error', message: '请求编号冲突：同一请求编号被用于不同消息，未登记新请求；已生成新请求编号，请重新提交。' };
+      draft.result = { tone: 'error', message: L('请求编号冲突：同一请求编号被用于不同消息，未登记新请求；已生成新请求编号，请重新提交。', 'Request ID conflict: the same request ID was used for different messages; no new request was registered. A new request ID was generated; submit again.') };
     } else if (error.status === 409) {
-      draft.result = { tone: 'error', message: `服务端拒绝（409）：${error.message || '请求限制'}；未登记请求。` };
+      draft.result = { tone: 'error', message: L(`服务端拒绝（409）：${error.message || '请求限制'}；未登记请求。`, `Server rejected the request (409): ${error.message || 'request limit'}; no request was registered.`) };
     } else {
-      draft.result = { tone: 'warning', message: `结果未知：请求可能已登记，但未收到确认（${error.message || error}）。请重新检测回执，不要新建重复请求。` };
+      draft.result = { tone: 'warning', message: L(`结果未知：请求可能已登记，但未收到确认（${error.message || error}）。请重新检测回执，不要新建重复请求。`, `Result unknown: the request may have been registered but no confirmation was received (${error.message || error}). Check the receipt again; do not create a duplicate request.`) };
     }
     if (state.selectedId === memberId) renderSelected({ preserveFocus: false });
   } finally {
@@ -3288,22 +3520,23 @@ async function loadAll({ preserve = null, fromRefresh = false } = {}) {
   $('empty').hidden = true;
   $('fallback').hidden = true;
   $('loading-bar').style.width = '0%';
-  $('loading-text').textContent = '读取组织总览…';
+  $('loading-text').textContent = L('读取组织总览…', 'Reading organization overview…');
   $('loading-detail').textContent = '';
-  $('ov-connection').textContent = '正在读取组织目录…';
+  $('ov-connection').textContent = L('正在读取组织目录…', 'Reading organization directory…');
   $('ov-connection').classList.remove('is-error');
   $('ov-source-badge').className = 'ov-badge';
-  $('ov-source-badge').textContent = '连接中';
+  $('ov-source-badge').textContent = L('连接中', 'Connecting');
   updateAutoRefreshButton();
   renderUpdated();
   renderBanner();
   try {
     const directory = await loadCampusDirectory(api, {
       limit: DIRECTORY_PAGE_LIMIT,
+      lang: i18n.lang,
       onProgress: progress => { if (version === state.loadVersion) setLoadingProgress(progress); },
     });
     if (version !== state.loadVersion) return;
-    const layout = buildCampusLayout(directory);
+    const layout = buildCampusLayout(directory, { lang: i18n.lang });
     state.directory = directory;
     state.layout = layout;
     state.memberById = new Map(layout.people.map(person => [person.id, person]));
@@ -3321,7 +3554,7 @@ async function loadAll({ preserve = null, fromRefresh = false } = {}) {
     document.body.dataset.employeeCount = String(directory.employees.length);
     document.body.dataset.talentCount = String(directory.talentPool.length);
     $('loading').hidden = true;
-    $('ov-connection').textContent = '已连接';
+    $('ov-connection').textContent = L('已连接', 'Connected');
     renderSource();
     renderNav();
     renderRoster();
@@ -3330,7 +3563,10 @@ async function loadAll({ preserve = null, fromRefresh = false } = {}) {
     const sceneReady = await ensureScene();
     if (version !== state.loadVersion) return;
     if (!layout.people.length) {
-      $('empty-text').textContent = '组织总览与分页目录均为 0 位成员；未显示任何虚构角色或占位员工。';
+      $('empty-text').textContent = L(
+        '组织总览与分页目录均为 0 位成员；未显示任何虚构角色或占位员工。',
+        'The organization overview and paginated directories both contain 0 members; no fictional characters or placeholder employees are shown.',
+      );
       $('empty').hidden = false;
       if (sceneReady) {
         initOverlayLabels();
@@ -3363,6 +3599,7 @@ async function loadAll({ preserve = null, fromRefresh = false } = {}) {
         zone: state.zoneKey,
         memberKey: member?.officeKey || null,
         panel: member ? state.panelView : 'summary',
+        lang: i18n.lang,
       }));
       if (location.pathname + location.search + String(location.hash || '') !== canonical) history.replaceState({}, '', canonical);
     } else {
@@ -3388,7 +3625,7 @@ async function loadAll({ preserve = null, fromRefresh = false } = {}) {
     $('error').hidden = false;
     $('empty').hidden = true;
     $('error-text').textContent = error?.message || String(error);
-    $('ov-connection').textContent = '连接失败';
+    $('ov-connection').textContent = L('连接失败', 'Connection failed');
     $('ov-connection').classList.add('is-error');
     renderSource();
     renderNav();
@@ -3493,9 +3730,12 @@ function updatePendingPromptBanner(list) {
     banner.innerHTML = '';
     return;
   }
-  const names = items.slice(0, 4).map((item) => item.alias).join('、');
+  const names = items.slice(0, 4).map((item) => item.alias).join(L('、', ', '));
   banner.hidden = false;
-  banner.innerHTML = `<strong>待你处理：</strong>${esc(names)}${items.length > 4 ? ` 等 ${items.length} 个账号` : ''} 有 ${total} 个选择/授权在等您 → <a href="/campus-prompts.html">查看并选择</a>`;
+  banner.innerHTML = L(
+    `<strong>待你处理：</strong>${esc(names)}${items.length > 4 ? ` 等 ${items.length} 个账号` : ''} 有 ${total} 个选择/授权在等您 → <a href="/campus-prompts.html">查看并选择</a>`,
+    `<strong>Needs your attention:</strong> ${esc(names)}${items.length > 4 ? ` and ${items.length} accounts` : ''} have ${total} pending choices/approvals → <a href="/campus-prompts.html">Review and choose</a>`,
+  );
 }
 
 async function initElectronDesktop() {

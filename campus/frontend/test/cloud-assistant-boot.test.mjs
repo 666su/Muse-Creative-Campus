@@ -319,6 +319,7 @@ test('cloud bubbles: 100 members, zone/department/account switching, hover-only 
     .replace("from '/preview/office-org-view.js'", `from '${toUrl(path.join(projectRoot, 'public/office-org-view.js'))}'`)
     .replace("from './campus-overview-core.js'", `from '${toUrl(path.join(frontendDir, 'campus-overview-core.js'))}'`)
     .replace("from './cloud-assistant-core.js'", `from '${toUrl(path.join(frontendDir, 'cloud-assistant-core.js'))}'`)
+    .replace("from './campus-i18n.js'", `from '${toUrl(path.join(frontendDir, 'campus-i18n.js'))}'`)
     .replace("import('/preview/office-scene.js')", `import('${toUrl(stub)}')`);
   const controllerPath = path.join(scratchDir, 'campus-overview.js');
   fs.writeFileSync(controllerPath, source, 'utf8');

@@ -5,6 +5,8 @@
 // in-campus full-text modal. "cloud-assistant" and "campus-task-receipt" are
 // distinct sources and must never be presented as the same thing.
 
+import { campusPick, normalizeCampusLang } from './campus-i18n.js';
+
 export const CLOUD_STATUS = Object.freeze({
   READY: 'ready',
   NOT_SYNCED: 'not_synced',
@@ -26,15 +28,32 @@ export const CLOUD_SOURCE_LABELS = Object.freeze({
   'campus-task-receipt': '园区任务回执（独立来源，非云端聊天）',
 });
 
+const CLOUD_STATUS_LABELS_EN = Object.freeze({
+  ready: 'Latest synced assistant message',
+  not_synced: 'Assistant message not synced yet',
+  login_required: 'Sign in to the Muse account',
+  unbound: 'No Muse account linked',
+  loading: 'Reading the latest synced assistant message…',
+});
+
+const CLOUD_SOURCE_LABELS_EN = Object.freeze({
+  'cloud-assistant': 'Muse cloud assistant message (read-only sync)',
+  'campus-task-receipt': 'Campus task receipt (separate source, not cloud chat)',
+});
+
 const STATUS_VALUES = new Set(Object.values(CLOUD_STATUS));
 const SOURCE_VALUES = new Set(Object.keys(CLOUD_SOURCE_LABELS));
 
-export function cloudSourceLabel(source) {
-  return CLOUD_SOURCE_LABELS[source] || '未知来源（不是云端聊天）';
+export function cloudSourceLabel(source, lang = 'zh-CN') {
+  const en = normalizeCampusLang(lang) === 'en';
+  const labels = en ? CLOUD_SOURCE_LABELS_EN : CLOUD_SOURCE_LABELS;
+  return labels[source] || campusPick(lang, '未知来源（不是云端聊天）', 'Unknown source (not cloud chat)');
 }
 
-export function cloudStatusLabel(status) {
-  return CLOUD_STATUS_LABELS[status] || '尚未同步助手消息';
+export function cloudStatusLabel(status, lang = 'zh-CN') {
+  const en = normalizeCampusLang(lang) === 'en';
+  const labels = en ? CLOUD_STATUS_LABELS_EN : CLOUD_STATUS_LABELS;
+  return labels[status] || campusPick(lang, '尚未同步助手消息', 'Assistant message not synced yet');
 }
 
 export function previewCloudText(raw, maxChars = 220) {
@@ -54,7 +73,7 @@ function normalizeTimestamp(value) {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
 }
 
-export function normalizeCloudAssistantState(raw) {
+export function normalizeCloudAssistantState(raw, { lang = 'zh-CN' } = {}) {
   if (!raw || typeof raw !== 'object') {
     return { status: CLOUD_STATUS.NOT_SYNCED, reason: 'no_state', message: null, loading: false };
   }
@@ -71,7 +90,7 @@ export function normalizeCloudAssistantState(raw) {
       message = {
         text: text.slice(0, 8000),
         source,
-        sourceLabel: cloudSourceLabel(source),
+        sourceLabel: cloudSourceLabel(source, lang),
         messageAt: normalizeTimestamp(raw.message.messageAt),
         syncedAt: normalizeTimestamp(raw.message.syncedAt),
       };
@@ -88,14 +107,15 @@ export function normalizeCloudAssistantState(raw) {
   };
 }
 
-export function cloudAssistantView(person, rawState) {
+export function cloudAssistantView(person, rawState, { lang = 'zh-CN' } = {}) {
+  const pick = (zh, value) => campusPick(lang, zh, value);
   const linked = !person || person.accountLinked !== false;
   if (!linked) {
     return {
       status: CLOUD_STATUS.UNBOUND,
-      statusLabel: CLOUD_STATUS_LABELS.unbound,
-      detail: '该成员尚未绑定 Muse 账号 UUID。',
-      preview: CLOUD_STATUS_LABELS.unbound,
+      statusLabel: cloudStatusLabel(CLOUD_STATUS.UNBOUND, lang),
+      detail: pick('该成员尚未绑定 Muse 账号 UUID。', 'This member has no Muse account UUID linked yet.'),
+      preview: cloudStatusLabel(CLOUD_STATUS.UNBOUND, lang),
       isMessage: false,
       source: null,
       sourceLabel: '',
@@ -107,9 +127,9 @@ export function cloudAssistantView(person, rawState) {
   if (state.loading) {
     return {
       status: CLOUD_STATUS.LOADING,
-      statusLabel: CLOUD_STATUS_LABELS.loading,
-      detail: '正在读取该成员最近一次实际同步的助手消息。',
-      preview: CLOUD_STATUS_LABELS.loading,
+      statusLabel: cloudStatusLabel(CLOUD_STATUS.LOADING, lang),
+      detail: pick('正在读取该成员最近一次实际同步的助手消息。', 'Reading the latest assistant message actually synced for this member.'),
+      preview: cloudStatusLabel(CLOUD_STATUS.LOADING, lang),
       isMessage: false,
       source: null,
       sourceLabel: '',
@@ -120,27 +140,29 @@ export function cloudAssistantView(person, rawState) {
   if (state.status === CLOUD_STATUS.READY && state.message) {
     return {
       status: CLOUD_STATUS.READY,
-      statusLabel: CLOUD_STATUS_LABELS.ready,
-      detail: state.loginRequired ? '当前账号页面需登录；以下为上次实际同步的消息。' : '',
+      statusLabel: cloudStatusLabel(CLOUD_STATUS.READY, lang),
+      detail: state.loginRequired
+        ? pick('当前账号页面需登录；以下为上次实际同步的消息。', 'The account page now requires sign-in; below is the last actually synced message.')
+        : '',
       preview: previewCloudText(state.message.text),
       isMessage: true,
       source: state.message.source,
-      sourceLabel: state.message.sourceLabel || cloudSourceLabel(state.message.source),
+      sourceLabel: cloudSourceLabel(state.message.source, lang),
       message: state.message,
       loginRequired: state.loginRequired === true,
     };
   }
   if (state.status === CLOUD_STATUS.LOGIN_REQUIRED) {
     const detail = state.reason === 'account_not_found'
-      ? '本机账号管理中未找到该账号，请先添加并登录该 Muse 账号。'
+      ? pick('本机账号管理中未找到该账号，请先添加并登录该 Muse 账号。', 'This account was not found in the local account manager; add and sign in to that Muse account first.')
       : state.reason === 'login_page'
-        ? 'Muse 页面当前显示登录入口，请先在该账号窗口登录后再同步。'
-        : '请先在该账号的云端 Muse 页面登录。';
+        ? pick('Muse 页面当前显示登录入口，请先在该账号窗口登录后再同步。', 'The Muse page is showing a sign-in screen; sign in inside that account window, then sync again.')
+        : pick('请先在该账号的云端 Muse 页面登录。', 'Sign in on that account\'s Muse cloud page first.');
     return {
       status: CLOUD_STATUS.LOGIN_REQUIRED,
-      statusLabel: CLOUD_STATUS_LABELS.login_required,
+      statusLabel: cloudStatusLabel(CLOUD_STATUS.LOGIN_REQUIRED, lang),
       detail,
-      preview: CLOUD_STATUS_LABELS.login_required,
+      preview: cloudStatusLabel(CLOUD_STATUS.LOGIN_REQUIRED, lang),
       isMessage: false,
       source: null,
       sourceLabel: '',
@@ -149,33 +171,33 @@ export function cloudAssistantView(person, rawState) {
     };
   }
   const detail = state.reason === 'no_visible_assistant_message'
-    ? '已读取页面，但没有可见的助手消息。'
+    ? pick('已读取页面，但没有可见的助手消息。', 'The page was read, but no visible assistant message was found.')
     : state.reason === 'never_synced'
-      ? '尚未同步；点击「同步最近助手消息」会在该账号自己的会话中短暂只读读取（不弹出可见窗口）。'
+      ? pick('尚未同步；点击「同步最近助手消息」会在该账号自己的会话中短暂只读读取（不弹出可见窗口）。', 'Not synced yet; clicking "Sync latest assistant message" briefly opens a hidden read-only view in that account\'s own session (no visible cloud window).')
       : state.reason === 'desktop_required'
-        ? '需在 Muse Creative Campus 桌面端中读取本机账号的同步消息。'
+        ? pick('需在 Muse Creative Campus 桌面端中读取本机账号的同步消息。', 'Read synced messages for local accounts in the Muse Creative Campus desktop app.')
         : state.reason === 'operator_required'
-          ? '验证园区所有者凭证后可读取该成员的账号绑定。'
+          ? pick('验证园区所有者凭证后可读取该成员的账号绑定。', 'Verify the campus owner credential to read this member\'s account binding.')
           : state.reason === 'binding_failed'
-            ? '无法读取该成员的账号绑定。'
+            ? pick('无法读取该成员的账号绑定。', 'Could not read this member\'s account binding.')
             : state.reason === 'ipc_failed' || state.reason === 'sync_failed'
-              ? '桌面端读取同步消息失败；不会伪造消息。'
+              ? pick('桌面端读取同步消息失败；不会伪造消息。', 'The desktop app failed to read the synced message; no message is fabricated.')
               : state.reason === 'window_unavailable'
-                ? '该账号窗口当前不可用，请先打开并登录该账号的云端 Muse 页面。'
+                ? pick('该账号窗口当前不可用，请先打开并登录该账号的云端 Muse 页面。', 'That account window is unavailable; open and sign in to its Muse cloud page first.')
                 : state.reason === 'window_closed'
-                  ? '只读视图已关闭或不可用，未读取到消息；请重试。'
+                  ? pick('只读视图已关闭或不可用，未读取到消息；请重试。', 'The read-only view was closed or unavailable and no message was read; try again.')
                   : state.reason === 'account_deleted'
-                    ? '账号已删除，未写入消息缓存。'
+                    ? pick('账号已删除，未写入消息缓存。', 'The account was deleted; no message was cached.')
                     : state.reason === 'stale_sync'
-                      ? '已有更新的同步请求，已忽略本次旧结果。'
+                      ? pick('已有更新的同步请求，已忽略本次旧结果。', 'A newer sync request exists; this older result was ignored.')
                       : state.reason === 'prepare_failed' || state.reason === 'open_failed'
-                        ? '无法准备该账号的隐藏只读视图；未打开可见云端窗口。'
-      : '尚未同步助手消息。';
+                        ? pick('无法准备该账号的隐藏只读视图；未打开可见云端窗口。', 'Could not prepare a hidden read-only view for the account; no visible cloud window was opened.')
+      : pick('尚未同步助手消息。', 'Assistant message not synced yet.');
   return {
     status: CLOUD_STATUS.NOT_SYNCED,
-    statusLabel: CLOUD_STATUS_LABELS.not_synced,
+    statusLabel: cloudStatusLabel(CLOUD_STATUS.NOT_SYNCED, lang),
     detail,
-    preview: CLOUD_STATUS_LABELS.not_synced,
+    preview: cloudStatusLabel(CLOUD_STATUS.NOT_SYNCED, lang),
     isMessage: false,
     source: null,
     sourceLabel: '',

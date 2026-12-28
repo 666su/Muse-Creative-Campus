@@ -13,32 +13,32 @@
   <div id="app">
     <header class="ov-top">
       <div class="ov-brand">
-        <a class="ov-back" href="/org-preview.html">← 集团组织</a>
+        <a class="ov-back" href="/org-preview.html" data-i18n="backToOrg">← 集团组织</a>
         <div>
-          <h1>3D 员工总景</h1>
-          <p id="ov-subtitle">正在读取全部成员与区域…</p>
+          <h1 data-i18n="pageTitle">3D 员工总景</h1>
+          <p id="ov-subtitle" data-i18n="loadingSubtitle">正在读取全部成员与区域…</p>
         </div>
       </div>
       <div class="ov-top-right">
-        <span id="ov-source-badge" class="ov-badge">连接中</span>
-        <span id="ov-connection" role="status">正在读取组织目录…</span>
+        <span id="ov-source-badge" class="ov-badge" data-i18n="connecting">连接中</span>
+        <span id="ov-connection" role="status" data-i18n="readingDirectory">正在读取组织目录…</span>
         <span id="ov-updated" class="ov-updated" role="status"></span>
         <div class="ov-finder" id="ov-finder">
-          <button id="ov-finder-toggle" type="button" class="ov-head-btn ov-finder-toggle" aria-expanded="false" aria-controls="ov-finder-panel" title="按姓名或显示名称查找已加载目录中的成员（包含待聘）">找工作室</button>
+          <button id="ov-finder-toggle" type="button" class="ov-head-btn ov-finder-toggle" aria-expanded="false" aria-controls="ov-finder-panel" title="按姓名或显示名称查找已加载目录中的成员（包含待聘）" data-i18n="finderToggle" data-i18n-attr="title=finderToggleTitle">找工作室</button>
           <div id="ov-finder-panel" class="ov-finder-panel" role="search" hidden>
-            <label class="ov-finder-label" for="ov-finder-input">找工作室：按姓名或显示名称过滤已加载目录（包含待聘，不另存人员数据）</label>
-            <input id="ov-finder-input" type="search" autocomplete="off" spellcheck="false" placeholder="例如：Muse 009 或 负责人" role="combobox" aria-expanded="false" aria-controls="ov-finder-results" aria-autocomplete="list" aria-label="查找成员姓名或显示名称" />
-            <div id="ov-finder-results" class="ov-finder-results" role="listbox" aria-label="匹配成员"></div>
+            <label class="ov-finder-label" for="ov-finder-input" data-i18n="finderLabel">找工作室：按姓名或显示名称过滤已加载目录（包含待聘，不另存人员数据）</label>
+            <input id="ov-finder-input" type="search" autocomplete="off" spellcheck="false" placeholder="例如：Muse 009 或 负责人" role="combobox" aria-expanded="false" aria-controls="ov-finder-results" aria-autocomplete="list" aria-label="查找成员姓名或显示名称" data-i18n-attr="placeholder=finderPlaceholder;aria-label=finderInputAria" />
+            <div id="ov-finder-results" class="ov-finder-results" role="listbox" aria-label="匹配成员" data-i18n-attr="aria-label=finderResultsAria"></div>
             <p id="ov-finder-note" class="ov-finder-note" role="status"></p>
           </div>
         </div>
-        <button id="ov-refresh" type="button" class="ov-head-btn" title="刷新当前分区与当前成员">刷新</button>
-        <button id="ov-auto-toggle" type="button" class="ov-head-btn" aria-pressed="true" title="暂停或恢复自动刷新">暂停自动刷新</button>
-        <a id="ov-prompts-link" class="ov-head-btn ov-head-link" href="/campus-prompts.html" title="查看 Muse 账号里等待你选择或授权的提示" hidden>待处理 <span id="ov-prompts-count" class="ov-count-badge">0</span></a>
-        <a id="ov-account-station-link" class="ov-head-btn ov-head-link" href="/campus-account-station.html" title="共享账号站：Google 等公共账号（与个人 Muse 账号管理分开）">共享账号站</a>
-        <button id="ov-accounts-btn" type="button" class="ov-head-btn" title="管理本机 Muse 账号" hidden>账号管理</button>
-        <button id="ov-settings-btn" type="button" class="ov-head-btn" title="桌面端设置" hidden>设置</button>
-        <a class="ov-org-link" href="/org-preview.html">返回集团组织页</a>
+        <button id="ov-refresh" type="button" class="ov-head-btn" title="刷新当前分区与当前成员" data-i18n="refresh" data-i18n-attr="title=refreshTitle">刷新</button>
+        <button id="ov-auto-toggle" type="button" class="ov-head-btn" aria-pressed="true" title="暂停或恢复自动刷新" data-i18n="autoRefreshPause" data-i18n-attr="title=autoRefreshTitle">暂停自动刷新</button>
+        <a id="ov-prompts-link" class="ov-head-btn ov-head-link" href="/campus-prompts.html" title="查看 Muse 账号里等待你选择或授权的提示" data-i18n-attr="title=promptsLinkTitle" hidden><span data-i18n="pendingLabel">待处理</span> <span id="ov-prompts-count" class="ov-count-badge">0</span></a>
+        <a id="ov-account-station-link" class="ov-head-btn ov-head-link" href="/campus-account-station.html" title="共享账号站：Google 等公共账号（与个人 Muse 账号管理分开）" data-i18n="accountStation" data-i18n-attr="title=accountStationTitle">共享账号站</a>
+        <button id="ov-accounts-btn" type="button" class="ov-head-btn" title="管理本机 Muse 账号" data-i18n="accountManager" data-i18n-attr="title=accountManagerTitle" hidden>账号管理</button>
+        <button id="ov-settings-btn" type="button" class="ov-head-btn" title="桌面端设置" data-i18n="settings" data-i18n-attr="title=settingsTitle" hidden>设置</button>
+        <a class="ov-org-link" href="/org-preview.html" data-i18n="backToOrgPage">返回集团组织页</a>
       </div>
     </header>
 
@@ -46,31 +46,31 @@
     <div id="ov-prompt-banner" class="ov-prompt-banner" role="status" aria-live="polite" hidden></div>
 
     <main class="ov-layout" id="ov-layout">
-      <section class="ov-stage-wrap" aria-label="3D 员工总景">
-        <nav id="ov-floor-nav" class="ov-floor-nav" aria-label="楼层导航"></nav>
-        <div id="ov-quick-roster" class="ov-quick-roster" aria-label="当前分区成员名单"></div>
+      <section class="ov-stage-wrap" aria-label="3D 员工总景" data-i18n-attr="aria-label=stageAria">
+        <nav id="ov-floor-nav" class="ov-floor-nav" aria-label="楼层导航" data-i18n-attr="aria-label=floorNavAria"></nav>
+        <div id="ov-quick-roster" class="ov-quick-roster" aria-label="当前分区成员名单" data-i18n-attr="aria-label=quickRosterAria"></div>
         <div id="scene" class="ov-scene">
-          <canvas id="world" aria-label="全部成员 3D 总景画布"></canvas>
-          <div class="ov-panel-toggles" role="group" aria-label="左右侧栏显示">
-            <button id="ov-toggle-nav" type="button" class="ov-panel-toggle" aria-controls="ov-nav-pane" aria-expanded="true" title="隐藏或显示总景导航">隐藏导航</button>
-            <button id="ov-toggle-detail" type="button" class="ov-panel-toggle" aria-controls="ov-detail-pane" aria-expanded="true" title="隐藏或显示成员操作面板与当前分区名单">隐藏成员面板</button>
+          <canvas id="world" aria-label="全部成员 3D 总景画布" data-i18n-attr="aria-label=canvasAria"></canvas>
+          <div class="ov-panel-toggles" role="group" aria-label="左右侧栏显示" data-i18n-attr="aria-label=panelTogglesAria">
+            <button id="ov-toggle-nav" type="button" class="ov-panel-toggle" aria-controls="ov-nav-pane" aria-expanded="true" title="隐藏或显示总景导航" data-i18n="toggleNav" data-i18n-attr="title=toggleNavTitle">隐藏导航</button>
+            <button id="ov-toggle-detail" type="button" class="ov-panel-toggle" aria-controls="ov-detail-pane" aria-expanded="true" title="隐藏或显示成员操作面板与当前分区名单" data-i18n="toggleDetail" data-i18n-attr="title=toggleDetailTitle">隐藏成员面板</button>
           </div>
           <div id="labels"></div>
-          <div id="cloud-layer" aria-label="工位助手消息云朵"></div>
-          <div class="ov-scene-tools" role="group" aria-label="视角控制">
-            <button id="rotate-left" type="button" title="向左旋转" aria-label="向左旋转">⟲</button>
-            <button id="rotate-right" type="button" title="向右旋转" aria-label="向右旋转">⟳</button>
-            <button id="zoom-in" type="button" title="放大" aria-label="放大">＋</button>
-            <button id="zoom-out" type="button" title="缩小" aria-label="缩小">－</button>
-            <button id="reset-camera" type="button" title="重置当前分区视角">重置视角</button>
+          <div id="cloud-layer" aria-label="工位助手消息云朵" data-i18n-attr="aria-label=cloudLayerAria"></div>
+          <div class="ov-scene-tools" role="group" aria-label="视角控制" data-i18n-attr="aria-label=sceneToolsAria">
+            <button id="rotate-left" type="button" title="向左旋转" aria-label="向左旋转" data-i18n-attr="title=rotateLeft;aria-label=rotateLeft">⟲</button>
+            <button id="rotate-right" type="button" title="向右旋转" aria-label="向右旋转" data-i18n-attr="title=rotateRight;aria-label=rotateRight">⟳</button>
+            <button id="zoom-in" type="button" title="放大" aria-label="放大" data-i18n-attr="title=zoomIn;aria-label=zoomIn">＋</button>
+            <button id="zoom-out" type="button" title="缩小" aria-label="缩小" data-i18n-attr="title=zoomOut;aria-label=zoomOut">－</button>
+            <button id="reset-camera" type="button" title="重置当前分区视角" data-i18n="resetCamera" data-i18n-attr="title=resetCameraTitle">重置视角</button>
           </div>
-          <div id="scene-hint" class="ov-scene-hint">拖拽旋转 · 滚轮缩放 · Shift 拖拽平移 · 点击人物/工位先打开操作面板</div>
+          <div id="scene-hint" class="ov-scene-hint" data-i18n="sceneHint">拖拽旋转 · 滚轮缩放 · Shift 拖拽平移 · 点击人物/工位先打开操作面板</div>
 
           <div id="loading" class="ov-overlay" role="status" aria-live="polite">
             <div class="ov-overlay-card">
               <div class="ov-spinner" aria-hidden="true"></div>
-              <h2>正在加载 3D 员工总景</h2>
-              <p id="loading-text">读取组织总览…</p>
+              <h2 data-i18n="loadingTitle">正在加载 3D 员工总景</h2>
+              <p id="loading-text" data-i18n="loadingText">读取组织总览…</p>
               <div class="ov-progress" aria-hidden="true"><i id="loading-bar"></i></div>
               <p id="loading-detail" class="ov-muted"></p>
             </div>
@@ -78,83 +78,83 @@
 
           <div id="error" class="ov-overlay" role="alert" hidden>
             <div class="ov-overlay-card is-error">
-              <h2>总景加载失败</h2>
+              <h2 data-i18n="errorTitle">总景加载失败</h2>
               <p id="error-text"></p>
-              <button id="retry-load" type="button" class="ov-primary">重新加载</button>
-              <p class="ov-muted">未显示任何伪造成员；请确认 49623 园区服务与组织数据可用后重试。</p>
+              <button id="retry-load" type="button" class="ov-primary" data-i18n="retryLoad">重新加载</button>
+              <p class="ov-muted" data-i18n="errorNote">未显示任何伪造成员；请确认 49623 园区服务与组织数据可用后重试。</p>
             </div>
           </div>
 
           <div id="empty" class="ov-overlay" role="status" hidden>
             <div class="ov-overlay-card">
-              <h2>当前组织暂无成员</h2>
+              <h2 data-i18n="emptyTitle">当前组织暂无成员</h2>
               <p id="empty-text"></p>
-              <a class="ov-primary" href="/org-preview.html">前往集团组织</a>
+              <a class="ov-primary" href="/org-preview.html" data-i18n="goToOrg">前往集团组织</a>
             </div>
           </div>
 
           <div id="fallback" class="ov-overlay" role="alert" hidden>
             <div class="ov-overlay-card is-error">
-              <h2>3D 场景无法启动</h2>
-              <p id="fallback-text">当前浏览器没有可用的 WebGL 渲染环境。分区导航与成员列表仍可使用，点击成员可先打开操作面板，再进入 3D 工作室。</p>
+              <h2 data-i18n="fallbackTitle">3D 场景无法启动</h2>
+              <p id="fallback-text" data-i18n="fallbackText">当前浏览器没有可用的 WebGL 渲染环境。分区导航与成员列表仍可使用，点击成员可先打开操作面板，再进入 3D 工作室。</p>
             </div>
           </div>
         </div>
         <div class="ov-under-stage">
-          <div id="ov-scope-title" class="ov-scope-title">全部员工总景</div>
+          <div id="ov-scope-title" class="ov-scope-title" data-i18n="scopeTitle">全部员工总景</div>
           <div id="ov-scope-note" class="ov-muted"></div>
         </div>
       </section>
 
-      <aside class="ov-side ov-nav" id="ov-nav-pane" aria-label="总景与分区导航">
+      <aside class="ov-side ov-nav" id="ov-nav-pane" aria-label="总景与分区导航" data-i18n-attr="aria-label=navPaneAria">
         <div class="ov-side-head">
-          <h2>总景导航</h2>
-          <button id="ov-nav-home" type="button" class="ov-home-btn" data-zone="all">返回总景（全部总景）</button>
+          <h2 data-i18n="navTitle">总景导航</h2>
+          <button id="ov-nav-home" type="button" class="ov-home-btn" data-zone="all" data-i18n="navHome">返回总景（全部总景）</button>
         </div>
-        <div id="ov-nav-summary" class="ov-nav-summary">加载中…</div>
-        <nav id="ov-nav" class="ov-nav-list" aria-label="区域导航"></nav>
-        <div id="ov-meeting-links" class="ov-meeting-links" aria-label="共享会议区入口">
-          <h3>共享会议区</h3>
-          <a class="ov-meeting-link" href="/campus-meeting-room.html">进入共享会议区总入口</a>
+        <div id="ov-nav-summary" class="ov-nav-summary" data-i18n="navLoading">加载中…</div>
+        <nav id="ov-nav" class="ov-nav-list" aria-label="区域导航" data-i18n-attr="aria-label=navAria"></nav>
+        <div id="ov-meeting-links" class="ov-meeting-links" aria-label="共享会议区入口" data-i18n-attr="aria-label=meetingLinksAria">
+          <h3 data-i18n="meetingTitle">共享会议区</h3>
+          <a class="ov-meeting-link" href="/campus-meeting-room.html" data-i18n="meetingEntry">进入共享会议区总入口</a>
           <div class="ov-meeting-room-links">
-            <a href="/campus-meeting-room.html?room=shared-a">共享会议室 A</a>
-            <a href="/campus-meeting-room.html?room=shared-b">共享会议室 B</a>
+            <a href="/campus-meeting-room.html?room=shared-a" data-i18n="meetingRoomA">共享会议室 A</a>
+            <a href="/campus-meeting-room.html?room=shared-b" data-i18n="meetingRoomB">共享会议室 B</a>
           </div>
         </div>
         <div class="ov-legend">
-          <h3>状态图例（目录 / 任务数据）</h3>
-          <span><i class="dot dot-online"></i>在线 / 空闲（在线可接单）</span>
-          <span><i class="dot dot-busy"></i>忙碌 / 执行中（已接单或执行中）</span>
-          <span><i class="dot dot-uncertain"></i>待核实（暂停接单）</span>
-          <span><i class="dot dot-offline"></i>离线 / 未知</span>
-          <span><i class="dot dot-disabled"></i>停用</span>
-          <span><i class="dot dot-talent"></i>待聘（应聘中，非在岗）</span>
-          <span class="ov-legend-note">3D 人物动作仅作展示，不代表实时工作。</span>
-          <h3>总景标记</h3>
-          <span><i class="dot dot-employee"></i>在岗成员（轻量标记）</span>
-          <span><i class="dot dot-talent"></i>人才市场 · 应聘中（非在岗）</span>
-          <span><i class="dot dot-detail"></i>靠近 / 选中后显示高细节角色</span>
+          <h3 data-i18n="legendTitle">状态图例（目录 / 任务数据）</h3>
+          <span><i class="dot dot-online"></i><span data-i18n="legendOnline">在线 / 空闲（在线可接单）</span></span>
+          <span><i class="dot dot-busy"></i><span data-i18n="legendBusy">忙碌 / 执行中（已接单或执行中）</span></span>
+          <span><i class="dot dot-uncertain"></i><span data-i18n="legendUncertain">待核实（暂停接单）</span></span>
+          <span><i class="dot dot-offline"></i><span data-i18n="legendOffline">离线 / 未知</span></span>
+          <span><i class="dot dot-disabled"></i><span data-i18n="legendDisabled">停用</span></span>
+          <span><i class="dot dot-talent"></i><span data-i18n="legendTalent">待聘（应聘中，非在岗）</span></span>
+          <span class="ov-legend-note" data-i18n="legendNote">3D 人物动作仅作展示，不代表实时工作。</span>
+          <h3 data-i18n="markersTitle">总景标记</h3>
+          <span><i class="dot dot-employee"></i><span data-i18n="markerEmployee">在岗成员（轻量标记）</span></span>
+          <span><i class="dot dot-talent"></i><span data-i18n="markerTalent">人才市场 · 应聘中（非在岗）</span></span>
+          <span><i class="dot dot-detail"></i><span data-i18n="markerDetail">靠近 / 选中后显示高细节角色</span></span>
         </div>
       </aside>
 
-      <aside class="ov-side ov-detail" id="ov-detail-pane" aria-label="成员与分区详情">
+      <aside class="ov-side ov-detail" id="ov-detail-pane" aria-label="成员与分区详情" data-i18n-attr="aria-label=detailPaneAria">
         <section id="ov-selected" class="ov-card" aria-live="polite">
-          <h2>成员操作面板</h2>
-          <p class="ov-muted">单击人物、工位或当前分区列表中的成员，先打开操作面板，再选择「对话」「派活」或「进入 3D 工作室」（成员资料页作为「成员资料」次级入口）。</p>
+          <h2 data-i18n="operationsTitle">成员操作面板</h2>
+          <p class="ov-muted" data-i18n="operationsEmpty">单击人物、工位或当前分区列表中的成员，先打开操作面板，再选择「对话」「派活」或「进入 3D 工作室」（成员资料页作为「成员资料」次级入口）。</p>
         </section>
         <section class="ov-card ov-roster-card">
           <div class="ov-roster-head">
-            <h2 id="ov-roster-title">当前分区成员</h2>
+            <h2 id="ov-roster-title" data-i18n="rosterTitle">当前分区成员</h2>
             <span id="ov-roster-count" class="ov-count"></span>
           </div>
           <p id="ov-roster-note" class="ov-muted"></p>
           <div id="ov-roster" class="ov-roster"></div>
         </section>
-        <p class="ov-footnote">最小组织投影与最小任务摘要：不含账号 UUID、私聊、任务正文/结果或 owner token。状态来自现有组织目录与任务状态，3D 人物动作仅作展示；不建立第二份成员状态。对话请求需本机桌面桥用成员自己的 Worker Token 校验并发送，本页不内置管理员令牌。</p>
+        <p class="ov-footnote" data-i18n="footnote">最小组织投影与最小任务摘要：不含账号 UUID、私聊、任务正文/结果或 owner token。状态来自现有组织目录与任务状态，3D 人物动作仅作展示；不建立第二份成员状态。对话请求需本机桌面桥用成员自己的 Worker Token 校验并发送，本页不内置管理员令牌。</p>
       </aside>
     </main>
   </div>
-  <div id="cloud-detail" class="ov-cloud-modal" role="dialog" aria-modal="true" aria-label="助手消息全文与来源" hidden></div>
+  <div id="cloud-detail" class="ov-cloud-modal" role="dialog" aria-modal="true" aria-label="助手消息全文与来源" data-i18n-attr="aria-label=cloudDetailAria" hidden></div>
 
   <script type="module" src="/campus-overview.js"></script>
 </body>

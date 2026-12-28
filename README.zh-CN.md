@@ -156,6 +156,8 @@ npm run campus:start
 `/campus-meeting-room.html?room=shared-a` 看共享会议室，`/` 看样板工作室。写入操作需要的令牌会写入该数据目录的
 `tokens.json`，请只保留在本机。
 
+英文演示入口：`http://127.0.0.1:47962/campus-overview.html?lang=en`（中文入口保持默认；本 README 保留现有中文截图）。
+
 只读样板工作室单独运行：`node campus/frontend/serve.mjs` → `http://127.0.0.1:47960/`（无后端）。
 
 ---

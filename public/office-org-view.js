@@ -34,15 +34,18 @@ export function orgDepartmentHeads(model, department) {
     member.enabled !== false && member.role === 'manager' && member.departmentId === department.id);
 }
 
-export function orgMemberRoleLabel(member, { departmentId = null, companyManagerId = null } = {}) {
+export function orgMemberRoleLabel(member, { departmentId = null, companyManagerId = null, lang = 'zh-CN' } = {}) {
   const isCompanyManager = member.isCompanyManager
     ?? (companyManagerId != null && member.id === companyManagerId);
   const isDepartmentHead = member.isDepartmentHead
     ?? (member.role === 'manager' && (departmentId == null || member.departmentId === departmentId));
   const parts = [];
-  if (isCompanyManager) parts.push('公司经理');
-  if (isDepartmentHead) parts.push('部门负责人');
-  if (!parts.length) parts.push(member.role === 'manager' ? '经理' : '员工');
+  const english = String(lang ?? '').toLowerCase().startsWith('en');
+  if (isCompanyManager) parts.push(english ? 'Company Manager' : '公司经理');
+  if (isDepartmentHead) parts.push(english ? 'Department Head' : '部门负责人');
+  if (!parts.length) parts.push(english
+    ? (member.role === 'manager' ? 'Manager' : 'Employee')
+    : (member.role === 'manager' ? '经理' : '员工'));
   return parts.join(' / ');
 }
 

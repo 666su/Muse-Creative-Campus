@@ -112,3 +112,36 @@ test('demo seed default path matches the one-click launcher fixed office path', 
   assert.equal(defaultDemoDb(env), expected);
   assert.notEqual(defaultDemoDb(env), env.CAMPUS_OFFICE_DB);
 });
+
+test('demo seed --locale en provides English synthetic departments, roles and member names for the English demo', () => {
+  const dir = tempDir('seed-demo-en-');
+  const dbPath = path.join(dir, 'office.sqlite3');
+  try {
+    const summary = seedDemoDatabase({ dbPath, total: 100, locale: 'en' });
+    assert.equal(summary.total, 100);
+    assert.equal(summary.staff, 24);
+    assert.equal(summary.talentPool, 76);
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      assert.deepEqual(
+        db.prepare('SELECT name FROM office_companies ORDER BY name').all().map(row => row.name),
+        ['TechBalsam', 'TechCircuit', 'TechCypress'],
+      );
+      const departments = db.prepare('SELECT name FROM office_departments ORDER BY name').all().map(row => row.name);
+      for (const expected of [
+        'Brand Operations', 'Content Operations',
+        'Short-form Video Clipping', 'Social Platform Operations',
+      ]) assert.ok(departments.includes(expected), `missing English department ${expected}`);
+      const managers = db.prepare("SELECT name FROM office_members WHERE role='manager'").all().map(row => row.name);
+      assert.equal(managers.length, 8);
+      assert.ok(managers.every(name => /Lead \(synthetic\)$/.test(name)), 'English synthetic managers are labeled synthetic');
+      const employees = db.prepare("SELECT name FROM office_members WHERE role='employee'").all().map(row => row.name);
+      assert.ok(employees.length > 0);
+      assert.ok(employees.every(name => /^Demo Muse \d{3} \(synthetic\)$/.test(name)), 'English synthetic employee names are labeled synthetic');
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
