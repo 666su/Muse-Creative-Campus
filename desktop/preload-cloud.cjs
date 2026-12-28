@@ -10,7 +10,13 @@
 // One compatibility fix was required for Chromium 156: do not read
 // Intl.DateTimeFormat.prototype.format (it is an accessor that throws when
 // invoked on the prototype), since the value was unused.
-const { webFrame, ipcRenderer } = require('electron');
+const { webFrame, ipcRenderer, contextBridge } = require('electron');
+
+// Page automation (auto-approve + pending prompt/choice reporting) is limited
+// to Muse pages; login popups on other origins must never be touched. The
+// explicit test flag lets local mock pages exercise the same code paths.
+const PAGE_SCAN_ENABLED = /(^|\.)muse\.ai$/i.test(String(location.hostname || ''))
+  || process.argv.includes('--muse-test-scan');
 
 const rawArg = process.argv.find((arg) => typeof arg === 'string' && arg.startsWith('--muse-env=')) || '';
 let env = null;
@@ -134,7 +140,7 @@ if (env && typeof env === 'object') {
   }
 
   function tick() {
-    if (!wanted) return;
+    if (!wanted || !PAGE_SCAN_ENABLED) return;
     const now = Date.now();
     if (now - lastClickAt < 1200) return;
     if (!document.body) return;
@@ -185,4 +191,248 @@ if (env && typeof env === 'object') {
       try { setAutoApprove(true); } catch { /* ignore */ }
     }
   }
+})();
+
+// ---- pending prompt / choice reporting + choosing from campus UI ----------
+// Reports visible approval prompts (Allow once / Deny …) and Muse multiple-
+// choice option buttons (dashed-border stacked buttons in the chat thread) to
+// the desktop main process so the campus UI can list them per account and
+// send the user's chosen option back by clicking the matching button here.
+(() => {
+  if (!PAGE_SCAN_ENABLED) return;
+
+  const CLICKABLE = 'button, [role="button"], [role="option"], [role="radio"], [tabindex="0"]';
+  const ALLOW_PATTERNS = [
+    /^allow once$/i,
+    /^allow$/i,
+    /^approve$/i,
+    /^approve once$/i,
+    /^always allow\b/i,
+    /^allow always\b/i,
+    /^allow for this\b/i,
+    /^允许(一次|本次)?$/,
+    /^始终允许/,
+    /^批准(一次)?$/,
+    /^同意$/,
+  ];
+  const DENY_PATTERN = /deny|reject|decline|cancel|never|block|拒绝|取消|不允许|不批准|禁止/i;
+  let lastElements = { prompts: [], elements: [] };
+  let lastPayload = null;
+  let reportTimer = null;
+  let scanInterval = null;
+  let observer = null;
+
+  function hashText(text) {
+    let hash = 2166136261;
+    const value = String(text || '');
+    for (let i = 0; i < value.length; i += 1) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(36);
+  }
+
+  function isVisible(el) {
+    try {
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      if (el.closest('[hidden]')) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) return false;
+      const style = window.getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function labelOf(el) {
+    const text = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (text) return text.slice(0, 400);
+    return String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+  }
+
+  function isDashed(el) {
+    try {
+      const style = window.getComputedStyle(el);
+      return [style.borderTopStyle, style.borderRightStyle, style.borderBottomStyle, style.borderLeftStyle]
+        .some((value) => value === 'dashed');
+    } catch {
+      return false;
+    }
+  }
+
+  function contextBefore(el) {
+    let node = el;
+    for (let depth = 0; depth < 4 && node; depth += 1) {
+      let sibling = node.previousElementSibling;
+      let steps = 0;
+      while (sibling && steps < 3) {
+        const text = String(sibling.innerText || '').replace(/\s+/g, ' ').trim();
+        if (text.length >= 6) return text.slice(0, 220);
+        sibling = sibling.previousElementSibling;
+        steps += 1;
+      }
+      node = node.parentElement;
+    }
+    return '';
+  }
+
+  function collectPrompts() {
+    const prompts = [];
+    const elements = [];
+    let clickables = [];
+    try {
+      clickables = [...document.querySelectorAll(CLICKABLE)]
+        .filter((el) => el instanceof HTMLElement && isVisible(el));
+    } catch {
+      return { prompts: [], elements: [] };
+    }
+
+    // Approval button groups (same parent row): Allow once / Deny ...
+    const approvals = new Map();
+    for (const el of clickables) {
+      const label = labelOf(el);
+      if (!label) continue;
+      const allow = ALLOW_PATTERNS.some((re) => re.test(label)) && !DENY_PATTERN.test(label);
+      const deny = DENY_PATTERN.test(label);
+      if (!allow && !deny) continue;
+      const parent = el.parentElement;
+      if (!parent) continue;
+      let group = approvals.get(parent);
+      if (!group) {
+        group = { buttons: [], hasAllow: false };
+        approvals.set(parent, group);
+      }
+      if (group.buttons.some((item) => item.el === el)) continue;
+      group.buttons.push({ el, label: label.slice(0, 120) });
+      if (allow) group.hasAllow = true;
+    }
+    for (const [parent, group] of approvals) {
+      if (!group.hasAllow || group.buttons.length > 8) continue;
+      const labels = group.buttons.map((item) => item.label);
+      const context = contextBefore(parent);
+      const id = 'a' + hashText(`approval|${labels.join('|')}|${context}`);
+      prompts.push({ id, type: 'approval', title: context || '等待你授权', options: labels.map((label) => ({ label })) });
+      elements.push({ id, els: group.buttons.map((item) => item.el) });
+    }
+
+    // Multiple-choice options: visible dashed-border buttons stacked under the
+    // same parent (the chat's ask-user question chips).
+    const choices = new Map();
+    for (const el of clickables) {
+      if (!isDashed(el)) continue;
+      const label = labelOf(el);
+      if (!label || label.length > 400) continue;
+      if (ALLOW_PATTERNS.some((re) => re.test(label)) && !DENY_PATTERN.test(label)) continue;
+      const parent = el.parentElement;
+      if (!parent) continue;
+      let group = choices.get(parent);
+      if (!group) {
+        group = [];
+        choices.set(parent, group);
+      }
+      if (group.some((item) => item.el === el)) continue;
+      group.push({ el, label });
+    }
+    for (const [parent, group] of choices) {
+      if (group.length < 2 || group.length > 10) continue;
+      const labels = group.map((item) => item.label);
+      const context = contextBefore(parent);
+      const id = 'c' + hashText(`choice|${labels.join('|')}|${context}`);
+      prompts.push({ id, type: 'choice', title: context || 'Muse 在等你选择选项', options: labels.map((label) => ({ label })) });
+      elements.push({ id, els: group.map((item) => item.el) });
+    }
+
+    // Dedupe identical ids (same text group rendered twice): suffix by index.
+    const seen = new Map();
+    const finalPrompts = [];
+    const finalElements = [];
+    prompts.forEach((prompt, index) => {
+      const count = seen.get(prompt.id) || 0;
+      seen.set(prompt.id, count + 1);
+      const id = count === 0 ? prompt.id : `${prompt.id}${count}`;
+      finalPrompts.push({ ...prompt, id });
+      finalElements.push({ ...elements[index], id });
+    });
+    return { prompts: finalPrompts.slice(0, 12), elements: finalElements.slice(0, 12) };
+  }
+
+  function scanAndReport() {
+    let result;
+    try {
+      result = collectPrompts();
+    } catch {
+      result = { prompts: [], elements: [] };
+    }
+    lastElements = result;
+    const payload = JSON.stringify(result.prompts);
+    if (payload === lastPayload) return;
+    lastPayload = payload;
+    try {
+      ipcRenderer.send('muse:prompts-state', { prompts: result.prompts });
+    } catch { /* ignore */ }
+  }
+
+  function scheduleReport(delay = 180) {
+    if (reportTimer) return;
+    reportTimer = setTimeout(() => {
+      reportTimer = null;
+      scanAndReport();
+    }, delay);
+  }
+
+  function choosePrompt(promptId, optionIndex) {
+    const id = String(promptId || '');
+    const index = Number(optionIndex);
+    if (!id || !Number.isInteger(index) || index < 0) return { ok: false, error: '无效的选项。' };
+    let entry = lastElements.elements.find((item) => item.id === id);
+    if (!entry) {
+      try {
+        const fresh = collectPrompts();
+        lastElements = fresh;
+        entry = fresh.elements.find((item) => item.id === id);
+      } catch { /* ignore */ }
+    }
+    if (!entry) return { ok: false, error: '这个选择已经不在页面上了，请刷新后重试。' };
+    const target = entry.els[index];
+    if (!target || !target.isConnected) return { ok: false, error: '选项按钮已失效，请刷新后重试。' };
+    try {
+      target.click();
+    } catch (error) {
+      return { ok: false, error: String((error && error.message) || error) };
+    }
+    scheduleReport(120);
+    setTimeout(scanAndReport, 700);
+    return { ok: true };
+  }
+
+  try {
+    contextBridge.exposeInMainWorld('__museCampusPromptBridge', {
+      choose: (promptId, optionIndex) => choosePrompt(promptId, optionIndex),
+      list: () => lastElements.prompts,
+    });
+  } catch { /* ignore */ }
+
+  function startScanning() {
+    if (scanInterval) return;
+    scanInterval = setInterval(scanAndReport, 1500);
+    try {
+      observer = new MutationObserver(() => scheduleReport());
+      const target = document.documentElement || document;
+      observer.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-disabled', 'hidden', 'style', 'class'] });
+    } catch { /* ignore */ }
+    scanAndReport();
+  }
+
+  try {
+    window.addEventListener('pagehide', () => {
+      try { ipcRenderer.send('muse:prompts-state', { prompts: [] }); } catch { /* ignore */ }
+    });
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', startScanning, { once: true });
+    } else {
+      startScanning();
+    }
+  } catch { /* ignore */ }
 })();

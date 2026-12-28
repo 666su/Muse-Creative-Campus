@@ -76,6 +76,11 @@ track of which account is where. Muse Creative Campus puts all of it in one plac
   automatically (deny/cancel buttons are never matched). The toggle applies to open windows immediately and persists in
   `desktop-settings.json`. It also auto-approves data-sharing / file-upload prompts, so enable it only for trusted
   tasks. Muse's own dropdown option "Always allow for this scheduled task" remains available for per-task scoping.
+- **Pending choice & approval prompts (待处理选择与授权):** each Muse window reports visible approval prompts and
+  ask-user multiple-choice option chips to the desktop main process. The 3D overview shows a top amber banner and a
+  `待处理 N` header badge naming the accounts waiting on you; `/campus-prompts.html` lists every pending choice /
+  approval per account with clickable option buttons and an "open this employee's window" button. Clicking an option
+  sends your choice back to that Muse page by clicking the matching button.
 - **Legacy Tauri shell** under `app/` is kept for historical reference only; `desktop/` is the current main entry.
 
 ### 3. Per-Account Node & Browser Environment (`desktop/account-environment.mjs`)

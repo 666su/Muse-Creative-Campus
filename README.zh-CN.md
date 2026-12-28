@@ -69,6 +69,9 @@ Muse Creative Campus 把它们收进一个地方：
   `Allow once` / `Allow` / `Always allow` / `允许` / `始终允许` / `批准` / `同意` 按钮（不会匹配拒绝/取消），开关对已打开的
   窗口立即生效并持久化到 `desktop-settings.json`。它也会自动同意共享信息、上传文件等请求，请只在信任的任务上开启；
   Muse 下拉里自带的「Always allow for this scheduled task」仍可用于按任务授权。
+- **待处理选择与授权提醒**：每个 Muse 窗口会把页面上可见的授权按钮和「选择题/选项」上报给桌面端主进程；3D 员工总景顶部会出现
+  黄色提醒条和「待处理 N」角标（列出正在等你的账号），专门页面 `/campus-prompts.html` 按账号列出每个待选问题/授权及其
+  选项按钮，点选项就会把选择送回对应 Muse 页面（等同于点击页面里的那个选项），也可一键打开该账号窗口亲自处理。
 - **旧 Tauri 端**（`app/`）仅保留作历史参考；当前主入口是 `desktop/`。
 
 ### 3. 每账号节点与浏览器环境（`desktop/account-environment.mjs`）

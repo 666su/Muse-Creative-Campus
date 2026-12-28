@@ -260,6 +260,31 @@ code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size
 .ov-banner.is-demo { border-color: #b48a45; background: #3a2f1c; color: #ffe6b8; }
 .ov-banner.is-warning { border-color: #b48a45; background: #352a1a; color: #ffe0a8; }
 .ov-banner.is-error { border-color: #a56552; background: #3a2420; color: #ffd2bd; }
+.ov-prompt-banner {
+  margin: 8px 14px 0;
+  padding: 8px 11px;
+  border: 1px solid #d28b3f;
+  border-radius: 10px;
+  background: #3d2a16;
+  color: #ffe3b8;
+  font-size: 12.5px;
+}
+.ov-prompt-banner a { color: #9fe6ff; font-weight: 700; }
+.ov-count-badge {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  margin-left: 2px;
+  border-radius: 999px;
+  background: #c9472f;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+}
+#ov-prompts-link { border-color: #d28b3f; background: #3d2a16; color: #ffe3b8; }
+#ov-prompts-link:hover { background: #51391e; }
 
 .ov-layout {
   --ov-nav-w: 244px;
