@@ -12,7 +12,7 @@
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createServer } from '../campus/backend/src/app.js';
 import { createCampusHost } from '../campus/host/server.mjs';
@@ -20,9 +20,10 @@ import { seedDemoDatabase } from '../scripts/seed-campus-org-demo.mjs';
 import { AccountStore, normalizeAccountId } from './accounts-store.mjs';
 import { DESKTOP_ACCOUNT_STATION_URL } from './station-endpoint.mjs';
 import {
+  AUTO_PROXY_PROTOCOL,
   CLOUD_URL_DEFAULT,
   LOCALE_OPTIONS,
-  PROXY_PROTOCOLS,
+  PROXY_PROTOCOL_CHOICES,
   SCREEN_PRESETS,
   TIMEZONE_PRESETS,
   buildAccountErrorPage,
@@ -39,6 +40,7 @@ import {
   stripElectronUserAgent,
 } from './account-environment.mjs';
 import { ProxySecretStore } from './proxy-secret-store.mjs';
+import { detectFastestProtocol, PROTOCOL_DETECTION_TTL_MS } from './proxy-detect.mjs';
 import {
   PROXY_TEST_MAX_BODY_BYTES,
   PROXY_TEST_TIMEOUT_MS,
@@ -70,6 +72,57 @@ const PROXY_TEST_CONFIG = (() => {
     };
   }
 })();
+
+// ---- auto protocol detection (protocol === "auto") -------------------------
+
+const protocolDetectionCache = new Map(); // accountId|host:port|credHash -> { protocol, latencyMs, detectedAt }
+
+function protocolCacheKey(_accountId, node, credentials) {
+  const credHash = credentials
+    ? createHash('sha256').update(`${credentials.username || ''}\u0000${credentials.password || ''}`).digest('hex').slice(0, 16)
+    : 'noauth';
+  // The detected protocol depends only on the node endpoint + credentials, so
+  // accounts sharing the same gateway node and login reuse one detection.
+  return `${String(node.host).toLowerCase()}:${node.port}|${credHash}`;
+}
+
+function targetFromUrl(url, fallbackHost = 'api64.ipify.org', fallbackPort = 443) {
+  try {
+    const parsed = new URL(String(url));
+    const port = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80);
+    return { host: parsed.hostname.replace(/^\[|\]$/g, ''), port };
+  } catch {
+    return { host: fallbackHost, port: fallbackPort };
+  }
+}
+
+async function resolveFastestProtocol({ accountId = '', node, credentials, targetHost, targetPort }) {
+  const key = protocolCacheKey(accountId, node, credentials);
+  const now = Date.now();
+  const cached = protocolDetectionCache.get(key);
+  if (cached && now - cached.detectedAt < PROTOCOL_DETECTION_TTL_MS) {
+    return { protocol: cached.protocol, latencyMs: cached.latencyMs, cached: true, results: cached.results };
+  }
+  const result = await detectFastestProtocol({
+    host: node.host,
+    port: node.port,
+    credentials,
+    targetHost,
+    targetPort,
+  });
+  if (!result.ok) {
+    const error = new Error(`${result.error}（不会改用直连）`);
+    error.detectResults = result.results;
+    throw error;
+  }
+  protocolDetectionCache.set(key, {
+    protocol: result.protocol,
+    latencyMs: result.latencyMs,
+    detectedAt: Date.now(),
+    results: result.results,
+  });
+  return { protocol: result.protocol, latencyMs: result.latencyMs, cached: false, results: result.results };
+}
 
 // Tests / portable runs may point the app at an isolated data directory.
 if (process.env.MUSE_CAMPUS_DESKTOP_USERDATA) {
@@ -378,24 +431,43 @@ async function resolveAccountNetwork(account) {
   if (!network.node) {
     throw new Error('固定节点配置无效或缺失，已阻止打开窗口（不会改用直连）。请在账号管理 →「节点与浏览器环境」重新填写固定节点，或明确切换为默认/直连。');
   }
-  if (!network.node.hasAuth) return { network, credentials: null };
-  if (!secretStore || !secretStore.has(account.id)) {
-    throw new Error('该账号固定节点的代理认证信息缺失或已丢失（不会改用直连）。请在账号管理 →「节点与浏览器环境」重新填写用户名/密码，或勾选清除认证。');
+  let credentials = null;
+  if (network.node.hasAuth) {
+    if (!secretStore || !secretStore.has(account.id)) {
+      throw new Error('该账号固定节点的代理认证信息缺失或已丢失（不会改用直连）。请在账号管理 →「节点与浏览器环境」重新填写用户名/密码，或勾选清除认证。');
+    }
+    try {
+      credentials = await secretStore.get(account.id);
+    } catch (error) {
+      throw new Error(sanitizeErrorText(error?.message || error));
+    }
+    if (!credentials) {
+      throw new Error('该账号固定节点的代理认证信息缺失（不会改用直连）。请在账号管理 →「节点与浏览器环境」重新填写代理认证或清除认证。');
+    }
   }
-  let credentials;
-  try {
-    credentials = await secretStore.get(account.id);
-  } catch (error) {
-    throw new Error(sanitizeErrorText(error?.message || error));
+  let effectiveNetwork = network;
+  let autoProtocol = null;
+  if (network.node.protocol === AUTO_PROXY_PROTOCOL) {
+    const target = targetFromUrl(CLOUD_URL, 'muse.ai', 443);
+    try {
+      const detected = await resolveFastestProtocol({
+        accountId: account.id,
+        node: network.node,
+        credentials,
+        targetHost: target.host,
+        targetPort: target.port,
+      });
+      autoProtocol = { protocol: detected.protocol, latencyMs: detected.latencyMs, cached: detected.cached };
+      effectiveNetwork = { mode: 'fixed', node: { ...network.node, protocol: detected.protocol } };
+    } catch (error) {
+      throw new Error(sanitizeErrorText(error?.message || error));
+    }
   }
-  if (!credentials) {
-    throw new Error('该账号固定节点的代理认证信息缺失（不会改用直连）。请在账号管理 →「节点与浏览器环境」重新填写代理认证或清除认证。');
-  }
-  return { network, credentials };
+  return { network: effectiveNetwork, credentials, autoProtocol };
 }
 
 async function prepareAccountSession(account, ses) {
-  const { network, credentials } = await resolveAccountNetwork(account);
+  const { network, credentials, autoProtocol } = await resolveAccountNetwork(account);
   let proxyConfig;
   try {
     proxyConfig = buildSessionProxyConfig(network, credentials);
@@ -425,7 +497,7 @@ async function prepareAccountSession(account, ses) {
   ses.setUserAgent(env.userAgent, buildAcceptLanguages(env.locale));
   sessionEnvBySession.set(ses, env);
   ensureSessionRequestHeaderGuard(ses);
-  return { env, network, node: network.node || null };
+  return { env, network, node: network.node || null, autoProtocol };
 }
 
 function makeProxyTestError(message, code = 'PROXY_TEST_FAILED') {
@@ -604,8 +676,34 @@ async function handleProxyTestConnection(payload) {
     reusedSavedAuth = true;
   }
   let proxyConfig;
+  let testNetwork = draft.network;
+  let autoProtocol = null;
+  if (draft.network.mode === 'fixed' && draft.network.node?.protocol === AUTO_PROXY_PROTOCOL) {
+    const target = targetFromUrl(PROXY_TEST_CONFIG.url, 'api64.ipify.org', 443);
+    try {
+      const detected = await resolveFastestProtocol({
+        accountId: account?.id || '',
+        node: draft.node,
+        credentials,
+        targetHost: target.host,
+        targetPort: target.port,
+      });
+      autoProtocol = { protocol: detected.protocol, latencyMs: detected.latencyMs, cached: detected.cached, results: detected.results };
+      testNetwork = { mode: 'fixed', node: { ...draft.node, protocol: detected.protocol } };
+    } catch (error) {
+      return {
+        ok: false,
+        error: sanitizeErrorText(error?.message || error, [credentials?.username, credentials?.password, draftNode.password, draftNode.username]),
+        authNote: reusedSavedAuth
+          ? '已使用该账号已保存的代理认证（不回显）。'
+          : draft.savedAuthSkipped
+            ? '节点已变更，未复用该账号已保存的代理认证。'
+            : null,
+      };
+    }
+  }
   try {
-    proxyConfig = buildSessionProxyConfig(draft.network, credentials);
+    proxyConfig = buildSessionProxyConfig(testNetwork, credentials);
   } catch (error) {
     return {
       ok: false,
@@ -631,6 +729,11 @@ async function handleProxyTestConnection(payload) {
       latencyMs: result.latencyMs,
       reusedSavedAuth,
       authNote,
+      autoProtocol: autoProtocol ? {
+        protocol: autoProtocol.protocol,
+        latencyMs: autoProtocol.latencyMs,
+        cached: autoProtocol.cached,
+      } : null,
     };
   } catch (error) {
     const message = error?.safeMessage || describeProxyTestFailure(error);
@@ -952,7 +1055,7 @@ function registerIpc() {
         timezones: TIMEZONE_PRESETS,
         locales: LOCALE_OPTIONS,
         screens: SCREEN_PRESETS,
-        protocols: PROXY_PROTOCOLS,
+        protocols: PROXY_PROTOCOL_CHOICES,
         proxyTest: {
           endpoint: PROXY_TEST_CONFIG.url,
           label: PROXY_TEST_CONFIG.label,

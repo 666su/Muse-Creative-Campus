@@ -76,7 +76,11 @@ track of which account is where. Muse Creative Campus puts all of it in one plac
 ### 3. Per-Account Node & Browser Environment (`desktop/account-environment.mjs`)
 
 - **Network mode** per account: Default / Direct / Fixed node.
-  - Fixed nodes support **HTTP, HTTPS and SOCKS5** with optional Basic authentication.
+  - Fixed nodes support **automatic protocol selection** plus explicit HTTP, HTTPS and SOCKS5, with optional Basic
+    authentication. With `auto`, the app probes the node's HTTP / HTTPS / SOCKS5 tunnel latency with that account's
+    credentials when testing or opening the account window and uses the fastest working protocol (cached 10 minutes per
+    node + credentials). Schemeless pasted addresses default to `auto`; explicit URL schemes are kept.
+  - The connection test timeout is 20 s so slow residential gateway nodes are not misreported as unreachable.
   - Chromium `fixed_servers` routing; a broken fixed node **never falls back to direct**.
   - Proxy credentials are encrypted via Electron `safeStorage` in `account-proxy-secrets.json`; accounts.json, IPC,
     UI and logs never contain or echo plaintext credentials.

@@ -487,3 +487,17 @@ test('UA stripping, accept-language, error sanitization and error page are secre
     assert.throws(() => resolveCloudUrl(bad), /云端窗口地址/);
   }
 });
+
+test('fixed node protocol "auto" is accepted, formats clearly and must be resolved before applying', () => {
+  const parsed = parseProxyNode({ protocol: 'auto', host: 'proxy.example.com', port: 8080, username: 'u', password: 'p' });
+  assert.deepEqual(parsed.node, { protocol: 'auto', host: 'proxy.example.com', port: 8080 });
+  assert.deepEqual(parsed.credentials, { username: 'u', password: 'p' });
+  const network = normalizeStoredNetwork({ mode: 'fixed', node: { protocol: 'auto', host: 'proxy.example.com', port: 8080, hasAuth: true } });
+  assert.equal(network.mode, 'fixed');
+  assert.deepEqual(network.node, { protocol: 'auto', host: 'proxy.example.com', port: 8080, hasAuth: true });
+  assert.equal(formatNodeAddress(network.node), '自动（按延迟选协议） proxy.example.com:8080');
+  assert.throws(() => buildSessionProxyConfig(network, { username: 'u', password: 'p' }), /需要先检测出实际可用的最快协议/);
+  const paste = parseProxyNodePaste('proxy.example.com:8080:u:p');
+  assert.equal(paste.node.protocol, null);
+  assert.deepEqual(paste.missing, ['protocol']);
+});

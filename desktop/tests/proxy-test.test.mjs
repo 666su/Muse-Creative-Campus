@@ -164,7 +164,7 @@ test('test IPC is accounts-main-frame only, renderer cannot supply URLs, and pro
   assert.match(mainSource, /`muse-proxy-test-\$\{randomUUID\(\)\}`/);
   assert.match(mainSource, /redirect: 'manual'/);
   assert.match(mainSource, /isAllowedProxyTestUrl\(details\.url, endpoint\)/);
-  assert.match(mainSource, /buildSessionProxyConfig\(draft\.network, credentials\)/);
+  assert.match(mainSource, /buildSessionProxyConfig\(testNetwork, credentials\)/);
   assert.doesNotMatch(mainSource, /remote-debugging-port/);
   const handlerStart = mainSource.indexOf('async function handleProxyTestConnection');
   const handlerEnd = mainSource.indexOf('function attachAccountLoadErrorHandler');
@@ -176,9 +176,10 @@ test('test IPC is accounts-main-frame only, renderer cannot supply URLs, and pro
   const uiSource = fs.readFileSync(path.join(projectRoot, 'desktop/accounts.js'), 'utf8');
   assert.doesNotMatch(uiSource, /navigator\.clipboard\.readText|clipboard\.read\(/);
   assert.match(uiSource, /data-env-paste-input/);
-  assert.match(uiSource, /请选择协议/);
+  assert.doesNotMatch(uiSource, /请选择协议/);
+  assert.match(uiSource, /协议已自动选择「自动/);
+  assert.match(uiSource, /setField\('\[data-env-protocol\]', 'auto'\)/);
   assert.match(uiSource, /api\.testConnection\(collectTestPayload\(scope\)\)/);
-  assert.match(uiSource, /setField\('\[data-env-protocol\]', ''\)/);
   assert.match(uiSource, /setField\('\[data-env-username\]', ''\)/);
   assert.match(uiSource, /setField\('\[data-env-password\]', ''\)/);
   const preloadSource = fs.readFileSync(path.join(projectRoot, 'desktop/preload-accounts.cjs'), 'utf8');

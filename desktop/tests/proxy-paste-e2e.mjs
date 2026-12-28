@@ -269,6 +269,43 @@ function makeAuthHttpProxy({ id, user, pass, allowedPorts }) {
     });
     req.pipe(upstream);
   });
+  // CONNECT support (same auth + allowed target ports) so auto protocol
+  // detection and real HTTPS-style tunneling can be exercised locally.
+  server.on('connect', (req, clientSocket, head) => {
+    state.hits += 1;
+    if (req.headers['proxy-authorization'] !== expectedAuth) {
+      state.challenges += 1;
+      if (req.headers['proxy-authorization']) state.unauthorizedWithAuth += 1;
+      clientSocket.write('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="muse-proxy-paste-e2e"\r\nContent-Length: 0\r\n\r\n');
+      clientSocket.destroy();
+      return;
+    }
+    state.authorized += 1;
+    let targetHost;
+    let targetPort;
+    try {
+      const targetUrl = new URL(`http://${req.url}`);
+      targetHost = targetUrl.hostname;
+      targetPort = Number(targetUrl.port);
+    } catch {
+      clientSocket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+      clientSocket.destroy();
+      return;
+    }
+    if (targetHost !== '127.0.0.1' || !allowedPorts.includes(targetPort)) {
+      clientSocket.write('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n');
+      clientSocket.destroy();
+      return;
+    }
+    const upstream = net.connect(targetPort, '127.0.0.1', () => {
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head?.length) upstream.write(head);
+      clientSocket.pipe(upstream);
+      upstream.pipe(clientSocket);
+    });
+    upstream.on('error', () => { try { clientSocket.destroy(); } catch { /* ignore */ } });
+    clientSocket.on('error', () => { try { upstream.destroy(); } catch { /* ignore */ } });
+  });
   return { server, state };
 }
 
@@ -493,7 +530,7 @@ async function waitTestDone(accounts, id, previous = '') {
     if (values.testResult === previous) return null;
     if (values.testResult.includes('正在测试')) return null;
     return values.testResult;
-  }, 12000, 100);
+  }, 20000, 100);
 }
 async function waitPasteStatus(accounts, id, contains) {
   return waitUntil(async () => {
@@ -656,20 +693,21 @@ async function main() {
       `domLeak=${bodyTextAfterTest.includes(p2Secret)} logLeak=${app.getLog().includes(p2Secret)}`,
     );
 
-    // 3) Bare host:port after an authenticated URL: must clear draft auth, reset protocol to explicit placeholder,
-    //    reject test/save with empty protocol, and send no old draft auth.
+    // 3) Bare host:port after an authenticated URL: must clear draft auth, auto-select protocol "auto",
+    //    never send old draft auth, and auto-detection fails without any authenticated request.
     const echoHitsBeforeBare = echo.state.hits.length;
     const p2AuthorizedBeforeBare = proxy2.state.authorized;
+    const p2ChallengesBeforeBare = proxy2.state.challenges;
     await pasteViaButton(accounts, ID_A, `127.0.0.1:${p2Port}`);
     const bareStatus = await waitPasteStatus(accounts, ID_A, '已识别为仅地址');
     const bareValues = await formValues(accounts, ID_A);
-    requireCheck('bare host:port paste does not guess protocol', Boolean(bareStatus), bareStatus || 'no bare status');
+    requireCheck('bare host:port paste status shown', Boolean(bareStatus), bareStatus || 'no bare status');
     check(
-      'bare paste clears earlier draft username/password and resets protocol to 请选择协议',
-      bareValues.protocol === '' && bareValues.protocolText.includes('请选择协议')
+      'bare paste clears earlier draft username/password and auto-selects protocol=auto',
+      bareValues.protocol === 'auto' && bareValues.protocolText.includes('自动')
         && bareValues.host === '127.0.0.1' && bareValues.port === String(p2Port)
         && bareValues.username === '' && bareValues.password === '' && bareValues.pasteInput === ''
-        && bareStatus.includes('请选择协议') && bareStatus.includes('清空草稿'),
+        && bareStatus.includes('协议已自动选择「自动') && bareStatus.includes('清空草稿'),
       `protocol=${JSON.stringify(bareValues.protocol)} text=${bareValues.protocolText} user=${JSON.stringify(bareValues.username)} pass=${JSON.stringify(bareValues.password)}`,
     );
     check(
@@ -678,40 +716,19 @@ async function main() {
       `echo=${echo.state.hits.length} p2auth=${proxy2.state.authorized}`,
     );
     await clickTest(accounts, ID_A);
-    const emptyProtocolTest = await waitTestDone(accounts, ID_A, '');
+    const bareAutoTest = await waitTestDone(accounts, ID_A, '');
     check(
-      'test with empty protocol is rejected before any request',
-      Boolean(emptyProtocolTest) && emptyProtocolTest.includes('测试失败') && emptyProtocolTest.includes('不支持')
-        && echo.state.hits.length === echoHitsBeforeBare && proxy2.state.authorized === p2AuthorizedBeforeBare,
-      sanitizeForOutput(emptyProtocolTest),
-    );
-    await clickSave(accounts, ID_A);
-    const saveEmptyProtocol = await waitUntil(async () => {
-      const values = await formValues(accounts, ID_A);
-      return !values.envErrorHidden && values.envError.includes('不支持') ? values.envError : null;
-    }, 6000, 100);
-    const afterEmptySave = accountFilesSnapshot();
-    check(
-      'save with empty protocol is rejected and writes nothing',
-      Boolean(saveEmptyProtocol) && afterEmptySave.hash === beforePaste.hash,
-      `${sanitizeForOutput(saveEmptyProtocol)} hashSame=${afterEmptySave.hash === beforePaste.hash}`,
-    );
-    // Explicitly choose protocol; with cleared draft auth p2 must challenge (old draft password must not be sent).
-    await setField(accounts, ID_A, '[data-env-protocol]', 'http', 'change');
-    const p1ChallengesBefore = proxy1.state.challenges;
-    const p2ChallengesBefore = proxy2.state.challenges;
-    await clickTest(accounts, ID_A);
-    const noAuthTest = await waitTestDone(accounts, ID_A, emptyProtocolTest);
-    check(
-      'after bare paste + explicit protocol, old draft auth is not sent to the new node',
-      Boolean(noAuthTest) && noAuthTest.includes('测试失败')
+      'auto protocol detection without auth fails closed, challenges p2, never sends old draft password or probes direct',
+      Boolean(bareAutoTest) && bareAutoTest.includes('测试失败')
+        && bareAutoTest.includes('自动检测协议失败')
+        && bareAutoTest.includes('代理认证失败')
+        && echo.state.hits.length === echoHitsBeforeBare
         && proxy2.state.authorized === p2AuthorizedBeforeBare
-        && proxy2.state.challenges > p2ChallengesBefore
-        && proxy2.state.unauthorizedWithAuth === 0
-        && proxy1.state.challenges === p1ChallengesBefore,
-      `p2auth=${proxy2.state.authorized} p2challenges=${proxy2.state.challenges} p2badAuth=${proxy2.state.unauthorizedWithAuth}`,
+        && proxy2.state.challenges > p2ChallengesBeforeBare
+        && proxy2.state.unauthorizedWithAuth === 0,
+      sanitizeForOutput(bareAutoTest),
     );
-    check('no saved writes during bare/test/save-rejected flow', accountFilesSnapshot().hash === beforePaste.hash, '');
+    check('no saved writes during bare/test-rejected flow', accountFilesSnapshot().hash === beforePaste.hash, '');
     const afterBareState = await listAccountState(accounts);
     const aBareSaved = afterBareState.accounts.find((a) => a.id === ID_A);
     check(
@@ -723,37 +740,28 @@ async function main() {
     );
 
     // 3b) Provider formats without scheme: host:port:user:pass and user:pass@host:port.
-    //     Credentials from the pasted text belong to the draft node, but protocol still must be chosen explicitly.
+    //     Credentials from the pasted text belong to the draft node; protocol auto-detects
+    //     (the mock HTTP proxy only speaks HTTP, so HTTP should be the winning protocol).
     const p2AuthBeforeColonFormat = proxy2.state.authorized;
     await pasteViaButton(accounts, ID_A, `127.0.0.1:${p2Port}:${p2User}:${encodeURIComponent(p2Secret)}`);
     const colonFormatStatus = await waitPasteStatus(accounts, ID_A, '本次输入中的认证');
     const colonFormatValues = await formValues(accounts, ID_A);
     check(
-      'host:port:user:pass recognized (encoded auth retained in draft, protocol reset to explicit placeholder)',
+      'host:port:user:pass recognized (encoded auth retained in draft, protocol auto-selected)',
       Boolean(colonFormatStatus)
-        && colonFormatValues.protocol === '' && colonFormatValues.protocolText.includes('请选择协议')
+        && colonFormatValues.protocol === 'auto' && colonFormatValues.protocolText.includes('自动')
         && colonFormatValues.host === '127.0.0.1' && colonFormatValues.port === String(p2Port)
         && colonFormatValues.username === p2User && colonFormatValues.password === p2Secret
         && colonFormatValues.pasteInput === ''
         && !colonFormatValues.pasteStatus.includes(p2Secret),
       `protocol=${JSON.stringify(colonFormatValues.protocol)} user=${colonFormatValues.username === p2User} pass=${colonFormatValues.password === p2Secret}`,
     );
-    const echoBeforeColonTest = echo.state.hits.length;
     await clickTest(accounts, ID_A);
-    const colonEmptyProtocolTest = await waitTestDone(accounts, ID_A, noAuthTest);
+    const colonFormatResult = await waitTestDone(accounts, ID_A, bareAutoTest);
     check(
-      'host:port:user:pass still cannot test before explicit protocol selection',
-      Boolean(colonEmptyProtocolTest) && colonEmptyProtocolTest.includes('测试失败')
-        && echo.state.hits.length === echoBeforeColonTest
-        && proxy2.state.authorized === p2AuthBeforeColonFormat,
-      sanitizeForOutput(colonEmptyProtocolTest),
-    );
-    await setField(accounts, ID_A, '[data-env-protocol]', 'http', 'change');
-    await clickTest(accounts, ID_A);
-    const colonFormatResult = await waitTestDone(accounts, ID_A, colonEmptyProtocolTest);
-    check(
-      'host:port:user:pass draft credentials test through p2 without saving',
+      'host:port:user:pass auto-detects fastest protocol and tests through p2 without saving',
       Boolean(colonFormatResult) && colonFormatResult.includes(`实际出口 IP：${TEST_IP}`)
+        && colonFormatResult.includes('自动选择协议：HTTP')
         && proxy2.state.authorized > p2AuthBeforeColonFormat
         && accountFilesSnapshot().hash === beforePaste.hash,
       sanitizeForOutput(colonFormatResult),
@@ -763,20 +771,20 @@ async function main() {
     const atFormatStatus = await waitPasteStatus(accounts, ID_A, '本次输入中的认证');
     const atFormatValues = await formValues(accounts, ID_A);
     check(
-      'user:pass@host:port recognized (encoded auth retained, protocol reset to explicit placeholder)',
+      'user:pass@host:port recognized (encoded auth retained, protocol auto-selected)',
       Boolean(atFormatStatus)
-        && atFormatValues.protocol === '' && atFormatValues.protocolText.includes('请选择协议')
+        && atFormatValues.protocol === 'auto' && atFormatValues.protocolText.includes('自动')
         && atFormatValues.host === '127.0.0.1' && atFormatValues.port === String(p2Port)
         && atFormatValues.username === p2User && atFormatValues.password === p2Secret
         && atFormatValues.pasteInput === '',
       `protocol=${JSON.stringify(atFormatValues.protocol)} user=${atFormatValues.username === p2User} pass=${atFormatValues.password === p2Secret}`,
     );
-    await setField(accounts, ID_A, '[data-env-protocol]', 'http', 'change');
     await clickTest(accounts, ID_A);
     const atFormatResult = await waitTestDone(accounts, ID_A, colonFormatResult);
     check(
-      'user:pass@host:port draft credentials test through p2 without saving',
+      'user:pass@host:port auto-detects fastest protocol and tests through p2 without saving',
       Boolean(atFormatResult) && atFormatResult.includes(`实际出口 IP：${TEST_IP}`)
+        && atFormatResult.includes('自动选择协议：HTTP')
         && proxy2.state.authorized > p2AuthBeforeAtFormat
         && accountFilesSnapshot().hash === beforePaste.hash,
       sanitizeForOutput(atFormatResult),
