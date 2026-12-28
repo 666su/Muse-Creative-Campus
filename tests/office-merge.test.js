@@ -723,3 +723,56 @@ test('explicit per-member rebind and transfer preserves member ID/token/connecto
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('explicit rename of an existing target member requires confirmRename and preserves identity/token/history', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'office-merge-rename-'));
+  try {
+    const fixture = buildRebindFixture(base);
+    const sourceMember = fixture.sourceMembers[0];
+    const mapping = structuredClone(fixture.mapping);
+    mapping.members[sourceMember.id].name = 'TechCypress';
+    mapping.members[sourceMember.id].confirmRename = false;
+    assert.throws(() => dryRunMerge({
+      sourcePath: fixture.sourcePath,
+      targetPath: fixture.targetPath,
+      mapping,
+    }), /confirmRename/);
+
+    mapping.members[sourceMember.id].confirmRename = true;
+    const beforeDb = new DatabaseSync(fixture.targetPath, { readOnly: true });
+    const before = beforeDb.prepare('SELECT * FROM office_members WHERE id=?').get(fixture.targetA.id);
+    const beforeHistory = historyDigest(beforeDb);
+    beforeDb.close();
+    const report = dryRunMerge({
+      sourcePath: fixture.sourcePath,
+      targetPath: fixture.targetPath,
+      mapping,
+    });
+    const update = report.actions.memberUpdates.find(item => item.targetId === fixture.targetA.id);
+    assert.equal(update.nameChanged, true);
+    assert.equal(update.name, 'TechCypress');
+
+    const applied = applyMerge({
+      sourcePath: fixture.sourcePath,
+      targetPath: fixture.targetPath,
+      mapping,
+      backupPath: path.join(base, 'backup.sqlite3'),
+      tokensOutPath: path.join(base, 'tokens.json'),
+    });
+    assert.equal(applied.verification.explicitMemberUpdatesVerified, true);
+    const afterDb = new DatabaseSync(fixture.targetPath, { readOnly: true });
+    try {
+      const after = afterDb.prepare('SELECT * FROM office_members WHERE id=?').get(fixture.targetA.id);
+      assert.equal(after.name, 'TechCypress');
+      for (const column of ['id', 'provider_id', 'token_hash',
+        'enabled', 'presence', 'last_seen', 'instance_id']) {
+        assert.equal(after[column], before[column], `${column} must be preserved`);
+      }
+      assert.deepEqual(historyDigest(afterDb), beforeHistory);
+    } finally {
+      afterDb.close();
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

@@ -9,6 +9,8 @@ set "SRC=%ROOT%local\MuseCreativeCampus"
 set "CACHE=%LOCALAPPDATA%\MuseCreativeCampus\runtime"
 set "MUSE_CAMPUS_DESKTOP_USERDATA=%ROOT%local\userdata\muse-creative-campus"
 set "ELECTRON_RUN_AS_NODE="
+rem Optional local-only remote-backend configuration (gitignored local\remote-campus-env.cmd).
+if exist "%ROOT%local\remote-campus-env.cmd" call "%ROOT%local\remote-campus-env.cmd"
 
 if not exist "%SRC%\Muse Creative Campus.exe" (
   echo [Muse Campus] Missing runtime folder: %SRC%

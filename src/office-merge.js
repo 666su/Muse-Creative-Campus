@@ -14,8 +14,8 @@ import { DatabaseSync } from 'node:sqlite';
  *
  * Production writes are disabled unless applyMerge() is called with an
  * explicit backup path. Existing target member rows keep their member ID and
- * Worker Token hash; only explicitly confirmed rebind/transfer/role fields may
- * change, and every other column (connection state, presence, last_seen,
+ * Worker Token hash; only explicitly confirmed rebind/transfer/role/name
+ * fields may change, and every other column (connection state, presence, last_seen,
  * instance_id, ...) plus all target history tables are verified unchanged
  * before commit.
  */
@@ -376,6 +376,16 @@ export function buildMergePlan({ sourceDb, targetDb, mapping }) {
       } else if (existing.role !== member.role) {
         warnings.push(`member ${member.id} maps to existing target member ${targetId} with a different role; target role is preserved unless explicit role + confirmRole are provided`);
       }
+      // Explicit display-name change only; target name is preserved unless
+      // requested with confirmRename (the connector token/identity stay put).
+      const hasName = entry.name !== undefined && entry.name !== null && entry.name !== '';
+      let desiredName = existing.name;
+      if (hasName) {
+        desiredName = text(entry.name, `mapping.members.${member.id}.name`, 80);
+        if (desiredName !== existing.name && entry.confirmRename !== true) {
+          fail(`mapping.members.${member.id}.confirmRename must be true to rename existing target member ${targetId}`);
+        }
+      }
       if (entry.tokenHash !== undefined && entry.tokenHash !== null && entry.tokenHash !== '') {
         const tokenHash = text(entry.tokenHash, `mapping.members.${member.id}.tokenHash`, 64);
         if (!TOKEN_HASH_RE.test(tokenHash)) fail(`invalid tokenHash for source member ${member.id}`);
@@ -390,6 +400,7 @@ export function buildMergePlan({ sourceDb, targetDb, mapping }) {
       if (desiredUuid !== existingUuid) changes.accountUuid = desiredUuid;
       if (desiredDepartment !== existing.home_department) changes.departmentId = desiredDepartment;
       if (desiredRole !== existing.role) changes.role = desiredRole;
+      if (desiredName !== existing.name) changes.name = desiredName;
       if (Object.keys(changes).length > 0) {
         memberUpdates.push({ targetId, ...changes });
         memberUpdateById.set(targetId, changes);
@@ -603,6 +614,8 @@ function publicReport(mode, plan, extra = {}) {
         accountUuidChanged: Boolean(update.accountUuid),
         departmentId: update.departmentId ?? null,
         role: update.role ?? null,
+        nameChanged: Boolean(update.name),
+        name: update.name ?? null,
       })),
       companyManagers: plan.companyManagersToCreate.map(manager => ({
         companyId: manager.companyId, memberId: manager.memberId,
@@ -757,6 +770,7 @@ export function applyMerge({
         if (update.accountUuid) { sets.push('muse_uuid=?'); values.push(update.accountUuid); }
         if (update.departmentId) { sets.push('home_department=?'); values.push(update.departmentId); }
         if (update.role) { sets.push('role=?'); values.push(update.role); }
+        if (update.name) { sets.push('name=?'); values.push(update.name); }
         if (sets.length === 0) continue;
         values.push(update.targetId);
         target.prepare(`UPDATE office_members SET ${sets.join(', ')} WHERE id=?`).run(...values);
@@ -791,6 +805,7 @@ export function applyMerge({
         if (update?.accountUuid) expected.muse_uuid = update.accountUuid;
         if (update?.departmentId) expected.home_department = update.departmentId;
         if (update?.role) expected.role = update.role;
+        if (update?.name) expected.name = update.name;
         const after = afterMemberMap.get(memberId);
         if (!after || JSON.stringify(after) !== JSON.stringify(expected)) {
           fail(`existing target member ${memberId} changed outside the explicitly confirmed fields; rolling back`);
@@ -880,6 +895,7 @@ export function emitMappingTemplate({ sourcePath, targetPath, outputPath }) {
         'Existing target member token hashes are never changed; omit tokenHash unless reusing an explicit hash for a new member.',
         'To rebind an existing target member to the source account UUID, set rebindAccountUuid to the source account UUID and confirmRebind: true.',
         'To transfer an existing target member, set departmentId and confirmTransfer: true; to change role, set role and confirmRole: true.',
+        'To rename an existing target member, set name and confirmRename: true.',
         'Only explicitly confirmed fields are updated; member ID, token hash, connector instance and history are preserved.',
       ].join(' '),
       companies: Object.fromEntries(src.companies.map(company => [company.id, {
@@ -895,6 +911,7 @@ export function emitMappingTemplate({ sourcePath, targetPath, outputPath }) {
         rebindAccountUuid: '', confirmRebind: false,
         departmentId: '', confirmTransfer: false,
         role: '', confirmRole: false,
+        name: '', confirmRename: false,
       }])),
       preserve: { companies: [], departments: [], members: [] },
       _targetInventory: {
