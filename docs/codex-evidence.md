@@ -105,7 +105,7 @@
   - 园区总景接入桌面端：`campus/frontend/campus-overview.js` 新增 `window.campusDesktop.openCloudChat({providerId, accountUuid})` 优先路径（独立 Chromium 窗口打开/聚焦该账号 muse.ai；本机无该账号给出明确提示），顶栏新增仅桌面端可见的「账号管理」按钮，`org-preview.js` 在桌面端自动带入管理员令牌；`campus-overview.html` 新增按钮；`campus/host/server.mjs` 导出 `createCampusHost()` 供 Electron 进程内复用（CLI 行为不变）。
   - 移除/不再迁移叠号旧 UI 与功能（通讯录 / 代理池 / 笔记本 / 特别感谢 / 命令 / 登录 / 更新 / 团队分组 / 图标栏等）；新主窗口只有 3D 园区，账号窗口只有账号管理。
   - 修正上一轮 Tauri 构建失误的说明：`cargo build --release` 未启用 `tauri/custom-protocol` 会加载 `devUrl`（localhost:1420）导致「localhost 拒绝连接」；已改用 `tauri build --no-bundle` 重建并验证 `http://tauri.localhost/` 加载嵌入前端，AGENTS.md 补充构建注意（旧 Tauri 端现为历史参考）。
-  - 本机安装：`npm run build:desktop` 生成 `dist-desktop/`（win-unpacked + portable；NSIS setup 构建在 aDrive 盘失败已删除）；把 win-unpacked 复制到 `C:\Users\48699\AppData\Local\Programs\MuseCreativeCampus\` 并创建桌面快捷方式「Muse Creative Campus」。
+  - 本机安装：`npm run build:desktop` 生成 `dist-desktop/`（win-unpacked + portable；NSIS setup 构建在 aDrive 盘失败已删除）；把 win-unpacked 复制到 `C:\Users\<本地用户>\AppData\Local\Programs\MuseCreativeCampus\` 并创建桌面快捷方式「Muse Creative Campus」。
 - **改动文件**：`desktop/main.mjs`（重写）、`desktop/accounts-store.mjs`、`desktop/accounts.html`、`desktop/accounts.js`、`desktop/preload-campus.cjs`、`desktop/preload-accounts.cjs`、`desktop/tests/accounts-store.test.mjs`、`desktop/tests/electron-walkthrough.mjs`、`campus/frontend/campus-overview.js`、`campus/frontend/campus-overview.html`、`campus/frontend/org-preview.js`、`campus/host/server.mjs`、`package.json`、`AGENTS.md`、`README.md`、`dist-desktop/README.txt`。
 - **怎么验证的**：
   - `node --check` 全部新改文件通过；`node --test desktop/tests/accounts-store.test.mjs` **2/2** 通过。
@@ -241,7 +241,7 @@
   - `desktop/` 新增/改造：每账号网络方式 `默认/直连/固定节点`（固定节点支持 HTTP/HTTPS/SOCKS5 + 可选 Basic 认证；不支持 VMess/VLESS/SS/Trojan/Hysteria2/TUIC/AnyTLS/订阅/池），固定节点用 Chromium `fixed_servers` 且失败不回落直连；代理凭据经 `safeStorage` 加密存 `account-proxy-secrets.json`，`accounts.json`/IPC/界面/日志不存不回显；IANA 时区（主窗/园区桥/账号管理/同账号弹窗一致，下次打开生效）、语言自动（旧映射）/显式、UA 去 Electron 标识 + 每会话请求头守卫、稳定屏幕/CPU/内存环境字段（FNV-1a `muse:<uuid>` 同旧派生，屏幕可选稳定预设）；旧 `accounts.json` 记录自然读取并保留 UUID/别名/分区/园区绑定。
   - 账号卡片新增「节点与浏览器环境」，新建表单先配置后打开登录窗口；配置/应用/解密/加载失败显示可操作原因；删除账号清理加密凭据与分区。
   - 按 Codex 审查修复：`openAccountWindow` 增加按账号 `openQueues` 串行化，并发打开只留一个窗口；preload 移除 `navigator.webdriver` 覆写、`accountId`/`__museEnvApplied` 页面注入，聚焦实际节点/时区/语言/UA/显示环境。
-  - 新增本机盘隔离预览（不依赖调试端口）：`C:\Users\48699\AppData\Local\MuseCreativeCampusPreview\launch-preview.cmd`，独立 `userdata`、本地模拟云端 `127.0.0.1:47872` 与本地固定节点代理 `127.0.0.1:47871`，仅合成账号（固定节点东京 A、直连纽约 B、旧格式记录 C）；已用正常窗口实走并截图 `.campus-runtime/preview-accounts.png`、`preview-accounts-b.png`、`preview-cloud-a.png`、`preview-cloud-b.png`。未触碰安装版/真实 AppData/真实登录/旧叠号。
+  - 新增本机盘隔离预览（不依赖调试端口）：`C:\Users\<本地用户>\AppData\Local\MuseCreativeCampusPreview\launch-preview.cmd`，独立 `userdata`、本地模拟云端 `127.0.0.1:47872` 与本地固定节点代理 `127.0.0.1:47871`，仅合成账号（固定节点东京 A、直连纽约 B、旧格式记录 C）；已用正常窗口实走并截图 `.campus-runtime/preview-accounts.png`、`preview-accounts-b.png`、`preview-cloud-a.png`、`preview-cloud-b.png`。未触碰安装版/真实 AppData/真实登录/旧叠号。
 - **改动文件**：`desktop/account-environment.mjs`、`desktop/proxy-secret-store.mjs`、`desktop/accounts-store.mjs`、`desktop/main.mjs`、`desktop/accounts.html`、`desktop/accounts.js`、`desktop/preload-cloud.cjs`、`desktop/preload-accounts.cjs`、`desktop/preload-campus.cjs`、`desktop/preview/{launch-preview.mjs,launch-preview.cmd,README.txt}`、`desktop/tests/{account-environment.test.mjs,proxy-secret-store.test.mjs,account-environment-e2e.mjs,accounts-store.test.mjs}`、`docs/账号节点与浏览器环境-叠号对照与交付-2026-12-28.md`、`docs/codex-evidence.md`。
 - **怎么验证的（DSH 自测）**：
   - `node --test desktop/tests/*.test.mjs` **15/15 通过**（账号环境校验/派生/安全存储/旧记录兼容/账号站接线）；日志 `.campus-runtime/unit-final.log`。
@@ -261,7 +261,7 @@
 - **完成者**：DSH（DeepSeek Harness）实现、打包与隔离验证；用户/Codex 指派并要求尽早给出候选路径，Codex 负责最终切换与独立复验。未重复实现已验收的楼层/门牌/工作室导航、共享账号站入口与每 Muse 节点/时区/浏览器环境。
 - **做了什么**：
   - 仅调整 `package.json` 的 `build.files` 排除项：`desktop/tests/**`、`desktop/preview/**`、`campus/backend/test/**`、`campus/frontend/test/**`、`scripts/probes/**`，避免把隔离 E2E/预览中的本地模拟云端、模拟代理、合成凭据或测试环境打入生产包；`appId`（`com.ldjx.musecampus`）、`productName`（`Muse Creative Campus`）、版本 `0.1.0`、`muse.ai` 正式地址、用户数据目录规则、账号 UUID/`persist:muse-<uuid>` 分区、登录与快捷方式路径均未改。
-  - 在本地物理盘用 `electron-builder --dir --win --x64 --publish never` 构建独立候选（未做 NSIS、未写 `dist-desktop`、未触碰安装版目录）。候选位于 `C:\Users\48699\AppData\Local\MuseCreativeCampusCandidate\win-unpacked\`，清单见 `C:\Users\48699\AppData\Local\MuseCreativeCampusCandidate\CANDIDATE-MANIFEST.txt`。
+  - 在本地物理盘用 `electron-builder --dir --win --x64 --publish never` 构建独立候选（未做 NSIS、未写 `dist-desktop`、未触碰安装版目录）。候选位于 `C:\Users\<本地用户>\AppData\Local\MuseCreativeCampusCandidate\win-unpacked\`，清单见 `C:\Users\<本地用户>\AppData\Local\MuseCreativeCampusCandidate\CANDIDATE-MANIFEST.txt`。
   - 安装版与候选 runtime 核对：安装版 4 个进程当时仍在运行（全程未关闭/未修改）；安装版与候选全部 16 个非 exe runtime 文件（dll/pak/icudtl/snapshot 等，含 locales 55/55）SHA-256 完全一致，候选设置窗实际报告 Electron `45.8.0`、Chromium `156.0.8078.149`、app `0.1.0`；两者 exe 均为 250,905,088 字节、未签名，exe hash 因 electron-builder 写入应用版本/asar 资源而不同。
   - 哈希：安装版 exe `0aad4c111b9fc48c63eb8ebbccb87762b7d34f39e1ed70ed92eaba26512a3db0`、安装版 app.asar `48cc3088afd65000203229ca3489468ad531e06763f8e9eeb6de1b75b38ef86f`（29,068,739 B，旧包曾含 tests）；候选 exe `cc01dfdfb89c2650c1a78c9550ecc34dbf06664e6d2145d8771cd6cc19990af2`、候选 app.asar `31ba092090a000608d9978442ea5619cce8734d36a25d4148160f59488f3fd49`（28,867,723 B）。
   - 候选 asar 检查：无 `desktop/tests`、`desktop/preview`、`campus/**/test`、`scripts/probes`、`.test.*`、sqlite/`accounts.json`/`tokens.json`/`.campus-runtime`；保留正式 `https://muse.ai/` 与默认账号站 `http://127.0.0.1:47820`；仅保留运行时需要的 `scripts` 文件（`seed-campus-org-demo.mjs` 等）。
@@ -271,8 +271,8 @@
   - 候选 EXE 隔离 Electron E2E（临时 userData + 本地合成目标/认证 HTTP 代理/SOCKS5，无真实账号/真实数据；应用本身不嵌入这些模拟服务）：**45/45 通过**（原 39 项全部通过，另加 6 项候选检查：100 位合成成员总景、8 个新页面/资源 200、5 层楼层导航、共享账号站入口、账号站只读接口 200、成员面板 3D 工作室 return 链接与页面 200）；日志 `.campus-runtime/candidate/e2e-candidate.log`。
   - 候选 EXE 最小 UI smoke：**8/8 通过**（楼层导航/门牌资源、3D 工作室页面、公共层共享账号站入口、账号站 iframe 如实显示「站点未连接」而非伪造可用、账号管理「节点与浏览器环境」面板、设置窗版本/内核/临时数据目录）；日志 `.campus-runtime/candidate/smoke-candidate.log`。
   - 仅替换 app.asar 的安装版副本：最小 UI smoke **8/8**、完整隔离 E2E **45/45** 全部通过（日志 `.campus-runtime/candidate/smoke-asar-swap.log`、`.campus-runtime/candidate/e2e-asar-swap.log`）；验证前后安装版 exe/app.asar 哈希不变、安装版进程 PID 未变，副本已清理，未读取/覆盖真实 `%APPDATA%\muse-creative-campus` 账号或登录数据。
-  - 快捷方式只读核对：桌面 `Muse Creative Campus.lnk` 指向 `C:\Users\48699\AppData\Local\Programs\MuseCreativeCampus\Muse Creative Campus.exe`；未发现开始菜单同名快捷方式。安装版与候选 exe 均为 NotSigned（无新增签名兼容问题，但全量替换 exe 时仍需注意 SmartScreen）。
-- **改动文件**：`package.json`（仅 `build.files` 排除项）、`docs/codex-evidence.md`；测试与验证脚本/日志在 `.campus-runtime/candidate/`（已 gitignore），候选产物在 `C:\Users\48699\AppData\Local\MuseCreativeCampusCandidate\`。
+  - 快捷方式只读核对：桌面 `Muse Creative Campus.lnk` 指向 `C:\Users\<本地用户>\AppData\Local\Programs\MuseCreativeCampus\Muse Creative Campus.exe`；未发现开始菜单同名快捷方式。安装版与候选 exe 均为 NotSigned（无新增签名兼容问题，但全量替换 exe 时仍需注意 SmartScreen）。
+- **改动文件**：`package.json`（仅 `build.files` 排除项）、`docs/codex-evidence.md`；测试与验证脚本/日志在 `.campus-runtime/candidate/`（已 gitignore），候选产物在 `C:\Users\<本地用户>\AppData\Local\MuseCreativeCampusCandidate\`。
 - **未验证 / 已知边界**：真实 Muse 登录与真实 `muse.ai` 未访问；账号站控制面 `127.0.0.1:47820` 未启动，候选内账号站页如实显示「站点未连接」；未做 NSIS 安装包、未发布/推送/改写历史；未执行最终切换（Codex 负责）。若未来 Electron/electron-builder 启用 asar 完整性校验 fuse，仅替换 app.asar 可能不再兼容，届时应整体替换 exe+asar 或重新安装。安装版当前仍在运行，替换前需由 Codex 完整退出（不能热替换）。
 
 ## 2026-12-28 · 合并五层园区与账号环境到现有桌面安装
@@ -297,7 +297,7 @@
   - `node --test desktop/tests/*.test.mjs` **21/21 通过**（日志 `.campus-runtime/unit-proxy-paste.log`）：含粘贴解析（完整 URL 解码认证、IPv6 有/无端口、路径/空白拒绝、裸地址不猜协议）、与旧 runner IP 解析器兼容对照、保存认证精确节点复用/变更禁止沿用、IPC 静态边界断言（主帧限定、无 renderer URL、in-memory session、manual 重定向、主进程无 remote-debugging-port）。
   - `node desktop/tests/proxy-paste-e2e.mjs` **40/40 通过**（日志 `.campus-runtime/proxy-paste-e2e.log`）：真实 Electron 45 隔离副本 + 临时 userData + 两个合成账号（A 固定 HTTP 节点/Asia/Tokyo，B 直连/America/New_York）+ 本机两个需认证模拟代理 + 本机模拟 SOCKS5 代理/本机模拟回显（203.0.113.77）/云目标/重定向目标；验证完整 URL 粘贴只改草稿且零请求零文件变化、点击测试经当前草稿代理返回实际出口 IP 与延迟（含 SOCKS5 草稿测试）、裸 host:port 清空先前草稿认证并重置协议、空协议测试/保存被拒绝、显式保存后空白认证仅在精确同节点复用、换节点不携带旧认证且不写数据、测试中编辑节点丢弃旧响应、重定向被阻止且未跟随、故障节点零直连、IPC 忽略 renderer 提供的任意 URL、已有 A/B 会话窗口与保存节点/时区不变、无持久化测试分区、日志/DOM/文件无合成密码。测试实例仅用隔离副本与 127.0.0.1 临时 CDP 端口（非公开/固定调试端口）。
   - `node desktop/tests/account-environment-e2e.mjs` **39/39 通过**（日志 `.campus-runtime/account-environment-e2e.log`）：原有账号节点/时区/浏览器环境与安全凭据 E2E 回归通过。
-  - 隔离可看候选已构建并启动：`C:\\Users\\48699\\AppData\\Local\\MuseCreativeCampusProxyPastePreview\\`（`launch-preview.cmd`，本机盘独立 app/electron 副本 + 隔离 `userdata`，仅合成账号 A/B/C；本地模拟云端 47872、代理 47871、IP 回显 47873；正常窗口无远程调试端口，当前主窗口进程 37860 运行中）。未触碰安装版窗口、真实 AppData 或真实账号。
+  - 隔离可看候选已构建并启动：`C:\\Users\\<本地用户>\\AppData\\Local\\MuseCreativeCampusProxyPastePreview\\`（`launch-preview.cmd`，本机盘独立 app/electron 副本 + 隔离 `userdata`，仅合成账号 A/B/C；本地模拟云端 47872、代理 47871、IP 回显 47873；正常窗口无远程调试端口，当前主窗口进程 37860 运行中）。未触碰安装版窗口、真实 AppData 或真实账号。
 - **未验证 / 已知边界**：未用真实 ipify/外网或真实 Muse 账号验证（默认端点为官方 ipify api64，但本轮只用本机回显验收）；HTTPS 代理的“测试连接”请求未做本地 TLS E2E（HTTPS 节点解析与配置有单测，既有 E2E 仅覆盖 HTTP/SOCKS5 路由）；未重新构建安装包、未替换安装版 app.asar、未发布/推送；Codex 独立审查待执行。
 
 ## 2026-12-28 · 正式桌面版原账号打开检查
@@ -324,12 +324,12 @@
   - `desktop/account-environment.mjs` 的 `parseProxyNodePaste` 现支持代理商常见无协议格式：`主机:端口:用户名:密码`（IPv4/域名主机；IPv6 主机必须显式 `[地址]`，密码中冒号作为剩余部分保留）与 `用户名:密码@主机:端口`（必须显式端口；IPv6 主机加括号）。无协议仍返回 `protocol:null`，不猜协议；标准 HTTP/HTTPS/SOCKS5 URI 与 IPv6 字面量/括号写法保持原行为。
   - 认证解析支持用户名/密码中的冒号与 URL 常见百分号编码（`%3A`、`%40`、UTF-8 等），编码非法、控制字符、空白、坏端口拒绝且不回显原始内容；用户名解码后含冒号拒绝。无法识别格式返回通用提示，不再误报 IPv6；真实不完整 IPv6 仍保留 IPv6/缺少端口的明确说明；同时可匹配两种解释且无法消歧的输入拒绝并提示编码/用完整 URL。
   - `desktop/accounts.js` 更新导入语义：解析到本次输入中的认证时保留在草稿并回显到用户名/密码输入框（不输出到状态/日志），协议仍重置为「请选择协议」；仅导入主机/`host:port` 且无认证时才清空旧草稿用户名/密码。无协议不允许测试或保存；测试仍只复用与同账号已保存节点协议/主机/端口完全一致的认证，不匹配节点不会带出旧认证；保存/测试不写文件、不直连、不改时区或登录数据。
-- **改动文件**：`desktop/account-environment.mjs`、`desktop/accounts.js`、`desktop/tests/account-environment.test.mjs`、`desktop/tests/proxy-paste-e2e.mjs`、`docs/codex-evidence.md`；隔离预览新路径 `C:\\Users\\48699\\AppData\\Local\\MuseCreativeCampusProxyPastePreviewFix\\`（其 app 目录同步当前源码）。
+- **改动文件**：`desktop/account-environment.mjs`、`desktop/accounts.js`、`desktop/tests/account-environment.test.mjs`、`desktop/tests/proxy-paste-e2e.mjs`、`docs/codex-evidence.md`；隔离预览新路径 `C:\\Users\\<本地用户>\\AppData\\Local\\MuseCreativeCampusProxyPastePreviewFix\\`（其 app 目录同步当前源码）。
 - **怎么验证的（真实执行结果）**：
   - `node --test desktop/tests/*.test.mjs` **22/22 通过**（日志 `.campus-runtime/unit-proxy-paste.log`）：新增断言覆盖合成 `192.0.2.20:8080:demo-user:demo-pass`、域名/IPv4 两种无协议格式、密码冒号与百分号编码、括号 IPv6 两种含端口格式、无括号 IPv6 字面量、标准 URI、坏端口、控制字符/非法编码、无法识别（不回显原文）、歧义格式、真实不完整 IPv6 具体说明。
   - `node desktop/tests/proxy-paste-e2e.mjs` **48/48 通过**（日志 `.campus-runtime/proxy-paste-e2e.log`）：真实 Electron 隔离副本 + 临时 userData + 两个合成账号 + 本机模拟认证 HTTP 代理/模拟 SOCKS5/本机回显 203.0.113.77/云目标/重定向目标；验证两种新无协议格式的草稿导入（编码认证保留、协议仍空、空协议测试被拒绝、选协议后经本机模拟代理连接测试显示出口 IP 与延迟、未写文件）、裸 `host:port` 清空先前草稿认证、无法识别/坏端口提示不含原始内容、旧草稿认证不携带到新节点、SOCKS5 测试、重定向拦截、故障节点零直连、renderer 任意 URL 被忽略；并核对已有 A/B 会话窗口与已保存节点/时区（A 固定节点/Asia/Tokyo，B 直连/America/New_York）不变、合成登录分区 Cookie 仍为各自值、无 `muse-proxy-test` 持久化分区、日志/DOM/文件无合成密码。
   - `node desktop/tests/account-environment-e2e.mjs` **39/39 通过**（日志 `.campus-runtime/account-environment-e2e.log`）：原账号环境、凭据安全与打开流程回归通过。
-  - 隔离预览：独立关闭旧预览（仅旧预览进程 PID 37860，未操作正式安装版）后，已启动新路径 `C:\\Users\\48699\\AppData\\Local\\MuseCreativeCampusProxyPastePreviewFix\\launch-preview.cmd` 的正常窗口（PID 22600，无远程调试端口；仅合成账号 A/B/C，云端 47872、代理 47871、回显 47873，本机 `203.0.113.77`；当前主窗口运行中）。未触碰或重启正式安装版、真实 AppData 或两个真实账号；未启用公开调试端口。
+  - 隔离预览：独立关闭旧预览（仅旧预览进程 PID 37860，未操作正式安装版）后，已启动新路径 `C:\\Users\\<本地用户>\\AppData\\Local\\MuseCreativeCampusProxyPastePreviewFix\\launch-preview.cmd` 的正常窗口（PID 22600，无远程调试端口；仅合成账号 A/B/C，云端 47872、代理 47871、回显 47873，本机 `203.0.113.77`；当前主窗口运行中）。未触碰或重启正式安装版、真实 AppData 或两个真实账号；未启用公开调试端口。
 - **未验证 / 已知边界**：未用真实用户输入的节点、真实 ipify/外网或真实 Muse 账号验证；仍仅本机模拟代理/回显实测；未重构建安装包或替换正式安装版；Codex 独立审查待执行。
 
 ## 2026-12-28 · 3D 员工浮签改为纯悬停（撤销缩放/选中触发；全楼层/部门/人才市场一致）
@@ -560,3 +560,141 @@
   - 截图：`docs/evidence/english-demo-2026-12-28/overview-all-desktop-en-1280x800.png`、`techcircuit-desktop-default-en-1280x800.png`、`techcircuit-desktop-selected-en-1280x800.png`（均为上述真实浏览器运行截图，1280×800，合成演示数据）。
 - **合入复验（DSH）**：将 `bdabbfd` cherry-pick 到 `main`（`24e5397` 之后），仅 `docs/codex-evidence.md` 冲突，保留主分支脱敏记录并追加本条。合入后在 `main` 复跑：`campus-overview.test.mjs` 9/9、`campus-floors.test.mjs` 4/4、`campus-i18n.test.mjs` 5/5、`cloud-assistant.test.mjs` 4/4、`campus-overview-boot.test.mjs` 1/1、`cloud-assistant-boot.test.mjs` 1/1、`tests/seed-campus-demo.test.js` 5/5；根套件 59/60（唯一失败仍为既有 Windows `/proc/self/fd/3` realpath 用例）。
 - **未验证 / 已知边界**：本轮只给 3D 员工总景提供 `?lang=en`；`org-preview.html`、`campus-meeting-room.html`、`office3d.html`、`campus-account-station.html` 等其他页面仍保持现有中文界面，英文总景中的跳转链接会进入这些页面。未用真实员工/公司数据验证（只验证真实名称原样透传的合成夹具）；未重建 Electron 安装版、未推送 GitHub、未操作正式安装或既有数据库；测试用隔离演示库已清理。`README.md` 中英文截图已复查并替换，`README.zh-CN.md` 保留原中文截图。
+
+## 2026-12-28 · 3D 总景放大后附近成员退化成黄色胶囊标记修复
+
+- **完成者与分工**：DSH（DeepSeek Harness）定位并实现、自测；模型 `deepseek-v4-1-flash-261214`（推理档位未记录）。Codex 独立验收待执行。
+- **用户能感知的变化**：在「总览全部楼层」视图里滚轮或按钮放大后，画面内的人才市场待聘成员不再变成琥珀色胶囊标记，而是保持完整 3D 人物模型。放大时不再因为「附近半径随距离缩小」把原本在视野内的成员挤出高细节名单。（后续又按用户反馈改为缩小/远距离总览同样显示完整 3D 人物，见下一条记录。）
+- **原因**：`campus-overview.js` 的 `drawModels()` 在总览近景时用 `nearbyFocusIds()` 选高细节人物，原逻辑按 `max(5, camera.distance * .55)` 的世界半径筛选并按固定角色/状态排序补满 10 个名额。继续放大时半径缩到 5m，而 10 个名额又被经理和忙/就绪员工占满，视野内的人才市场待聘成员（离线状态、排序靠后）就被降级成 `office-scene.js` 的轻量胶囊标记（待聘为琥珀色 `TALENT_MARKER`）；`talent` 分区此前更是只允许 0/1 个完整模型。
+- **改动文件**：`campus/frontend/campus-overview.js`（`nearbyFocusIds(width, height)` 改为按当前视口投影筛选 + 距离排序，最多 16 人；总览近景与 talent 分区 `overviewCap` 提升到 16 并复用视口筛选）、`campus/frontend/test/campus-overview-boot.test.mjs`（stub 记录 `overviewCap`/`focusIds`，新增放大后人才市场成员仍在高细节名单、预算为 16 的断言）、`docs/codex-evidence.md`。
+- **怎么验证的**：
+  - `node campus/frontend/test/campus-overview-boot.test.mjs` **1/1**（含新增放大断言）。
+  - `node campus/frontend/test/campus-overview.test.mjs` **9/9**、`cloud-assistant-boot.test.mjs` **1/1**、`campus-floors.test.mjs` **4/4**、`campus-i18n.test.mjs` **5/5**。
+- **未验证 / 已知边界**：未在真实浏览器/Electron 里重新截图走查（静态前端无需构建，刷新页面即生效）；同一视野内成员超过 16 人时，按与相机目标距离排序，超出名额者仍显示轻量标记。未提交、未推送。（本条为中间状态，最终行为见下一条。）
+
+## 2026-12-28 · 3D 总景缩小也保留人物、人物加入行走与待机动作
+
+- **完成者与分工**：DSH（DeepSeek Harness）按用户反馈（「缩小又变成这样了」「现在怎么不动啊，这些人物都动起来啊」）实现、自测并用真实浏览器/桌面版验证；模型 `deepseek-v4-1-flash-261214`（推理档位未记录）。Codex 独立验收待执行。
+- **用户能感知的变化**：① 总览无论放大还是缩小，成员都显示完整 3D 人物（当前 20 人全部为人物，不再是琥珀色胶囊标记）；名额上限提升到 24，只有超过 24 人的演示库（如 100 人 seed）才会把超出者显示为轻量标记。② 人物会动起来：待聘成员在人才市场大厅内缓慢走动（按 `walk` 动画自带速度 1.214 m/s 匹配步速），在岗成员在各自工位附近小范围走动；停下后在 `idle` / `idle_breathe` / `idle_look_around` 之间切换，再继续走动。行走范围限制在所属房间边界内，会议中/外部指定的行走状态仍按原逻辑。
+- **原因与实现**：① 上一版只在 `near`（放大/进入分区）时给 10～16 个名额，缩小时回到 `overviewCap=0`，全部退回标记；现改为所有非会议总览统一 `AVATAR_BUDGET = 24`，`nearbyFocusIds()` 按视口投影 + 距离排序取前 24 人，`office-scene.js` 的 `chooseAvatars` 硬上限从 16 提升到 32，使 20 人园区全部为完整人物。② 之前只有静态 `idle` 且极不明显；现在 `office-scene.js` 为每个演员维护确定性（按 member id 哈希，不使用 Math.random）的漫步/停留状态机，在房间边界内选目标点、以动画片段自带速度移动并朝向行进方向，播放 `walk`；空闲时轮换三个 idle 片段。`prefers-reduced-motion: reduce` 时仍保持静止。
+- **改动文件**：`campus/frontend/campus-overview.js`（新增 `AVATAR_BUDGET = 24`、`nearbyFocusIds` 取前 24、`drawModels` 去掉按缩放切换标记的分支、更新总览说明文案）、`public/office-scene.js`（`IDLE_CLIPS`、哈希工具、`chooseAvatars` 上限 32、按演员的漫步/待机动画状态机）、`campus/frontend/campus-overview.html`、`campus/frontend/campus-i18n.js`（图例文案更新）、`campus/frontend/test/campus-overview-boot.test.mjs`（断言远/近总览均为 24 名额且待聘成员始终在人物名单）、`docs/codex-evidence.md`。
+- **怎么验证的**：
+  - `node campus/frontend/test/campus-overview-boot.test.mjs` **1/1**、`campus-overview.test.mjs` **9/9**、`campus-i18n.test.mjs` **5/5**、`campus-floors.test.mjs` **4/4**、`cloud-assistant-boot.test.mjs` **1/1**。
+  - 真实桌面版（`start-muse-campus.cmd`，Host 47962，远程权威后端）：替换 `local/MuseCreativeCampus/resources/app.asar` 与 `%LOCALAPPDATA%\\MuseCreativeCampus\\runtime\\resources\\app.asar`（只打包本次 4 个改动文件，未包含工作区其他并行会话未提交的 `campus/frontend/src/*` 主题改动；旧 asar 备份 `.campus-runtime/app-backup-before-avatar-fix.asar`）并重启应用。真实 Chrome（browser-skill Agent Window）打开总览：缩小状态 `avatarCount=20, animatedAvatarCount=20, markerCount=0, detailedCount=20, renderedPeople=20, sceneMode=overview`；放大后间隔 2.5 秒两次截图在人物区域有 304 像素变化，人物位置从原排排站变为大厅内散开行走；缩小状态两次截图也有 61 像素变化。`prefers-reduced-motion` 为 false。
+- **未验证 / 已知边界**：100 人合成演示库只显示 24 个完整人物 + 76 个轻量标记（性能预算）；未在 100 人库上做真实浏览器走查。桌面版 `local/MuseCreativeCampus` 的 asar 为增量补丁（基于 15:21 的远程权威版），其他并行会话的成员工作室主题改动未打包；`src/office-merge.js` 等已由并行会话提交。未提交、未推送。
+
+## 2026-12-28 · VPS 公司后端上线与桌面远程接入
+
+- **分工**：DSH 实施并自测，记录模型 `deepseek-v4-1-flash-261214` / `high`。Codex 在本次交接核对本地提交和脱敏证据。
+- **做了什么**：VPS 从双人试点扩展到 3 家公司、8 个部门和 20 位成员（13 在岗、7 待聘），保留试点身份与令牌，为其余成员签发独立令牌。项目桌面运行时采用远程公司组织数据。后续登记、容量和在线修复按下方交接汇总记录。
+- **改动文件**：`src/office-merge.js`、`tests/office-merge.test.js`、`start-muse-campus.cmd`、[VPS 交付记录](evidence/vps-company-backend-2026-12-28/README.md)。
+- **怎么验证**：DSH 记录合并测试 7/7，快照验证外键、历史、旧授权及新授权，另复验生产组织接口和项目桌面两个会议入口。本次只核对记录，未复跑生产。
+
+## 2026-12-28 · 成员 3D 工作室去千篇一律：8 套主题 + 按 officeKey 派生完整房间设计
+
+- **完成者与分工**：DSH（DeepSeek Harness）按用户反馈「现在的各自工作室都是千篇一律，给我重新设计一下」实现、自测并用真实无头 Chrome 逐套验收；模型 `deepseek-v4-1-flash-261214`（推理档位未记录）。Codex 独立验收待执行。
+- **用户能感知的变化**：每位成员的 3D 办公室不再共用同一套暖色房间。现在按稳定 `officeKey` 确定性派生 8 套完整风格之一：陶土暖阳（音乐角）、雾蓝海风（海岸角）、鼠尾草花园（绿植角）、芥末复古（复古角）、梅紫夜读（阅读角）、青瓷茶室（茶席）、墨灰画室（画架角）、蜜桃奶油（童趣角）；每套同时改变墙面/地板/地毯纹样/窗帘/藤编颜色、家具木色与软装、书籍色板、挂画组合、光照氛围，并新增一套主题签名软装与墙面装饰。同一基础主题下还会按 key 做 ±10° 色相偏移、挂画轮换和装饰变体，因此不同成员即使抽到同一主题也不是同一间房。门牌副标题新增风格名（如「陶土暖阳」），`app.dataset.officeTheme` 同步写入。地址与 `officeKey` 不变。
+- **实现要点**：
+  - 新增 `campus/frontend/src/office-themes.js`：8 套主题数据、纯函数颜色偏移（HSL）与 `deriveOfficeDesign(officeKey)`；确定性、不读显示名/令牌/账号 UUID。
+  - `office-identity.js` 的 `deriveOfficeAppearance` 改为返回完整房间设计（保留 `accent` / `accentDeep` / `label` / `source:'derived'` / `derivedFrom:'officeKey'` 兼容字段）；`buildOfficeIdentity` 增加 `themeLabel`。
+  - `textures.js` 参数化：地板色板、6 种地毯样式（arch / stripes / geo / retro / terrazzo / checker）、窗帘底色与纹样、藤编底色，并新增 4 幅挂画（arches / blocks / terrazzo / ink）。
+  - `room.js` 按主题构建材质、纹理、地板边条、光照/背景色，并在 `buildFurniture` 后调用主题签名软装；未传主题的 Muse 10/13 样板工作室保持原样。
+  - `furniture.js` 所有 `mat()` 改为经主题色映射的 `tmat()`，GLB 家具重着色、床品/沙发/地毯/桌面配件/唱片机/挂画/书籍色板随主题变化。
+  - 新增 `campus/frontend/src/office-decor.js`：8 套签名软装构建器（音乐/海岸/花园/复古/阅读/茶室/画室/童趣），全部用现有 kit 程序化几何，无新增外部资产。
+  - `main.js` 将 `activeOfficeAppearance` 传入 `createRoom`，门牌显示主题名，`app.dataset.officeTheme` 记录主题 key。
+  - 新增 `campus/frontend/test/office-theme.test.mjs`。
+- **改动文件**：`campus/frontend/src/office-themes.js`（新增）、`campus/frontend/src/office-decor.js`（新增）、`campus/frontend/src/office-identity.js`、`campus/frontend/src/textures.js`、`campus/frontend/src/room.js`、`campus/frontend/src/furniture.js`、`campus/frontend/src/main.js`、`campus/frontend/test/office-theme.test.mjs`（新增）、`docs/codex-evidence.md`。
+- **怎么验证的**：
+  - `node campus/frontend/test/office-theme.test.mjs` **4/4**：主题数据完整、400 个合成 key 覆盖 8 主题/8 装饰/≥60 个 accent/≥20 个 wall/≥12 种挂画顺序、颜色偏移有效、8 套签名软装都能在 vendored Three.js 下构建出网格。
+  - `node campus/frontend/test/office-entry.test.mjs` **3/3**、`node campus/frontend/test/office-entry-boot.test.mjs` **6/6**、`node campus/frontend/test/muse-model.test.mjs` **4/4**。
+  - 真实无头 Chrome（SwiftShader，CDP 9345，1440×900）+ 隔离演示链（数据目录 `.campus-runtime/theme-check`，端口 49662/49661/49660）：逐页打开 8 位成员办公室（`/office3d.html?officeKey=...`），`window.__MUSE__.ready === true`、无 console/页面异常、`room.theme.key` 分别为 terracotta / mist-blue / sage / mustard / plum / charcoal / peach / celadon，场景网格数 605–630；逐张截图人工目视确认墙/地/毯/窗帘/软装/挂画/签名角与门牌主题名均生效（截图保存在 `.campus-runtime/theme-shots/*.png`，为合成演示数据）。
+- **未验证 / 已知边界**：
+  - 未重建 Electron `app.asar`，未打包桌面安装版；静态前端刷新页面即生效。
+  - 主题签名软装集中在固定的中右空地与左墙/后墙高处，未做与角色行走路径的碰撞检测；3D 模型和家具仍为现有程序化/GLB 资产，未新增外部模型。
+  - 未用真实成员数据验收（仅隔离合成演示库）；未提交、未推送 GitHub。
+
+## 2026-12-28 · 应用图标重做：去掉黑色底块，改为暖色渐变圆角「M」
+
+- **完成者与分工**：DSH（DeepSeek Harness）按用户反馈（桌面快捷方式图标「太难看了，还有黑色区域」）实现、自测并用真实桌面快捷方式与 exe 资源验证；模型 `deepseek-v4-1-flash-261214`（推理档位未记录）。Codex 独立验收待执行。
+- **用户能感知的变化**：桌面快捷方式图标不再是黑色圆角方块 + 蓝紫圆 + 白菱形；换成珊瑚橙→粉→紫渐变圆角方块，中间是白色圆头「M」字标，圆角外完全透明（无黑色底）。16–256px 七档都有独立帧，小尺寸下「M」仍清晰可辨。
+- **实现**：
+  - 重写 `scripts/make-icons.py`：Pillow + numpy，4× 超采样绘制渐变圆角方块（3.5% 透明留边、23.5% 圆角）和白色圆头 M；输出 512×512 `build/icon.png` 与 16/24/32/48/64/128/256 七帧 `build/icon.ico`；Android 启动图标仅在 `mobile/android/res` 存在时生成。
+  - 用 `resedit` 把新图标写入 `local/MuseCreativeCampus/Muse Creative Campus.exe`（本地运行时源副本）与 `dist-desktop/win-unpacked/Muse Creative Campus.exe`，并替换 `dist-desktop/Muse-Creative-Campus-0.1.0-portable.exe` 的外层图标（原 exe 均未签名）。
+  - `local/MuseCreativeCampus/resources/app.asar` 内只替换 `build/icon.ico`、`build/icon.png`、`scripts/make-icons.py` 三个条目（备份 `local/icon-work/app.asar.before-icon.bak`），使下次重启后的系统托盘图标也换新；其余条目与顺序保持原样。
+  - 桌面快捷方式 `Muse Creative Campus.lnk` 的图标位置从缓存 exe 改为 `%LOCALAPPDATA%\MuseCreativeCampus\muse-campus.ico,0`（目标、参数、工作目录不变，备份 `local/icon-work/Muse Creative Campus.lnk.bak`）；`start-muse-campus.cmd` 每次启动前把 `build/icon.ico` 复制到该本地路径，保证后续换图标也能同步。已执行 `ie4uinit.exe -show` 与 `SHChangeNotify(SHCNE_ASSOCCHANGED)` 刷新图标缓存。
+- **改动文件**：`scripts/make-icons.py`、`build/icon.png`、`build/icon.ico`、`start-muse-campus.cmd`、`docs/codex-evidence.md`；本机运行产物（gitignored，不随仓库提交）：`local/MuseCreativeCampus/Muse Creative Campus.exe`、`local/MuseCreativeCampus/resources/app.asar`、`dist-desktop/win-unpacked/Muse Creative Campus.exe`、`dist-desktop/Muse-Creative-Campus-0.1.0-portable.exe`、`%LOCALAPPDATA%\MuseCreativeCampus\muse-campus.ico`、桌面快捷方式。
+- **怎么验证的**：
+  - `python scripts/make-icons.py`：`build/icon.png` 512×512 RGBA、角像素 alpha=0；`build/icon.ico` 含 16/24/32/48/64/128/256 七帧，四角透明。
+  - 用 `resedit` 重新解析修改后的源 exe、win-unpacked exe、portable 外层 exe：各 1 个图标组、7 个图标；从三者抽出的 256px 帧与 `build/icon.ico` 的 256px 帧逐像素一致；32px 帧四角 alpha=0。
+  - `System.Drawing.Icon::ExtractAssociatedIcon` 解析桌面快捷方式得到 32×32 新图标（含快捷方式箭头覆盖），目视确认为渐变 M、无黑色区域。
+  - `local/MuseCreativeCampus/resources/app.asar` 重打包前后均为 169 个条目、无增删；上述三个文件与仓库源文件逐字节一致。
+  - `node --test desktop/tests/tray.test.mjs` **5/5** 通过。
+- **未验证 / 已知边界**：
+  - 未截屏确认桌面图标缓存的实际刷新结果（只确认快捷方式已解析到新图标并触发了刷新）。
+  - 当前正在运行的 Muse Creative Campus（8 个进程，从 `%LOCALAPPDATA%\MuseCreativeCampus\runtime` 的缓存 exe 启动）无法在运行中改写 exe/asar；它的任务栏、窗口与托盘图标要等关闭应用后通过快捷方式重启、由 `start-muse-campus.cmd` 的 `robocopy /MIR` 同步缓存后才生效。桌面快捷方式图标本身已即时更新。
+  - 未重新执行 `npm run build:desktop`；现有 portable 只更新了外层 exe 图标，内嵌旧 app 包与 NSIS 安装包要等下一次正式构建才会整体换新图标。
+  - 未提交、未推送 GitHub。
+
+## 2026-12-28 · 成员 3D 工作室布局去千篇一律：4 种房间布局 + 家具/Muse 同步迁移
+
+- **完成者与分工**：DSH（DeepSeek Harness）按用户反馈「房间布局可以更改一下吗，要不然也是千篇一律呢」实现、自测并用真实无头 Chrome 逐布局验收；模型 `deepseek-v4-1-flash-261214`（推理档位未记录）。Codex 独立验收待执行。
+- **用户能感知的变化**：除了 8 套配色/软装主题外，每位成员的房间现在还会按 `officeKey` 确定性分配 4 种布局之一：经典布局、镜像布局（窗/窗帘移到左侧，床与书桌左右对调，会客区与唱片角左右对调）、会客靠窗（沙发/茶几/地毯换到右前，唱片角到左前）、工作靠窗（床移到右后窗下，书桌到左后，会客区与唱片角保持）。家具不是只换颜色：床、书桌+椅子+桌面配件、沙发+茶几+地毯、唱片柜+坐垫+音符、床头柜、书架、落地灯、绿植、吊灯与主题签名软装都会整组移动/旋转；镜像布局还会把后墙挂画/圆镜移到右侧、墙面护墙板改到窗的另一侧。Muse 的座位点、床/沙发/书桌/坐垫/窗边站位、障碍与寻路图同步跟随布局，状态切换仍能走到正确家具。门牌副标题新增布局名（如「镜像布局」），`app.dataset.officeLayout` 同步写入。
+- **实现要点**：
+  - 新增 `campus/frontend/src/office-layouts.js`（纯数据+数学）：`BASE_LAYOUT`、4 个 `LAYOUT_PRESETS`、`resolveOfficeLayout(key)`；按区域锚点平移/旋转家具坐标，按窗口镜像计算窗/窗帘/站位，并把障碍与寻路图（自由网格 + approach/stand 节点的可见图）一起解析出来。
+  - `office-themes.js` 的 `deriveOfficeDesign` 增加 `layout` / `layoutLabel`（由 `officeKey` 哈希高位决定，同一主题的不同成员可分配不同布局）。
+  - `room.js`：`LAYOUT` 改为从 `office-layouts.js` 导出；`createRoom` 接受 `layout`；窗/窗帘/窗棂/天空板/护墙板/地毯旋转/太阳方向/三处灯光位置按布局构建；家具调用传入布局与区域锚点。
+  - `furniture.js`：新增 `makeZone`（pivot + inner 偏移）包装床、书桌、会客区、唱片角、床头柜、书架、落地灯；原有绝对坐标保留在 inner 内，布局只移动/旋转 pivot；挂画按 `windowMirror` 镜像后墙位置；蒸汽与音符跟随所属区域。
+  - `office-decor.js`：8 套签名软装从固定 `(1.05, 1.15)` 改为读取 `layout.decor` 的地面位置与墙面 z。
+  - `muse.js`：移除硬编码的 `SPOTS`/`NODES`/障碍与模块级图；`createMuse` 接受 `layout`（或 `layoutKey`），从 `layout.muse` 读取 spots/nodes/graph，`findRoute` 改为按传入图查询；床的 yaw 不再硬编码 0。
+  - `main.js`：解析 `activeOfficeLayout` 并传入 `createRoom`/`createMuse`，门牌显示布局名，`app.dataset.officeLayout` 记录布局 key。
+  - 新增 `campus/frontend/test/office-layout.test.mjs`。
+- **改动文件**：`campus/frontend/src/office-layouts.js`（新增）、`campus/frontend/src/office-themes.js`、`campus/frontend/src/room.js`、`campus/frontend/src/furniture.js`、`campus/frontend/src/office-decor.js`、`campus/frontend/src/muse.js`、`campus/frontend/src/main.js`、`campus/frontend/README.md`、`campus/frontend/test/office-layout.test.mjs`（新增）、`docs/codex-evidence.md`。
+- **怎么验证的**：
+  - `node campus/frontend/test/office-layout.test.mjs` **6/6**：4 布局唯一、400 个合成 key 确定性覆盖 4 布局且同一主题跨成员布局有变化、经典布局坐标不变、镜像窗/窗帘/站位/家具坐标断言、会客靠窗/工作靠窗锚点断言、所有布局站位在房间内且 8 个必需节点两两可达、障碍含签名软装。
+  - `node campus/frontend/test/office-theme.test.mjs` **4/4**、`office-entry.test.mjs` **3/3**、`office-entry-boot.test.mjs` **6/6**、`muse-model.test.mjs` **4/4**。
+  - 真实无头 Chrome（SwiftShader，CDP 9345，1440×900）+ 隔离演示链（数据目录 `.campus-runtime/layout-check`，端口 49633/49631/49630）：分别打开 classic（陶土暖阳）、mirror（青瓷茶室）、lounge-swap（芥末复古）、back-swap（雾蓝海风）四位成员办公室，全部 `ready=true`、无 console/页面异常、`room.layout.key` 与 `app.dataset.officeLayout` 正确、网格 605–624；逐张截图人工目视确认家具/窗/窗帘/地毯/灯光/签名软装/挂画与门牌布局名均生效（截图保存在 `.campus-runtime/layout-shots/*.png`，为合成演示数据）。
+  - 在同一真实浏览器中依次切换 `work`/`sleep`/`idle`/`listen` 四个状态，对 mirror / back-swap / lounge-swap 三种布局验证 Muse 最终位置与 `layout.spots` 的 desk/bed/sofa/pouf 坐标一致（`phase=idle`、`currentSpotKey` 正确），无页面异常。
+- **未验证 / 已知边界**：
+  - 未重建 Electron `app.asar` / 安装版；静态前端刷新页面即生效。
+  - 家具只做整组平移/旋转（未镜像家具自身网格）；镜像布局的后墙挂画/圆镜做了 x 镜像，左墙挂画与编织篮保持在左墙。
+  - 布局由 `officeKey` 确定性分配，未提供用户手动切换入口；未用真实成员数据验收（仅隔离合成演示库）；未提交、未推送 GitHub。
+
+## 2026-12-28 · 3D 总景改为多层玻璃办公楼，人物换成真人骨骼并修复穿模
+
+- **完成者与分工**：DSH（DeepSeek Harness）按用户反馈「3D 建筑图和人物图太丑」「要模拟真实公司的办公情况」「人物都穿模了」实现、自测并用真实无头 Chrome 验收；模型 `deepseek-v4-1-flash-261214`，推理档位未记录。Codex 独立验收待执行。
+- **用户能感知的变化**：总景不再是散落在远处的楼板，而是沿同一竖轴堆叠的 5 层玻璃办公楼剖切视图：1F 公共层是带入口雨棚、台阶、迎宾休息区与人才市场的裙楼，2–5F 是带幕墙竖梃、楼板腰线、侧边玻璃电梯、屋顶花园的办公塔楼；地面有步道、绿化与独立园区铭牌。员工不再随机起身穿过桌椅，而是坐在各自工位用 `sit_chair_idle` / `sit_table_idle` 工作；应聘者在人才市场站立交流。总景角色预算从 24 提升到 40，20 人演示中 20/20 为 Rocketbox 真人骨骼模型、0 个胶囊标记。成员专属 3D 办公室也从 Q 版小人换成按 `officeKey` 稳定选择的 Rocketbox 真人：工作、坐姿、睡眠、倾听时按坐垫/床铺高度单独校正，修复了腿穿桌面、身体陷进床铺的问题。
+- **GitHub 参考核实**：用 GitHub API 核对了用户列出的 `Charonyuu/whatsmyagentdoing`、`vitormenoli/agent-office-3d`、`QingJ01/magpie-agent-office`、`diptapradipta21/3d-ai-virtual-office`、`ch-bas/rocketbox-threejs` 均存在；本次没有整包拷贝这些项目的代码，而是复用项目已引入的 `rocketbox-threejs` 0.3.0 / Microsoft Rocketbox MIT 资产与 `AvatarAnimator`、`loadAvatar`、`loadClipSet`，建筑与办公场景代码为本项目新增。
+- **实现要点**：
+  - `public/office-geometry.js`：新增 `TOWER_FLOOR_HEIGHT = 3.65`、`towerFloorBases(floors)`；`fitCameraDistance` 把堆叠楼层的高度与每层标志牌纳入拟合。
+  - `campus/frontend/campus-floor-layout.js`：压缩房间/工位尺寸并把所有楼层对齐到同一 x/z 轴，1F 保留较宽裙楼；总景镜头改为低俯角剖切视角。
+  - `public/office-scene.js`：按楼层创建独立 Group 与基座高度，新增 `buildTowerShell`（背/侧幕墙、竖梃、楼板腰线、屋顶露台、移动玻璃电梯）、`buildSite`（场地、树木、步道、入口雨棚、铭牌）与 1F 迎宾休息区；实例化桌子/椅子/标记按楼层分批；角色使用真实坐姿片段，禁用会穿过桌椅的随机走动。
+  - `campus/frontend/campus-overview.js`：标签、点击热区、成员聚焦、镜头拟合全部加上楼层基座高度；40 人以内始终全部使用真人模型。
+  - `campus/frontend/src/muse.js`：新增可选 `realistic` Rocketbox 覆盖层（加载失败回退原程序化角色），按工位/沙发/床铺修正角色 holder 偏移，工作用 `sit_table_idle`、睡眠用 `idle`，避免穿模。
+  - `campus/frontend/src/main.js` / `office3d.html`：成员办公室启用真人覆盖层，并给模块入口加版本参数避免浏览器缓存旧角色。
+  - 更新 `campus/frontend/README.md`、`THIRD_PARTY_NOTICES.md` 的 Rocketbox 使用说明。
+- **改动文件**：`public/office-geometry.js`、`public/office-scene.js`、`campus/frontend/campus-floor-layout.js`、`campus/frontend/campus-overview.js`、`campus/frontend/campus-overview-core.js`、`campus/frontend/campus-overview.html`、`campus/frontend/campus-i18n.js`、`campus/frontend/office3d.html`、`campus/frontend/src/main.js`、`campus/frontend/src/muse.js`、`campus/frontend/README.md`、`THIRD_PARTY_NOTICES.md`、`campus/frontend/test/campus-tower.test.mjs`（新增）、`campus/frontend/test/campus-overview.test.mjs`、`campus/frontend/test/campus-overview-boot.test.mjs`、`campus/frontend/test/office-entry.test.mjs`。
+- **怎么验证**：
+  - 新增 `node campus/frontend/test/campus-tower.test.mjs` **3/3**：楼层同轴、堆叠基座、相机拟合高度、场景/角色源码契约。
+  - `node campus/frontend/test/campus-overview.test.mjs` **9/9**、`campus-overview-boot.test.mjs` **1/1**、`office-entry.test.mjs` **3/3**、`office-entry-boot.test.mjs` **6/6**、`muse-model.test.mjs` **4/4**、`office-theme.test.mjs` **4/4**、`office-layout.test.mjs` **6/6**。
+  - 隔离 20 人合成演示链（`.campus-runtime/tower-check`，Host `49692` / 后端 `49691` / 账号站 `49690`），新开无缓存无头 Chrome（SwiftShader，1424×805）：总景 `ready`，5 层，`avatarCount=20`、`animatedAvatarCount=20`、`markerCount=0`；切到 2F 后 `avatarCount=5`、`markerCount=0`。截图 `.campus-runtime/tower-fresh-1.png`、`.campus-runtime/tower-fresh-2f.png`；目视确认总景为堆叠办公楼，2F 五人全部坐在工位，无穿桌/穿椅。
+  - 同一隔离链的成员办公室（合成 `officeKey=muse_6ad52267e7f8a4c4079cb531`）：真实无头 Chrome 与浏览器会话均确认 `realisticReady=true`；工作状态 `realisticPose=sit_table_idle`、`realisticHolderY=-0.22`，睡眠 `idle` + 床铺抬升，空闲/倾听坐在沙发/坐垫；截图 `.campus-runtime/office-realistic-work4.png`、`.campus-runtime/office-realistic-sleep2.png`、`.campus-runtime/office-realistic-idle.png`、`.campus-runtime/office-headless-listen2.png`；目视确认工作不再穿桌、睡眠不再陷床。
+- **未验证 / 已知边界**：
+  - 未重建 Electron `app.asar` / 安装版；静态前端刷新页面即生效。未用真实成员/真实账号验收（仅隔离合成演示库）；未提交、未推送 GitHub。
+  - 总景为了让 20 人同时可见并消除穿模，员工固定在工位不随机走动；应聘者保持站立交流。100 人合成演示未重新逐层目视验收（超过 40 人仍按既定预算显示轻量标记）。
+  - 成员办公室的真人模型由 `officeKey` 稳定选择，未做逐成员自定义服装/表情；样板工作室 `/` 仍保留程序化 Muse。
+
+## 2026-12-28 · 重新校准专属办公室坐姿和园区楼层立面
+
+- **完成者与分工**：项目作者提供穿模截图和园区视觉参考。Codex 直接审查现有 3D 改动、修正模型并验收。当前轮未委派 DSH。
+- **做了什么**：保留已有五层剖面、独立主题和布局，专属办公室恢复统一的小 Muse 动画，移除导致座位错位、读书道具消失的真人覆盖层。重做圆角软包沙发，座垫顶面与阅读座位对齐。楼层门牌移到各自楼层的前沿，电梯井增加各层接驳平台和玻璃护栏，总景相机纳入屋顶、电梯与雨棚。
+- **改动文件**：`campus/frontend/src/muse.js`、`campus/frontend/src/main.js`、`campus/frontend/src/furniture.js`、`campus/frontend/campus-floor-layout.js`、`campus/frontend/campus-overview.js`、`public/office-scene.js`、`public/office-geometry.js`、`campus/frontend/test/campus-tower.test.mjs`、`campus/frontend/test/muse-model.test.mjs`、本日志。
+- **怎么验证**：用 `node --test` 合跑总景、楼层、楼塔、景深入口、角色、空间布局及主题的 9 个测试文件，**42/42**。新断言覆盖四种布局从办公到坐沙发阅读、双手与书页方向，以及门牌位置、电梯和屋顶视域。浏览器打开隔离的 100 位合成成员园区，实看五层门牌，并进入合成成员的镜像办公室，从夜间休息切到白天阅读，再切到工位坐稳。
+- **尚未验收**：正式安装版未替换。本轮保留项目原有的其他未提交改动，只在本机预览验证。
+
+## 2026-12-28 · 下午交付复核、3D 建模交接与证据脱敏
+
+- **分工**：项目作者将后续建模交给 Muse。Codex 停止 3D 改动，对照下午的 Git 提交与 DSH 证据，整理交接和公开材料。
+- **做了什么**：英文总景截图、VPS 后端迁移与连接器登记、500 人合成压测、10 分钟在线窗口、计划任务授权阻塞，以及 DSH 的楼体、角色、主题、布局和图标工作均已索引。Codex 的沙发与楼层门牌修改保留为可参考的本地预览，记录 42/42 的实际验证，视觉仍待 Muse 接手。
+- **改动文件**：[3D 与下午更新交接](交接文档-3D建模与下午更新-2026-12-28.md)、[VPS 交付记录](evidence/vps-company-backend-2026-12-28/README.md)、[参赛证据包](Build-with-Codex-参赛证据包.md) 和本日志。
+- **怎么验证**：对照 `a9a5a4a`、`0341554`、`9986f55`、`7d8f199`、`d5dadd4`、`63c169e`、`1fc111e` 核对改动和时点。区分生产部署记录、合成压测、最新未验证事项。未复跑 DSH 的生产操作。
+- **泄露跟踪**：本轮移除当前附录和摘要里的真实账号映射与运维细节。公开 `main` 先前已按授权脱敏及重写历史，GitHub 旧对象仍能按原提交号读取，缓存清理尚未确认。新记录只保留合计、文件、提交和验证结果。本轮未推送。
