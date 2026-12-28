@@ -13,6 +13,8 @@ node_modules/
 
 # build outputs
 dist-desktop/
+# local runtime copies / user data moved from AppData (machine-specific)
+local/
 mobile/android/build/
 mobile/android/out/
 mobile/android/toolchain/
