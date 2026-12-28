@@ -71,6 +71,16 @@
       <p class="note">桌面端主窗口直接加载该地址（3D 园区），本地园区服务由桌面端自动启动。</p>
     </section>
     <section class="card">
+      <h2>Muse 网页自动授权</h2>
+      <div class="row">
+        <label class="row" style="gap:8px;cursor:pointer;">
+          <input id="auto-approve-toggle" type="checkbox" />
+          <span>自动同意 Muse 网页里的许可请求（Allow once / Allow / 允许 / 批准）</span>
+        </label>
+      </div>
+      <p class="note">开启后，每个 Muse 账号窗口会自动点击页面中出现的「Allow once / 允许」类按钮，立即对已打开的账号窗口生效，新打开的窗口也会继承。请自行确认账号内的定时任务允许被自动授权（包括共享信息、上传文件、读取网页等请求）。</p>
+    </section>
+    <section class="card">
       <h2>数据</h2>
       <div class="row"><span class="label">数据目录</span><code id="data-dir" class="path">—</code></div>
       <div class="row"><button id="open-data" type="button">打开数据目录</button></div>
