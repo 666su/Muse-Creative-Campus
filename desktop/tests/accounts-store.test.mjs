@@ -71,3 +71,96 @@ test('account store rejects malformed persisted records and normalizes input', (
     cleanup();
   }
 });
+
+test('legacy account records load naturally with deterministic per-account defaults', () => {
+  const { file, cleanup } = tempStore();
+  try {
+    const legacyId = '33333333-3333-4333-8333-333333333333';
+    fs.writeFileSync(file, JSON.stringify({
+      version: 1,
+      accounts: [
+        { id: legacyId, providerId: 'muse', alias: '旧记录', createdAt: 1700000000000 },
+      ],
+    }));
+    const store = new AccountStore(file);
+    const loaded = store.find(legacyId);
+    assert.equal(loaded.id, legacyId);
+    assert.equal(loaded.alias, '旧记录');
+    assert.equal(loaded.providerId, 'muse');
+    assert.equal(loaded.createdAt, 1700000000000);
+    assert.deepEqual(loaded.network, { mode: 'default', node: null });
+    assert.equal(loaded.timezone, null);
+    assert.equal(loaded.settingsRevision, 0);
+    assert.equal(loaded.browser.localeAuto, true);
+    assert.equal(loaded.browser.locale, 'en-US');
+    assert.equal(loaded.browser.screenMode, 'auto');
+    assert.ok(loaded.browser.screen.width > 0 && loaded.browser.hardwareConcurrency > 0);
+    // Deterministic across reloads; no rewrite needed just to read old data.
+    const reloaded = new AccountStore(file);
+    assert.deepEqual(reloaded.find(legacyId).browser, loaded.browser);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).accounts[0], {
+      id: legacyId, providerId: 'muse', alias: '旧记录', createdAt: 1700000000000,
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('account store persists network/timezone/browser settings without credentials and bumps revision', () => {
+  const { file, store, cleanup } = tempStore();
+  try {
+    const account = store.add('环境测试', {
+      network: { mode: 'fixed', node: { protocol: 'http', host: '127.0.0.1', port: 8080, hasAuth: true } },
+      timezone: 'Asia/Tokyo',
+      browser: { locale: 'ja-JP', localeAuto: false, screen: { width: 1920, height: 1200, availHeight: 1160, colorDepth: 24 }, screenMode: 'fixed', hardwareConcurrency: 8, deviceMemory: 8 },
+      // Unknown/secret-looking keys must never be persisted by the store.
+      password: 'should-not-persist',
+      username: 'should-not-persist',
+    });
+    assert.equal(account.settingsRevision, 0);
+    assert.equal(account.network.node.hasAuth, true);
+    assert.equal(account.browser.locale, 'ja-JP');
+    const raw = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(raw, /should-not-persist/);
+    assert.doesNotMatch(raw, /"password"|"username"/);
+
+    const updated = store.updateSettings(account.id, {
+      network: { mode: 'direct', node: null },
+      timezone: 'Europe/London',
+      browser: { ...account.browser, locale: 'auto', localeAuto: true, screenMode: 'auto', screen: null },
+    });
+    assert.equal(updated.settingsRevision, 1);
+    assert.deepEqual(updated.network, { mode: 'direct', node: null });
+    assert.equal(updated.timezone, 'Europe/London');
+    assert.equal(updated.browser.locale, 'en-GB');
+    assert.equal(updated.browser.localeAuto, true);
+    const reloaded = new AccountStore(file).find(account.id);
+    assert.equal(reloaded.settingsRevision, 1);
+    assert.equal(reloaded.timezone, 'Europe/London');
+    assert.equal(reloaded.browser.locale, 'en-GB');
+    assert.equal(reloaded.network.mode, 'direct');
+  } finally {
+    cleanup();
+  }
+});
+
+test('corrupted persisted fixed-node config stays fixed/broken instead of silently becoming default/direct', () => {
+  const { file, cleanup } = tempStore();
+  try {
+    const id = '44444444-4444-4444-8444-444444444444';
+    fs.writeFileSync(file, JSON.stringify({
+      version: 1,
+      accounts: [
+        { id, providerId: 'muse', alias: '损坏节点', createdAt: 1, network: { mode: 'fixed', node: { protocol: 'vmess', host: 'x', port: 1 } } },
+      ],
+    }));
+    const store = new AccountStore(file);
+    const loaded = store.find(id);
+    assert.equal(loaded.network.mode, 'fixed');
+    assert.equal(loaded.network.node, null);
+    assert.equal(loaded.network.broken, true);
+    assert.equal(loaded.browser.locale, 'en-US');
+  } finally {
+    cleanup();
+  }
+});

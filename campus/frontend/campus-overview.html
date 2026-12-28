@@ -23,8 +23,18 @@
         <span id="ov-source-badge" class="ov-badge">连接中</span>
         <span id="ov-connection" role="status">正在读取组织目录…</span>
         <span id="ov-updated" class="ov-updated" role="status"></span>
+        <div class="ov-finder" id="ov-finder">
+          <button id="ov-finder-toggle" type="button" class="ov-head-btn ov-finder-toggle" aria-expanded="false" aria-controls="ov-finder-panel" title="按姓名或显示名称查找已加载目录中的成员（包含待聘）">找工作室</button>
+          <div id="ov-finder-panel" class="ov-finder-panel" role="search" hidden>
+            <label class="ov-finder-label" for="ov-finder-input">找工作室：按姓名或显示名称过滤已加载目录（包含待聘，不另存人员数据）</label>
+            <input id="ov-finder-input" type="search" autocomplete="off" spellcheck="false" placeholder="例如：Muse 009 或 负责人" role="combobox" aria-expanded="false" aria-controls="ov-finder-results" aria-autocomplete="list" aria-label="查找成员姓名或显示名称" />
+            <div id="ov-finder-results" class="ov-finder-results" role="listbox" aria-label="匹配成员"></div>
+            <p id="ov-finder-note" class="ov-finder-note" role="status"></p>
+          </div>
+        </div>
         <button id="ov-refresh" type="button" class="ov-head-btn" title="刷新当前分区与当前成员">刷新</button>
         <button id="ov-auto-toggle" type="button" class="ov-head-btn" aria-pressed="true" title="暂停或恢复自动刷新">暂停自动刷新</button>
+        <a id="ov-account-station-link" class="ov-head-btn ov-head-link" href="/campus-account-station.html" title="共享账号站：Google 等公共账号（与个人 Muse 账号管理分开）">共享账号站</a>
         <button id="ov-accounts-btn" type="button" class="ov-head-btn" title="管理本机 Muse 账号" hidden>账号管理</button>
         <button id="ov-settings-btn" type="button" class="ov-head-btn" title="桌面端设置" hidden>设置</button>
         <a class="ov-org-link" href="/org-preview.html">返回集团组织页</a>
@@ -33,10 +43,16 @@
 
     <div id="ov-banner" class="ov-banner" role="status" aria-live="polite" hidden></div>
 
-    <main class="ov-layout">
+    <main class="ov-layout" id="ov-layout">
       <section class="ov-stage-wrap" aria-label="3D 员工总景">
+        <nav id="ov-floor-nav" class="ov-floor-nav" aria-label="楼层导航"></nav>
+        <div id="ov-quick-roster" class="ov-quick-roster" aria-label="当前分区成员名单"></div>
         <div id="scene" class="ov-scene">
           <canvas id="world" aria-label="全部成员 3D 总景画布"></canvas>
+          <div class="ov-panel-toggles" role="group" aria-label="左右侧栏显示">
+            <button id="ov-toggle-nav" type="button" class="ov-panel-toggle" aria-controls="ov-nav-pane" aria-expanded="true" title="隐藏或显示总景导航">隐藏导航</button>
+            <button id="ov-toggle-detail" type="button" class="ov-panel-toggle" aria-controls="ov-detail-pane" aria-expanded="true" title="隐藏或显示成员操作面板与当前分区名单">隐藏成员面板</button>
+          </div>
           <div id="labels"></div>
           <div class="ov-scene-tools" role="group" aria-label="视角控制">
             <button id="rotate-left" type="button" title="向左旋转" aria-label="向左旋转">⟲</button>
@@ -77,7 +93,7 @@
           <div id="fallback" class="ov-overlay" role="alert" hidden>
             <div class="ov-overlay-card is-error">
               <h2>3D 场景无法启动</h2>
-              <p id="fallback-text">当前浏览器没有可用的 WebGL 渲染环境。分区导航与成员列表仍可使用，点击成员可进入专属办公室。</p>
+              <p id="fallback-text">当前浏览器没有可用的 WebGL 渲染环境。分区导航与成员列表仍可使用，点击成员可先打开操作面板，再进入 3D 工作室。</p>
             </div>
           </div>
         </div>
@@ -87,7 +103,7 @@
         </div>
       </section>
 
-      <aside class="ov-side ov-nav" aria-label="总景与分区导航">
+      <aside class="ov-side ov-nav" id="ov-nav-pane" aria-label="总景与分区导航">
         <div class="ov-side-head">
           <h2>总景导航</h2>
           <button id="ov-nav-home" type="button" class="ov-home-btn" data-zone="all">返回总景（全部总景）</button>
@@ -118,10 +134,10 @@
         </div>
       </aside>
 
-      <aside class="ov-side ov-detail" aria-label="成员与分区详情">
+      <aside class="ov-side ov-detail" id="ov-detail-pane" aria-label="成员与分区详情">
         <section id="ov-selected" class="ov-card" aria-live="polite">
           <h2>成员操作面板</h2>
-          <p class="ov-muted">单击人物、工位或当前分区列表中的成员，先打开操作面板，再选择「对话」「派活」或「进入专属办公室」。</p>
+          <p class="ov-muted">单击人物、工位或当前分区列表中的成员，先打开操作面板，再选择「对话」「派活」或「进入 3D 工作室」（成员资料页作为「成员资料」次级入口）。</p>
         </section>
         <section class="ov-card ov-roster-card">
           <div class="ov-roster-head">

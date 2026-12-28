@@ -110,3 +110,232 @@
 - **改动文件**：`desktop/main.mjs`、`desktop/preload-campus.cjs`、`desktop/preload-settings.cjs`、`desktop/settings.html`、`desktop/settings.js`、`desktop/tests/electron-walkthrough.mjs`、`campus/frontend/campus-overview.html`、`campus/frontend/campus-overview.js`、`AGENTS.md`、`README.md`、`docs/Electron桌面端改造交付-2026-12-27.md`。
 - **怎么验证的**：`node --check` 通过；`campus-overview.test.mjs` 8/8、`campus-overview-boot.test.mjs` 1/1；真实 Electron 走查 `desktop/tests/electron-walkthrough.mjs` **21/21** 通过（新增设置窗口 4 项：按钮可见、窗口打开、IPC 返回 Electron 45.8.0 / Chromium 156.0.8078.149 / 数据目录 / 园区地址、界面显示一致），开发态本机盘副本与本机安装版（`%LOCALAPPDATA%\Programs\MuseCreativeCampus`，app.asar 打包）各跑一遍均 21/21；已重建 win-unpacked 并覆盖安装到本机 Programs 目录，桌面快捷方式指向该路径。
 - **未验证（不写成已通过）**：设置窗内「在浏览器打开」按钮的点击结果仅代码路径验证（真实点击未在 E2E 断言）；真实 Muse 账号登录仍由用户操作。
+
+## 2026-12-27 · 独立共享账号站状态页（/campus-account-station.html）与最小状态接线
+
+- **完成者**：DSH（DeepSeek Harness），任务由 Codex 指派与审查；只改独立页面、必要桌面/状态接线与独立测试，未触碰另一会话的总景/办公室入口文件。
+- **做了什么**：
+  - 新增独立只读页 `campus-account-station.html`（+ `.css` / `.js` / `-core.js`）：优先读取 backend 清洗后的 `GET /api/campus/account-station`，仅当摘要不可用时读取 Host 只读代理 `GET /api/account-station/status`；前端只投影并转义 `generatedAt / queueLength / id / label / state` 等必要字段，请求目标固定为两个同源只读路径（`requestJson` 拒绝其他 URL / 管理 API / 绝对或协议相对目标），不发送凭据或令牌。
+  - 状态一眼区分：`未配置任何号机`（站点已连接但 `services:{}`）、`站点未连接`（Host 代理 502 / 双接口不可达）、`有可用` / `排队中` / `使用中` / `暂无可用`；另区分 `状态接口不可用`（404）、`站点状态无法识别`、`状态读取失败`。空态精简为一句「暂无可借用的公共账号，管理员配置号机并通过校验后会显示在这里」+ 一句个人 Muse 在桌面端「账号管理」；无登录/借用/配置按钮。API 路径、前端投影方式、固定 IP 审查边界（1:1 为产品配置目标、原型尚未实机证实跨站唯一/断联立即撤租、可用状态以站点校验为准、真实号机尚待实测）收进页面折叠「技术说明与安全配置（只读）」，底部不再重复。
+  - 最小桌面/状态接线：新增 `desktop/station-endpoint.mjs` 统一校验并导出授权本机回环地址 `http://127.0.0.1:47820`（只允许 http 回环 origin，拒绝非回环/凭据/query/path）；`desktop/main.mjs` 把同一地址同时传给进程内 backend（`accountStationUrl`）与 Host（`stationUrl`），不再出现 backend 为 `null`、Host 为 47820 的分叉。`campus/host/server.mjs` 的 `/api/account-station/status` 仅允许 GET/HEAD（其他方法 405），保持只读摘要代理。
+  - 未打包、未覆盖安装版、未发布、未推送；运行中的已安装 Electron Host 47964 仍为旧代码，需下次构建安装后才获得同一接线，本轮不触碰。
+- **改动文件**：`campus/frontend/campus-account-station.html`、`campus/frontend/campus-account-station.css`、`campus/frontend/campus-account-station.js`、`campus/frontend/campus-account-station-core.js`、`campus/frontend/test/campus-account-station.test.mjs`、`desktop/station-endpoint.mjs`、`desktop/main.mjs`、`desktop/tests/account-station-wiring.test.mjs`、`campus/host/server.mjs`。
+- **怎么验证的**：
+  - `node campus/frontend/test/campus-account-station.test.mjs` **8/8 通过**：静态页面契约（唯一按钮为刷新、无输入/表单/凭据字段、空态文案仅出现一次、API 路径只在折叠明细）、payload 清洗/转义/原型污染丢弃、六类状态与告警、browserless DOM/fetch 启动（49623 空站只请求摘要；47964 式 fallback 显示未配置 + 接线告警；502 显示站点未连接；数据态显示 Google/Microsoft/GitHub 可用与排队；fallback 丢弃 secret/proxy 并转义 label；非白名单 URL 拒绝请求）、真实临时 backend+Host+mock 账号站集成（页面 200、空站 `available:true`、POST 405、停站后 `available:false` + Host 502 可区分）。
+  - `node desktop/tests/account-station-wiring.test.mjs` **2/2 通过**：回环地址校验、拒绝非回环/HTTPS/凭据/query/path、`desktop/main.mjs` 两处均使用同一常量、Host 只读方法守卫。
+  - 实际 49623 Host（未重启，静态文件直接由运行中 Host 提供）：`GET /campus-account-station.html` **200 text/html**，CSS/JS/core 均 200；`GET /api/campus/account-station` 返回 `{"available":true,"generatedAt":"...","services":{}}`；`GET /api/account-station/status` 返回 200 `services:{}`。用页面真实 controller 对 49623 live API 运行得到 `state=unconfigured`、徽标「站点已连接 · 未配置号机」、仅 1 次摘要请求、无告警；对 47964 live API 运行得到 `state=unconfigured` + 「园区汇总接口未接线」告警、来源为 Host 只读代理。
+  - `node --check` 通过；`node --test` 在受限 Windows 沙箱因 spawn EPERM 不可用，故按 AGENTS 记录改为直接 `node <file>` 执行（与现有前端测试一致）。
+  - Codex 已在真实浏览器走查 49623 新页显示「站点已连接 · 未配置号机」并确认 10 个相关 Node 用例全过；本轮精简空态文案与折叠明细后通过 live curl 与 browserless 测试复核，未再次执行真实浏览器截图。
+- **未验证 / 已知边界（不写成已通过）**：真实 Google / Microsoft / GitHub 号机尚未接入，页面只验证了已连接空站与合成状态投影；真实固定 IP / 跨站唯一 / 断联撤租等仍需实机验收；已安装 Electron 47964 未重建，其 `/api/campus/account-station` 仍为 `available:false`（新页当前由 49623 Host 提供）；真实浏览器视觉走查本轮未重复执行。
+
+## 2026-12-27 · 走通实走体验：固定进入 3D 工作室 / 房内返回与云端对话 / 找工作室 / 双侧栏收起 / 共享账号站入口
+
+- **完成者**：DSH（DeepSeek Harness），任务由用户 / Codex 指派。
+- **做了什么**：
+  - 总景成员操作面板：每个页签固定高亮「进入 3D 工作室」（`/office3d.html?officeKey=...&return=<经校验的 /campus-overview.html?zone=...&member=...>`），原 `/office/:officeKey` 资料页降为次级「成员资料」；集团目录成员行、公司经理行与办公室详情同步提供「进入 3D 工作室」直达动作，并保留「成员资料」。
+  - 顶栏新增全集团「找工作室」：仅在已加载目录 `directory.members` 上按姓名 / 显示名称过滤（含待聘，不另取或另存人员数据），支持键盘 ↑/↓/Enter/Esc 选择，选中后打开该成员面板；待聘按现有规则可进其 3D 工作室。
+  - 办公室房内：顶栏持续可见「返回园区」；从总景 / 公司 / 部门进入时返回恢复来源 `zone` 与 `member`；直接访问 / 刷新或 return 非法时退回按办公室投影派生的有效园区入口（zone + member），坏 officeKey 的失败页也提供安全返回。`return` 严格只接受当前 origin 固定路径 `/campus-overview.html` 与单个 `zone` / `member` 参数，拒绝绝对地址、协议相对地址、其他路径、token 等额外参数、重复参数、编码路径与 fragment；不把账号 UUID / token 写进 URL。
+  - 房内逻辑控制新增「派活」入口到同一成员的 `panel=job` 面板；总景支持 `panel=summary|chat|job` 深链参数（严格校验，非法回详情）。
+  - 房内对话改用现有 Electron 受控路径：桌面端（`window.campusDesktop`）下先经 owner 凭证请求 `GET /api/campus/org/offices/:officeKey/account-binding`，校验返回 `providerId + accountUuid` 与本成员一致后再调用 `campusDesktop.openCloudChat` 打开 / 聚焦该成员绑定账号自己的 muse.ai 窗口；按 `ok / account_not_found / untrusted_caller / invalid_binding / 401 / 403` 明确反馈。普通浏览器明确提示不能唤起桌面端会话，不显示直连按钮，只提供「回到同一成员对话页签」「去同一成员派活页签」链接；未登记账号（`accountLinked=false`）明确反馈且不读取账号绑定；不显示账号 UUID，不自动登录、不猜账号、不代发消息、不把页面内文字当作云端对话提交。删除过时的旧桌面「消息」指引。
+  - 办公室「账号借用站」保留并补 `/campus-account-station.html` 直达链接；总景顶栏新增独立「共享账号站」入口（与桌面端「账号管理」分开），不实现凭据或借用成功。
+  - 总景左右侧栏：画布左上新增独立收起 / 恢复按钮（`aria-expanded` / `aria-controls`，键盘可操作），左右可分别或同时收起，画布扩展并触发镜头按新宽高重算（ResizeObserver + 切换时刷新）；收起状态仅把 `{nav, detail}` 存入 localStorage 本地偏好，不改成员 / 分区数据；点选成员（含找工作室选中）时右栏若隐藏会自动恢复显示；窄屏规则同步适配。
+- **改动文件**：`campus/frontend/campus-overview.html`、`campus/frontend/campus-overview.js`、`campus/frontend/campus-overview.css`、`campus/frontend/campus-overview-core.js`、`campus/frontend/org-preview.js`、`campus/frontend/org-preview.css`、`campus/frontend/office3d.html`、`campus/frontend/office3d.css`、`campus/frontend/src/main.js`、`campus/frontend/src/office-identity.js`、`campus/frontend/styles.css`、`campus/frontend/test/office-entry.test.mjs`、`campus/frontend/test/office-entry-boot.test.mjs`、`campus/frontend/test/campus-overview.test.mjs`、`campus/frontend/test/campus-overview-boot.test.mjs`、`docs/codex-evidence.md`。
+- **怎么验证的**：
+  - `node campus/frontend/test/office-entry.test.mjs` **3/3 通过**（新增 return 路径白名单 / 12 类恶意或非法 return 拒绝 / 直接访问 fallback / 账号绑定与 owner 校验）。
+  - `node campus/frontend/test/office-entry-boot.test.mjs` **6/6 通过**（原 3 项 + A/B 两成员门牌与返回链接不串 + return 恢复与恶意参数回退 + 桌面端 account-binding + IPC 成功 / 403 不调用 IPC / 未绑定不请求绑定 / 普通浏览器反馈 / 不请求样板花名册 / 不出现账号 UUID 与「消息」）。
+  - `node campus/frontend/test/campus-overview.test.mjs` **9/9 通过**（新增 panel 深链、`findCampusMembers` 单目录过滤与不二次请求、静态契约含找工作室 / 共享账号站 / 侧栏收起）。
+  - `node campus/frontend/test/campus-overview-boot.test.mjs` **1/1 通过**（固定「进入 3D 工作室」在所有页签 + return 含当前 zone/member；找工作室键盘选中员工与待聘；双侧栏独立 / 同时收起恢复、场景尺寸 800→920→1237→657→700 重绘、localStorage 偏好、隐藏右栏时点成员自动恢复）。
+  - 49623 live Host（未重启、静态文件直接读取工作区）实测：`/campus-overview.html`、`/office3d.html`、`/campus-account-station.html`、`/org-preview.html`、`/campus-meeting-room.html` 均 200；从 TechBalsam / 内容运营部取出两位成员 Muse 009（`muse_f04a329b96bd410f8f269f7b`）与 Muse 010（`muse_702dcbafbe051d6b42ac229e`），两办公室投影归属同一部门、officeKey 不同、各自 3D 链接 return 通过白名单校验；未授权 `account-binding` 返回 401。
+  - 用户 / Codex 已在 49623 正常浏览器验收（用户回报）：左右栏先后隐藏画布 657→913→1237 px、恢复 657；键盘搜索 Muse 015 定位并直进工作室；从社交平台运营选 Muse 016 一键直进、门牌正确、返回保留部门与 Muse 016；公共账号站空站已验证。
+- **未验证 / 已知边界（不写成已通过）**：真实 Electron 窗口的 `openCloudChat` 路径本轮仅由 browserless 测试以 stub 桌面桥验证（未在真实 Electron 中点击真实账号绑定）；已安装版 47964 未更新、未触碰运行中安装目录，其库与 officeKey 独立；真实浏览器 3D 视觉与移动端布局由 Codex 后续验收。
+
+## 2026-12-27 · 楼层化空间改造（公共层 / 品牌层 / 集团直属层 + 实景门牌 + 固定楼层导航）
+
+- **完成者**：DSH（DeepSeek Harness），任务由用户 / Codex 指派。
+- **做了什么**：
+  - 新增独立纯楼层模型 `campus-floors.js`：仅从已加载组织目录（`companies` / `directDepartments` / `employees` / `talentPool` / 公司 manager / 部门 heads）派生楼层，1F 公共层（人才市场 · 共享会议区 · 共享账号站入口）→ 品牌层按默认展示顺序 TechCircuit(2F)、TechCypress(3F)、TechBalsam(4F) → 其余新增 / 改名公司按目录顺序追加 → 最后为集团直属层（当前 5F）。公司浮层顺序仅用于展示，不按名称推断权限；新增 / 改名公司仍自动获得楼层与编号。
+  - 品牌层经理室仅读取 `company.manager`：有指定经理时显示经理姓名并链接其个人 3D 工作室（带楼层 return 参数）；未指定时明确标记「未指定公司经理」（不按员工姓名 / role 猜）。直属层配置「直属统筹办公室」：无独立直属负责人时仅列出实际 `directDepartments[].heads` 的个人办公室入口（标明所属部门），无负责人时明确空置；若接口未来提供 `overview.direct.manager` 则显示「直属负责人办公室」。严禁凭空给员工加经理职务。
+  - 新增楼层几何布局 `campus-floor-layout.js`：每层为独立平台，品牌 / 直属层含实体经理室（`kind:'manager'` 房间，无虚构人员）与部门工位房间；公共层承载人才市场大厅 + 共享会议休息区；按层按需过滤（`sceneLayoutForZone` 只保留当前楼层房间 / 人员，all 总景保留全部 5 层 100 人）。公司 / 直属 / 部门近景仍只突出当前分区，不渲染其他楼层造成遮挡。
+  - 场景 `public/office-scene.js` 增加本地 Canvas 纹理实体 3D 指示牌（贴墙 / 门楣 / 立式）：每层大号 `1F 公共层`、`2F TechCircuit` 等门牌（含副标题）、每间经理室独立门牌（经理姓名 / 未指定 / 统筹入口）、每个部门门楣牌、人才市场牌、共享会议区牌与「共享账号站入口」立牌；不再创建遮挡工位的 DOM 悬浮区域标签（成员姓名仍仅在楼层 / 部门近景或选中 / hover 时显示）。相机适配 `fitCameraDistance` 计入楼层平台与招牌高度；公共层、品牌层、直属层、部门层场景尺寸和取景按层级过滤。
+  - 总景 UI：新增固定楼层导航条 `#ov-floor-nav`（总景 + 1F..5F，含人数 / 待聘数、`aria-pressed`、桌面及窄屏横向滚动可访问），左侧导航按楼层分组展示经理室 / 统筹办公室入口（经理个人办公室链接）与部门子入口；公共层侧栏 / 名单面板提供人才市场、共享会议区、共享账号站直达；`zone=public` 深链接与楼层返回参数纳入严格白名单（仅固定路径 + zone/member）。
+- **改动文件**：`campus/frontend/campus-floors.js`（新增）、`campus/frontend/campus-floor-layout.js`（新增）、`campus/frontend/campus-overview-core.js`、`campus/frontend/campus-overview.js`、`campus/frontend/campus-overview.html`、`campus/frontend/campus-overview.css`、`campus/frontend/src/office-identity.js`、`public/office-scene.js`、`public/office-geometry.js`、`campus/frontend/test/campus-floors.test.mjs`（新增）、`campus/frontend/test/campus-overview.test.mjs`、`campus/frontend/test/campus-overview-boot.test.mjs`、`docs/codex-evidence.md`。
+- **怎么验证的**：
+  - `node campus/frontend/test/campus-floors.test.mjs` **4/4 通过**：1F 公共层 → TechCircuit/TechCypress/TechBalsam → 新增/改名公司 → 直属层顺序与编号；经理室仅绑定指定 `company.manager`（员工 role=manager / 名字含负责人不算经理）；直属层统筹办公室列出实际 2 位部门负责人入口、所有直属无负责人时明确空置、未来 `direct.manager` 显示直属负责人办公室；`floorForZone` 映射 1F 子区 / 品牌层 / 直属层。
+  - `node campus/frontend/test/campus-overview.test.mjs` **9/9 通过**（布局更新为 13 房间 = 8 部门 + 4 经理/统筹 + 1 人才市场，5 层；公司/直属近景各 3 房间含 1 经理室且仅本层 floors；公共层场景 1 房间 + lobby + 76 待聘；talent/meeting 只保留公共层）。
+  - `node campus/frontend/test/campus-overview-boot.test.mjs` **1/1 通过**（新增楼层 1F/2F/3F、公司经理室链接到已指定经理个人 3D 工作室、直属统筹办公室链接到实际部门负责人、固定楼层导航进入公共层看到共享账号站/人才市场、进入直属层看到直属统筹办公室、侧栏 / 找工作室 / 返回参数回归）。
+  - `node campus/frontend/test/office-entry.test.mjs` **3/3**、`node campus/frontend/test/office-entry-boot.test.mjs` **6/6** 回归通过；`tests/office-scheduler.test.js` **21/21** 通过（含 3D 相机适配宽/竖屏测试）；所有改动 JS `node --check` 通过。
+  - 49623 live Host（未重启，静态文件直接读取工作区并逐文件比对 local 一致）实测 API：1F 公共层 76 位待聘；2F TechCircuit 6 人经理 `演示·演示品牌甲…`；3F TechCypress 6 人经理 `演示·演示品牌乙…`；4F TechBalsam 6 人经理 `演示·演示品牌丙…`；5F 集团直属层 6 人统筹办公室链接到 `短视频切片` 与 `社交平台运营` 两位实际部门负责人 officeKey（与 `/api/campus/org/overview` 的 company.manager / direct heads 完全一致）；房间类型计数 `{talent:1, manager:4, brand:6, direct:2}`；all 场景 5 层 13 房间 100 人，按需分页加载未新增人员库。
+  - 直接可看 URL（49623）：`http://127.0.0.1:49623/campus-overview.html`（总景 5 层）、`?zone=public`（1F 公共层）、`?zone=company:6e17a6a1-047d-4097-a530-003f3385afd4`（2F TechCircuit）、`?zone=company:97278411-0322-4455-aa78-f2f6178aca9c`（3F TechCypress）、`?zone=company:8419a28b-c507-4b88-97ff-014c58bd81c2`（4F TechBalsam）、`?zone=direct`（5F 集团直属层）。
+- **未验证 / 已知边界（不写成已通过）**：3D Canvas 纹理门牌、楼层平台、相机取景与窄屏视觉布局本轮由 Node 模型 / 无浏览器测试验证，**未执行真实浏览器 / WebGL 截图验收**（DSH 内置浏览器通道不可用，按用户要求由 Codex 正常可视浏览器验收）；已安装版 47964 未构建覆盖、未触碰运行目录，未发布 / 推送 / 打断登录。
+
+## 2026-12-28 · Codex 独立验收反馈修复：门牌双面可读、成员浮签默认隐藏、窄屏常驻名单（实际浏览器截图）
+
+- **完成者**：DSH（DeepSeek Harness）实现与浏览器实测；Codex 独立验收发现 3 个真实可视问题（49623 五层导航和 TechCircuit 近景已打开、现有相关 Node 测试 23/23）。
+- **Codex 验收发现的问题**：
+  1. 真实可视窄屏里 TechCircuit 默认镜头看到大牌背面（黑背无字）。
+  2. 6 个白色姓名 / 状态浮签同时显示，压住公司经理室、部门门牌与工位，离区成员名字漂到下方空地。
+  3. 需要门牌正面肉眼可见；成员浮签默认仅选中 / 悬停或放大到合理阈值；名单始终可见且键盘可达；必须做实际浏览器截图，不能只依赖单测。
+- **修复内容**：
+  - **门牌双面可读**：`addSignBoard` 改为在居中深色框体的正、背两面各放一块文字牌（正面朝 +Z，背面绕 Y 旋转 180° 朝 -Z，共用同一 Canvas 纹理），默认镜头、旋转到背面都显示文字而不是黑背；`public/office-geometry.js` 将房间门牌四角也纳入相机适配；`campus-floor-layout.js` 放大经理室门牌（约 7.2×1.45）与部门门楣（约 8.4×1.25），默认 / 近景更易辨认。
+  - **成员浮签默认隐藏**：`campus-overview.js` 的 `drawOverlay` 不再对聚焦楼层强制显示全部姓名；只有选中成员、悬停成员，或相机拉近到 `camera.distance <= fitDistance * .62`（用户主动放大）时才显示浮签；其他成员只保留右侧「当前分区成员」名单。
+  - **窄屏常驻可访问名单**：新增 `#ov-quick-roster`（位于固定楼层导航与画布之间，≤920px 显示为可横向滚动、可键盘聚焦的 `<button>` 名单条；桌面端仍用右侧成员名单）。点击 / Enter 名单按钮即选中对应成员并打开操作面板；公共层 / 会议入口无成员时自动隐藏。该名单与右侧名单来自同一份已加载目录，不新增人员数据。
+  - **列表与键盘**：右侧 `#ov-roster` 始终保持渲染与原生按钮可聚焦；窄屏新增名单条同样为原生按钮，带 focus-visible 样式。实测键盘 Enter 激活 `#ov-quick-roster` 首位成员后，页面 URL 增加 `member=muse_01f750a855810c78e05c7f97` 且右侧选中面板显示该成员。
+- **改动文件**：`public/office-scene.js`、`public/office-geometry.js`、`campus/frontend/campus-overview.js`、`campus/frontend/campus-overview.html`、`campus/frontend/campus-overview.css`、`campus/frontend/campus-floor-layout.js`、`campus/frontend/test/campus-overview-boot.test.mjs`、`campus/frontend/test/campus-overview.test.mjs`、`docs/evidence/floor-fix-2026-12-28/*.png`（新增实际浏览器截图）、`docs/codex-evidence.md`。
+- **实际浏览器验证（不是单测替代）**：
+  - 环境：49623 本机 Host 直接读取工作区静态文件（未重启）；Chrome 159（browser-skill `bsk` Agent Window，正常 Chromium 渲染，未用调试端口另起浏览器）；通过 `bsk emulate` 在 390×844@2x（窄屏）与 1280×800@1x（桌面）两个视口实测；截图保存于 `docs/evidence/floor-fix-2026-12-28/`。
+  - **窄屏 TechCircuit 默认视图**（`techcircuit-narrow-default-390x844.png`）：大牌正面清晰显示「2F TechCircuit」及部门副标题，经理室 / 部门门楣正面可见；默认 **0 个浮签**，无遮挡；楼层导航下方出现常驻「名单」横向按钮条（可见成员姓名与状态点），名单可点击 / 键盘聚焦。
+  - **桌面 TechCircuit 默认视图**（`techcircuit-desktop-default-1280x800.png`）：大牌正面可见、0 个浮签；右侧「当前分区成员」6 人名单完整可见。
+  - **选中状态**（`techcircuit-desktop-selected-1280x800.png` / `techcircuit-narrow-selected-390x844.png`）：仅选中成员的 1 个浮签出现，其他 5 人无浮签；窄屏名单条高亮选中项。
+  - **放大阈值**（`techcircuit-desktop-zoomed-1280x800.png`）：点击 3 次放大后（距离低于阈值）浮签才出现；重置视角后恢复隐藏（由 boot 测试同步断言 0 → >0 → 0）。
+  - **背面验证**（`techcircuit-desktop-backside-zoomed-1280x800.png`）：旋转 6 次到背面并放大后，仍能看到「2F TechCircuit」文字，不再是黑背。
+  - **全总景 / 公共层**（`overview-all-desktop-1280x800.png` / `overview-public-narrow-390x844.png`）：各楼层门牌正面可见、无浮签遮挡；公共层大牌「1F 公共层」与共享区立牌正面可见。
+  - 键盘可达实测：`bsk press --selector '#ov-quick-roster button:first-of-type' Enter` 成功选中首位成员，`#ov-selected .ov-selected-name` 显示「演示·演示品牌甲（占位·内容运营部负责人（合成）」，URL 带 `member=...`。
+- **自动化测试复跑（DSH 自测，全部通过）**：
+  - `node campus/frontend/test/campus-floors.test.mjs` **4/4**；`campus-overview.test.mjs` **9/9**（新增 `#ov-quick-roster`、`.ov-quick-member` 静态断言）；`campus-overview-boot.test.mjs` **1/1**（新增默认 0 浮签、3 次放大后出现、重置后隐藏、选中成员仅自身浮签、常驻名单含成员按钮等断言）；`office-entry.test.mjs` **3/3**；`office-entry-boot.test.mjs` **6/6**；`tests/office-scheduler.test.js` **21/21**（含 3D 相机适配回归）；所有改动 JS `node --check` 通过。
+- **未验证 / 已知边界（不写成已通过）**：本轮浏览器截图是 Chrome Agent Window + `bsk emulate` 视口模拟，未在已安装的 Electron 47964 中复验；47964 仍未更新、未触碰运行目录，未构建 / 打包 / 推送 / 发布；Codex 需在正常可视浏览器做最终独立验收；左侧完整名单的 Tab 遍历全链路未逐键记录，但名单控件均为原生 `<button>` 且已实测键盘 Enter 选中。
+
+## 2026-12-27 · Codex 复验楼层候选并整理参赛交付证据
+
+- **完成者**：Codex 实际复验并编写文档；DSH 实现楼层和门牌候选；项目作者确定比赛材料要求、新建 DSH 任务使用 `max` 以及产品布局。
+- **做了什么**：读取根说明、运行脚本、Electron、前端、Host、后端、共享账号站及 runner 的主入口与测试组织；对照比赛八阶段区分 Codex 工作、DSH 实现、项目作者输入、模型档位来源和未验证事项。补充已有 DSH 项目下派工及原会话追踪方法。
+- **改动文件**：`AGENTS.md`、`docs/Build-with-Codex-参赛证据包.md`、`docs/codex-evidence.md`。
+- **实际 DSH 调用**：用 `dsh_result` 查询原楼层与账号环境会话，两条都在运行。没有重复派单。用 `dsh_chat` 的 `steer` 模式向原楼层会话反馈窄屏门牌背面和成员浮签遮挡问题。账户环境会话回复称 Electron 隔离探针已通过固定代理、失败不直连和页面环境注入，产品实现仍在进行。
+- **怎么验证的**：在 Windows PowerShell 运行 `node --test --test-reporter=spec campus/frontend/test/campus-floors.test.mjs campus/frontend/test/campus-overview.test.mjs campus/frontend/test/campus-overview-boot.test.mjs campus/frontend/test/office-entry.test.mjs campus/frontend/test/office-entry-boot.test.mjs`，**23/23 通过**。Codex 在正常可见浏览器打开 `http://127.0.0.1:49623/campus-overview.html`，确认五层导航、100 位合成成员，点击 TechCircuit 后显示该品牌六位成员；窄屏中实景门牌与工位仍被部分浮签挡住，门牌正面待复验。已安装 Electron 的 47964 页面响应仍来自旧版本，未用它验收新功能。
+- **自动化**：实际调用 Codex 本机自动化创建一次性续跑，应用返回 `ACTIVE`，计划于北京时间 2026-12-28 04:08 回到当前对话查询两条原会话；本条只记录创建，未核验调度触发。
+
+- **补充复验**：Codex 在正常浏览器走通 5F 集团直属层 → 短视频切片，确认 Muse 013 / 014 列在本部门；再切换至 1F，确认人才市场、共享会议区与共享账号站入口可见，最后保留五层总景预览。独立跑 `node --test --test-reporter=spec desktop/tests/*.test.mjs`，当时 **15/15 通过**，覆盖账号设置、存储、代理凭据存储及共享账号站接线。账号设置原会话已接到隔离 Electron 预览的反馈，真实桌面实走仍待候选。同步修改 `README.md`，使启动路径、现有功能和待验收清单与源码一致。
+
+## 2026-12-27 · 门牌修复复验与共享账号站回归
+
+- **完成者**：DSH 在原楼层任务中修改场景与姓名浮签；Codex 实际复验并记录。
+- **改动范围**：`campus/frontend/campus-overview.js`、`public/office-scene.js` 中的门牌方向与成员浮签显示；参赛证据包同步更新复核状态。
+- **怎么验证的**：在正常浏览器窄屏重新加载 TechCircuit，默认视角可见品牌牌正面，六个工位不再被姓名浮签覆盖，放大后可看部门标牌；切到 5F，确认直属层大牌、统筹办公室及两个部门门牌均在画面内。独立重跑楼层、总景、办公室组合测试 **23/23**。运行 `node --test --test-reporter=spec account-station/test/*.test.js account-station/runner/test/*.test.js`，控制面与 runner 回归 **85/85**。真实共享号机与公开部署仍未验收。
+
+## 2026-12-27 · 全项目复核发现的会议状态差异
+
+- **完成者**：Codex 独立审查。此条为失败证据，未改实现。
+- **怎么验证的**：广测时 `campus-meeting-room.test.mjs` 的 HTTP 用例出现 `ECONNRESET`。再单独跑 `node --test --test-reporter=spec campus/frontend/test/campus-meeting-room.test.mjs campus/frontend/test/campus-meeting-room-boot.test.mjs`，**9/10** 通过。失败位置为 `campus/frontend/test/campus-meeting-room.test.mjs:547`：第一轮完成后，下一位发言者文本仍为空（符合预期），但轮次状态已是 `queued`，断言要求 `waiting`。需核对后台调度与断言是否存在时序差异，未将整套会议测试记为通过。
+
+## 2026-12-28 · 根服务与会议后端复验
+
+- **完成者**：Codex。文档记录已执行结果，代码未改动。
+- **怎么验证的**：以 `--test-concurrency=1` 运行园区后端与根组织、目录、会议、启动器、种子、调度器测试，**62/62 通过**。后端并发运行曾出现会议 HTTP 的 `ECONNRESET`（20/21）；单独跑 `node --test --test-timeout=25000 --test-reporter=spec campus/backend/test/office-meetings.test.js` **1/1 通过**。前端 HTTP 的 `queued` / `waiting` 断言仍另列。普通浏览器也从公共层进入共享会议室 B，并看到公开空闲状态；本次浏览器复核未召开会议。
+
+## 2026-12-28 · Muse 账号节点与浏览器环境（叠号对照、安全代理凭据、隔离 Electron E2E 与本机盘预览）
+
+- **实现者**：DSH（DeepSeek Harness）实现与自测；Codex 独立验收待执行（本会话承接原账号环境任务，未重复创建任务）。
+- **做了什么**：
+  - 核对 `app/src/main.ts`、`app/src-tauri/src/{platform.rs,proxy_bridge.rs,storage.rs,session_manager/*.rs}` 旧叠号实现：旧端可达代理池/固定池内节点/独立 HTTP(S)/SOCKS5/订阅 sing-box 协议/链式前置、IANA 时区+预设、自动派生指纹与时区语言映射；旧指纹/语言不可单独编辑；发现旧非 Windows 时区 JS 读取 `Intl.DateTimeFormat.prototype.format` getter 会在现代 Chromium 抛错。完整对照见 `docs/账号节点与浏览器环境-叠号对照与交付-2026-12-28.md`。
+  - `desktop/` 新增/改造：每账号网络方式 `默认/直连/固定节点`（固定节点支持 HTTP/HTTPS/SOCKS5 + 可选 Basic 认证；不支持 VMess/VLESS/SS/Trojan/Hysteria2/TUIC/AnyTLS/订阅/池），固定节点用 Chromium `fixed_servers` 且失败不回落直连；代理凭据经 `safeStorage` 加密存 `account-proxy-secrets.json`，`accounts.json`/IPC/界面/日志不存不回显；IANA 时区（主窗/园区桥/账号管理/同账号弹窗一致，下次打开生效）、语言自动（旧映射）/显式、UA 去 Electron 标识 + 每会话请求头守卫、稳定屏幕/CPU/内存环境字段（FNV-1a `muse:<uuid>` 同旧派生，屏幕可选稳定预设）；旧 `accounts.json` 记录自然读取并保留 UUID/别名/分区/园区绑定。
+  - 账号卡片新增「节点与浏览器环境」，新建表单先配置后打开登录窗口；配置/应用/解密/加载失败显示可操作原因；删除账号清理加密凭据与分区。
+  - 按 Codex 审查修复：`openAccountWindow` 增加按账号 `openQueues` 串行化，并发打开只留一个窗口；preload 移除 `navigator.webdriver` 覆写、`accountId`/`__museEnvApplied` 页面注入，聚焦实际节点/时区/语言/UA/显示环境。
+  - 新增本机盘隔离预览（不依赖调试端口）：`C:\Users\48699\AppData\Local\MuseCreativeCampusPreview\launch-preview.cmd`，独立 `userdata`、本地模拟云端 `127.0.0.1:47872` 与本地固定节点代理 `127.0.0.1:47871`，仅合成账号（固定节点东京 A、直连纽约 B、旧格式记录 C）；已用正常窗口实走并截图 `.campus-runtime/preview-accounts.png`、`preview-accounts-b.png`、`preview-cloud-a.png`、`preview-cloud-b.png`。未触碰安装版/真实 AppData/真实登录/旧叠号。
+- **改动文件**：`desktop/account-environment.mjs`、`desktop/proxy-secret-store.mjs`、`desktop/accounts-store.mjs`、`desktop/main.mjs`、`desktop/accounts.html`、`desktop/accounts.js`、`desktop/preload-cloud.cjs`、`desktop/preload-accounts.cjs`、`desktop/preload-campus.cjs`、`desktop/preview/{launch-preview.mjs,launch-preview.cmd,README.txt}`、`desktop/tests/{account-environment.test.mjs,proxy-secret-store.test.mjs,account-environment-e2e.mjs,accounts-store.test.mjs}`、`docs/账号节点与浏览器环境-叠号对照与交付-2026-12-28.md`、`docs/codex-evidence.md`。
+- **怎么验证的（DSH 自测）**：
+  - `node --test desktop/tests/*.test.mjs` **15/15 通过**（账号环境校验/派生/安全存储/旧记录兼容/账号站接线）；日志 `.campus-runtime/unit-final.log`。
+  - `node desktop/tests/account-environment-e2e.mjs` **39/39 通过**（真实 Electron 45/Chromium 156，本机盘临时应用副本 + 隔离 `userData` + 本地模拟目标/HTTP 认证代理/SOCKS5；验证旧记录、UI 新建/编辑、两账号配置隔离、实际代理/直连路由、故障零直连、实际 JS 时区（含夏令时）/语言/UA/屏幕/CPU/内存、弹窗继承、分区 Cookie 隔离与设置变更下次生效、并发打开单窗口、SOCKS5 隧道、非法配置与凭据损坏可操作失败、园区页面失败原因提示、重启后加密凭据解密、日志无凭据）；日志 `.campus-runtime/e2e-final.log`。
+  - 正常预览窗口实际走查：启动后主窗口为 3D 园区，Ctrl+2 打开账号管理，点开合成账号 A/B 云端模拟页；截图显示 A 经模拟代理/Asia/Tokyo/ja-JP/1600×900/8 核 8 GB、B 直连/America/New_York/en-US/1920×1080/4 核 4 GB，UA 均无 Electron 标识。
+- **未验证 / 已知边界**：未用真实 Muse 账号或真实 `muse.ai`；未覆盖安装版、未重建 `dist-desktop/`、未打包/发布/推送；HTTPS 代理仅单测解析/配置；旧叠号代理池/订阅协议/链式代理/完整指纹未迁移；Codex 独立验收待执行。
+
+## 2026-12-28 · Codex 独立验收五层与 Electron 隔离预览
+
+- **完成者**：DSH 两条原会话完成实现与自测，Codex 独立复验并补记。未重复派任务。楼层已收尾，账号设置已收尾。
+- **怎么验证的**：普通浏览器重新载入 TechCircuit，确认 2F 近景、经理室和两个部门入口以及窄屏常驻的六人名单，保留预览标签页。DSH 的桌面和窄屏图在 `docs/evidence/floor-fix-2026-12-28/`。使用本机独立 Electron 的正常窗口，打开「节点与浏览器环境」设置，模拟云端 A 显示经固定代理、`Asia/Tokyo`、`ja-JP`、`1600×900`；B 显示直连、`America/New_York`、`en-US`、`1920×1080`。旧格式合成账号仍显示并保留独立分区。本轮由 Codex 独立复跑桌面单测 **15/15**；核对 DSH 的 Electron E2E 日志 **39/39**（本轮未由 Codex 重开调试端口复跑）。账号设置窗留在前台。真实 Muse 登录、HTTPS 代理 E2E、安装包、公开发布仍待验证。
+- **自动化**：保存的本机一次性任务于 2026-12-28 04:08（北京时间）触发，Codex 继续原会话验收并在完成后删除该调度，工具确认删除。
+- **改动文件**：`docs/Build-with-Codex-参赛证据包.md`、`docs/codex-evidence.md`（独立验收与证据索引）。功能改动对应两条 DSH 交付记录。
+
+## 2026-12-28 · 本机独立生产候选构建（electron-builder --dir）与 app.asar 替换可行性验证
+
+- **完成者**：DSH（DeepSeek Harness）实现、打包与隔离验证；用户/Codex 指派并要求尽早给出候选路径，Codex 负责最终切换与独立复验。未重复实现已验收的楼层/门牌/工作室导航、共享账号站入口与每 Muse 节点/时区/浏览器环境。
+- **做了什么**：
+  - 仅调整 `package.json` 的 `build.files` 排除项：`desktop/tests/**`、`desktop/preview/**`、`campus/backend/test/**`、`campus/frontend/test/**`、`scripts/probes/**`，避免把隔离 E2E/预览中的本地模拟云端、模拟代理、合成凭据或测试环境打入生产包；`appId`（`com.ldjx.musecampus`）、`productName`（`Muse Creative Campus`）、版本 `0.1.0`、`muse.ai` 正式地址、用户数据目录规则、账号 UUID/`persist:muse-<uuid>` 分区、登录与快捷方式路径均未改。
+  - 在本地物理盘用 `electron-builder --dir --win --x64 --publish never` 构建独立候选（未做 NSIS、未写 `dist-desktop`、未触碰安装版目录）。候选位于 `C:\Users\48699\AppData\Local\MuseCreativeCampusCandidate\win-unpacked\`，清单见 `C:\Users\48699\AppData\Local\MuseCreativeCampusCandidate\CANDIDATE-MANIFEST.txt`。
+  - 安装版与候选 runtime 核对：安装版 4 个进程当时仍在运行（全程未关闭/未修改）；安装版与候选全部 16 个非 exe runtime 文件（dll/pak/icudtl/snapshot 等，含 locales 55/55）SHA-256 完全一致，候选设置窗实际报告 Electron `45.8.0`、Chromium `156.0.8078.149`、app `0.1.0`；两者 exe 均为 250,905,088 字节、未签名，exe hash 因 electron-builder 写入应用版本/asar 资源而不同。
+  - 哈希：安装版 exe `0aad4c111b9fc48c63eb8ebbccb87762b7d34f39e1ed70ed92eaba26512a3db0`、安装版 app.asar `48cc3088afd65000203229ca3489468ad531e06763f8e9eeb6de1b75b38ef86f`（29,068,739 B，旧包曾含 tests）；候选 exe `cc01dfdfb89c2650c1a78c9550ecc34dbf06664e6d2145d8771cd6cc19990af2`、候选 app.asar `31ba092090a000608d9978442ea5619cce8734d36a25d4148160f59488f3fd49`（28,867,723 B）。
+  - 候选 asar 检查：无 `desktop/tests`、`desktop/preview`、`campus/**/test`、`scripts/probes`、`.test.*`、sqlite/`accounts.json`/`tokens.json`/`.campus-runtime`；保留正式 `https://muse.ai/` 与默认账号站 `http://127.0.0.1:47820`；仅保留运行时需要的 `scripts` 文件（`seed-campus-org-demo.mjs` 等）。
+  - **仅替换 `resources\app.asar` 可行性**：在本机盘复制安装版目录（不改安装版），只把候选 `app.asar` 放入副本的 `resources\`（exe/runtime 保持安装版原文件），用临时 `MUSE_CAMPUS_DESKTOP_USERDATA` 启动，可正常运行并加载全部新页面/环境功能；结论为**当前安装版 runtime 下可以只替换 resources\app.asar**，且安装版 exe 与快捷方式保持原路径。
+- **怎么验证的**：
+  - 源树回归：`node --test desktop/tests/*.test.mjs` **15/15**；`campus-floors.test.mjs` 4/4、`campus-account-station.test.mjs` 8/8、`campus-overview.test.mjs` 9/9、`campus-overview-boot.test.mjs` 1/1、`office-entry.test.mjs` 3/3、`office-entry-boot.test.mjs` 6/6（共 31/31）。
+  - 候选 EXE 隔离 Electron E2E（临时 userData + 本地合成目标/认证 HTTP 代理/SOCKS5，无真实账号/真实数据；应用本身不嵌入这些模拟服务）：**45/45 通过**（原 39 项全部通过，另加 6 项候选检查：100 位合成成员总景、8 个新页面/资源 200、5 层楼层导航、共享账号站入口、账号站只读接口 200、成员面板 3D 工作室 return 链接与页面 200）；日志 `.campus-runtime/candidate/e2e-candidate.log`。
+  - 候选 EXE 最小 UI smoke：**8/8 通过**（楼层导航/门牌资源、3D 工作室页面、公共层共享账号站入口、账号站 iframe 如实显示「站点未连接」而非伪造可用、账号管理「节点与浏览器环境」面板、设置窗版本/内核/临时数据目录）；日志 `.campus-runtime/candidate/smoke-candidate.log`。
+  - 仅替换 app.asar 的安装版副本：最小 UI smoke **8/8**、完整隔离 E2E **45/45** 全部通过（日志 `.campus-runtime/candidate/smoke-asar-swap.log`、`.campus-runtime/candidate/e2e-asar-swap.log`）；验证前后安装版 exe/app.asar 哈希不变、安装版进程 PID 未变，副本已清理，未读取/覆盖真实 `%APPDATA%\muse-creative-campus` 账号或登录数据。
+  - 快捷方式只读核对：桌面 `Muse Creative Campus.lnk` 指向 `C:\Users\48699\AppData\Local\Programs\MuseCreativeCampus\Muse Creative Campus.exe`；未发现开始菜单同名快捷方式。安装版与候选 exe 均为 NotSigned（无新增签名兼容问题，但全量替换 exe 时仍需注意 SmartScreen）。
+- **改动文件**：`package.json`（仅 `build.files` 排除项）、`docs/codex-evidence.md`；测试与验证脚本/日志在 `.campus-runtime/candidate/`（已 gitignore），候选产物在 `C:\Users\48699\AppData\Local\MuseCreativeCampusCandidate\`。
+- **未验证 / 已知边界**：真实 Muse 登录与真实 `muse.ai` 未访问；账号站控制面 `127.0.0.1:47820` 未启动，候选内账号站页如实显示「站点未连接」；未做 NSIS 安装包、未发布/推送/改写历史；未执行最终切换（Codex 负责）。若未来 Electron/electron-builder 启用 asar 完整性校验 fuse，仅替换 app.asar 可能不再兼容，届时应整体替换 exe+asar 或重新安装。安装版当前仍在运行，替换前需由 Codex 完整退出（不能热替换）。
+
+## 2026-12-28 · 合并五层园区与账号环境到现有桌面安装
+
+- **完成者**：DSH 在 Muse-Creative-Campus 工作区以 `deepseek-v4-1-flash-261214` / `max` 构建隔离候选并自测；Codex 独立校验候选、原位更新并复验。
+- **改动文件**：`package.json` 的打包排除项，避免嵌入 desktop 预览、测试及探针；本机只替换正式安装的 `resources/app.asar`。未换 EXE、快捷方式或账号数据。
+- **怎么验证的**：Codex 跑受影响回归 **46/46**，核对候选 ASAR 中 11 个主要运行时文件与源码逐字节一致，无测试/模拟预览/账号数据。DSH 在原 EXE 加候选 ASAR 的隔离副本中完成 E2E **45/45**、界面冒烟 **8/8**。
+- **切换后**：Codex 正常退出和重启正式安装版，看到 5 层和 100 位合成成员，点击进入 TechCircuit，并从正式版打开账号管理。总景、楼层模块、共享账号站、工作室地址均返回 HTTP 200。原 EXE 与 `accounts.json` 的前后哈希分别一致，原两份登录分区目录仍在；此步骤未打开真实云端账号。
+- **回滚证据**：更新前校验原 EXE 与 ASAR 的备份，原 ASAR 哈希前缀 `48cc3088`，更新后候选哈希前缀 `31ba0920`。备份位于本机 `%LOCALAPPDATA%\MuseCreativeCampusUpgradeBackup\20261228-084341`。
+
+## 2026-12-28 · Muse 账号管理：粘贴节点地址、草稿测试连接与实际出口 IP（隔离候选）
+
+- **完成者**：DSH（DeepSeek Harness）实现与隔离自测；Codex 独立审查待执行。Codex 经用户转达的中间稿审查意见已处理：解析器双反斜线正则已改回 single-escape；裸 IP/host:port 导入会清空草稿认证并把协议重置为显式「请选择协议」；测试中编辑节点丢弃旧结果；新增测试 IPC 限定账号管理主帧并忽略 renderer URL。
+- **做了什么**：
+  - `desktop/account-environment.mjs` 新增 `parseProxyNodePaste`（复用 `parseProxyNode` 校验）：完整 HTTP/HTTPS/SOCKS5 URL 提取 scheme/host/port 与解码后的可选认证（支持 IPv6 `[addr]:port`）；裸 IP/host:port 不猜协议（协议返回 `null`），IPv6 有端口/无端口均支持，拒绝路径、查询、片段、空白、未编码/非法凭据与不支持的协议，错误不回显密码。新增 `sameProxyNode` 精确协议/主机/端口比较；保存时已保存认证若节点变更不再静默沿用（需填写新认证或勾选清除）。
+  - `desktop/proxy-test.mjs` 新增（纯函数）：固定探测端点校验（默认 `https://api64.ipify.org?format=json`，UI 显示 ipify；本机回环模拟可用于隔离测试，其他非 HTTPS 拒绝）；响应解析与 `account-station/runner/src/ip-check.js` 的 `parseIpResponse` 兼容（JSON `ip` / `origin`、纯文本 IPv4/IPv6）并用单测对照；草稿认证复用规则——仅当测试节点协议/主机/端口与同账号已保存固定节点完全一致、草稿无新认证且未勾选清除时才复用；错误信息去敏映射。
+  - `desktop/main.mjs` 新增 `accounts:parse-proxy-node` 与 `accounts:test-connection` IPC，均校验 `event.sender === accountsWindow.webContents` 且 `event.senderFrame === accountsWindow.webContents.mainFrame`（并核对 accounts.html file URL）。测试 IPC 不读取 renderer 提供的任何 URL/endpoint，只使用主进程配置的固定端点；创建唯一非持久化 `muse-proxy-test-<uuid>` Electron Session（无 `persist:`、`cache:false`），通过 `buildSessionProxyConfig` 设定 `fixed_servers` 与 `<-loopback>` 不直连规则；凭据不进入 proxyRules，只在请求 `login` 回调中按节点 host/port 匹配提供；`redirect:'manual'` + `webRequest.onBeforeRequest` 白名单拦截重定向与任意 URL；5 秒超时、64 KiB 响应上限、响应结束清理会话；不写账号/凭据文件、不触碰其他账号或默认 Session。`accounts:list` 返回固定探测服务信息供 UI 明示。
+  - `desktop/preload-accounts.cjs` 暴露 `parseProxyNode` / `testConnection`；`desktop/accounts.html` 与 `desktop/accounts.js` 在固定节点区新增简洁「粘贴节点地址」输入/识别按钮、草稿「测试连接」按钮与探测服务说明、结果区（实际出口 IP、延迟/错误）；粘贴/测试只改当前表单草稿，不读取系统剪贴板，不自动请求；含认证链接输入遮挡并在识别后清空；裸地址清空草稿用户名/密码并将协议切为「请选择协议」（保存/测试拒绝空协议，collectPayload 不再回退 http）；节点字段编辑或粘贴时使进行中/旧测试结果失效并提示；测试成功显示 IP/延迟，复用已保存认证时仅显示说明不回显凭据。
+  - `desktop/preview/launch-preview.mjs` 与 `desktop/preview/README.txt` 增加本机模拟 IP 回显（47873，合成出口 IP `203.0.113.77`）与 `MUSE_CAMPUS_PROXY_TEST_ECHO_URL`，模拟代理同时转发本机云端目标与回显；保持正常窗口无远程调试端口。
+- **改动文件**：`desktop/account-environment.mjs`、`desktop/proxy-test.mjs`（新增）、`desktop/main.mjs`、`desktop/preload-accounts.cjs`、`desktop/accounts.html`、`desktop/accounts.js`、`desktop/preview/launch-preview.mjs`、`desktop/preview/README.txt`、`desktop/tests/account-environment.test.mjs`、`desktop/tests/proxy-test.test.mjs`（新增）、`desktop/tests/proxy-paste-e2e.mjs`（新增）、`docs/codex-evidence.md`。
+- **怎么验证的（真实执行结果）**：
+  - `node --test desktop/tests/*.test.mjs` **21/21 通过**（日志 `.campus-runtime/unit-proxy-paste.log`）：含粘贴解析（完整 URL 解码认证、IPv6 有/无端口、路径/空白拒绝、裸地址不猜协议）、与旧 runner IP 解析器兼容对照、保存认证精确节点复用/变更禁止沿用、IPC 静态边界断言（主帧限定、无 renderer URL、in-memory session、manual 重定向、主进程无 remote-debugging-port）。
+  - `node desktop/tests/proxy-paste-e2e.mjs` **40/40 通过**（日志 `.campus-runtime/proxy-paste-e2e.log`）：真实 Electron 45 隔离副本 + 临时 userData + 两个合成账号（A 固定 HTTP 节点/Asia/Tokyo，B 直连/America/New_York）+ 本机两个需认证模拟代理 + 本机模拟 SOCKS5 代理/本机模拟回显（203.0.113.77）/云目标/重定向目标；验证完整 URL 粘贴只改草稿且零请求零文件变化、点击测试经当前草稿代理返回实际出口 IP 与延迟（含 SOCKS5 草稿测试）、裸 host:port 清空先前草稿认证并重置协议、空协议测试/保存被拒绝、显式保存后空白认证仅在精确同节点复用、换节点不携带旧认证且不写数据、测试中编辑节点丢弃旧响应、重定向被阻止且未跟随、故障节点零直连、IPC 忽略 renderer 提供的任意 URL、已有 A/B 会话窗口与保存节点/时区不变、无持久化测试分区、日志/DOM/文件无合成密码。测试实例仅用隔离副本与 127.0.0.1 临时 CDP 端口（非公开/固定调试端口）。
+  - `node desktop/tests/account-environment-e2e.mjs` **39/39 通过**（日志 `.campus-runtime/account-environment-e2e.log`）：原有账号节点/时区/浏览器环境与安全凭据 E2E 回归通过。
+  - 隔离可看候选已构建并启动：`C:\\Users\\48699\\AppData\\Local\\MuseCreativeCampusProxyPastePreview\\`（`launch-preview.cmd`，本机盘独立 app/electron 副本 + 隔离 `userdata`，仅合成账号 A/B/C；本地模拟云端 47872、代理 47871、IP 回显 47873；正常窗口无远程调试端口，当前主窗口进程 37860 运行中）。未触碰安装版窗口、真实 AppData 或真实账号。
+- **未验证 / 已知边界**：未用真实 ipify/外网或真实 Muse 账号验证（默认端点为官方 ipify api64，但本轮只用本机回显验收）；HTTPS 代理的“测试连接”请求未做本地 TLS E2E（HTTPS 节点解析与配置有单测，既有 E2E 仅覆盖 HTTP/SOCKS5 路由）；未重新构建安装包、未替换安装版 app.asar、未发布/推送；Codex 独立审查待执行。
+
+## 2026-12-28 · 正式桌面版原账号打开检查
+
+- **完成者**：Codex 现场验证，用户授权打开两个已登记的 Muse 账号并要求保留节点与时区设置。
+- **做了什么与验证**：从正式安装版的账号管理分别点击两张原账号卡片的「打开云端对话页」。两个独立窗口都打开 `muse.ai`，并显示「Log in」，本次未见可用的已登录对话入口。未执行登录或发送消息，未保存表单。核对账号配置文件仍与升级前哈希相同，原两份登录分区目录仍在。
+- **改动文件**：仅追加 `docs/codex-evidence.md`。另按用户要求从 DSH 的 Muse-Creative-Campus 工作区创建代理节点导入与连接测试任务，调用档位 `max`；此条只记录派发，功能另待验收。
+
+## 2026-12-28 · 节点链接导入与出口测试复验
+
+- **完成者**：DSH 实现并自测，Codex 独立审查和操作预览。Codex 以 Muse-Creative-Campus 项目 ID 派发，工具返回 `deepseek-v4-1-flash-261214` / `max`，用原会话反馈 IPv6 正则和从带认证链接切换到裸地址时应清除旧草稿认证的问题。
+- **改动文件**：`desktop/accounts.js`、`desktop/accounts.html`、`desktop/account-environment.mjs`、`desktop/main.mjs`、`desktop/preload-accounts.cjs`、`desktop/proxy-test.mjs`、`desktop/preview/`、相关桌面测试。完整代理 URL 可拆出协议、主机、端口和可选认证；裸地址需明确选择协议。草稿测试显示出口 IP 和延迟，失败保持固定节点路径。
+- **怎么验证的**：Codex 执行桌面单测 **21/21**，另做六个合成输入的独立解析断言；在正常 Electron 预览中导入本机 HTTP 模拟节点并点击「测试连接」，界面返回模拟出口 IP 和 14 ms。未保存设置。DSH 日志记录新增隔离 E2E **40/40** 与原账号环境 E2E **39/39**。正式版账号文件哈希仍与更新前一致；本次未将新功能替换进正式安装，也未使用真实代理、账户或公网 IP 回显做实测。
+
+## 2026-12-28 · 代理地址导入误报复现
+
+- **执行者**：Codex 使用合成格式复现，用户真实输入未查看。将修复反馈发回原 DSH 会话并保留其 `max` 档位。
+- **怎么验证的**：直接运行 `parseProxyNodePaste`。旧实现对 `IPv4:端口:用户名:密码` 返回与用户截图一致的 IPv6 括号错误，也拒绝无协议的 `用户名:密码@IPv4:端口`。独立 IPv6 和带括号的 IPv6 加端口仍能解析。此条记录复现，修复与部署另行记证据。
+
+## 2026-12-28 · 代理地址格式修复：主机:端口:用户名:密码 与 用户名:密码@主机:端口（隔离预览）
+
+- **完成者**：DSH（DeepSeek Harness）修复与自测；Codex 独立审查待执行。未读取、索取或打印用户真实输入；仅使用合成输入。
+- **修复内容**：
+  - `desktop/account-environment.mjs` 的 `parseProxyNodePaste` 现支持代理商常见无协议格式：`主机:端口:用户名:密码`（IPv4/域名主机；IPv6 主机必须显式 `[地址]`，密码中冒号作为剩余部分保留）与 `用户名:密码@主机:端口`（必须显式端口；IPv6 主机加括号）。无协议仍返回 `protocol:null`，不猜协议；标准 HTTP/HTTPS/SOCKS5 URI 与 IPv6 字面量/括号写法保持原行为。
+  - 认证解析支持用户名/密码中的冒号与 URL 常见百分号编码（`%3A`、`%40`、UTF-8 等），编码非法、控制字符、空白、坏端口拒绝且不回显原始内容；用户名解码后含冒号拒绝。无法识别格式返回通用提示，不再误报 IPv6；真实不完整 IPv6 仍保留 IPv6/缺少端口的明确说明；同时可匹配两种解释且无法消歧的输入拒绝并提示编码/用完整 URL。
+  - `desktop/accounts.js` 更新导入语义：解析到本次输入中的认证时保留在草稿并回显到用户名/密码输入框（不输出到状态/日志），协议仍重置为「请选择协议」；仅导入主机/`host:port` 且无认证时才清空旧草稿用户名/密码。无协议不允许测试或保存；测试仍只复用与同账号已保存节点协议/主机/端口完全一致的认证，不匹配节点不会带出旧认证；保存/测试不写文件、不直连、不改时区或登录数据。
+- **改动文件**：`desktop/account-environment.mjs`、`desktop/accounts.js`、`desktop/tests/account-environment.test.mjs`、`desktop/tests/proxy-paste-e2e.mjs`、`docs/codex-evidence.md`；隔离预览新路径 `C:\\Users\\48699\\AppData\\Local\\MuseCreativeCampusProxyPastePreviewFix\\`（其 app 目录同步当前源码）。
+- **怎么验证的（真实执行结果）**：
+  - `node --test desktop/tests/*.test.mjs` **22/22 通过**（日志 `.campus-runtime/unit-proxy-paste.log`）：新增断言覆盖合成 `192.0.2.20:8080:demo-user:demo-pass`、域名/IPv4 两种无协议格式、密码冒号与百分号编码、括号 IPv6 两种含端口格式、无括号 IPv6 字面量、标准 URI、坏端口、控制字符/非法编码、无法识别（不回显原文）、歧义格式、真实不完整 IPv6 具体说明。
+  - `node desktop/tests/proxy-paste-e2e.mjs` **48/48 通过**（日志 `.campus-runtime/proxy-paste-e2e.log`）：真实 Electron 隔离副本 + 临时 userData + 两个合成账号 + 本机模拟认证 HTTP 代理/模拟 SOCKS5/本机回显 203.0.113.77/云目标/重定向目标；验证两种新无协议格式的草稿导入（编码认证保留、协议仍空、空协议测试被拒绝、选协议后经本机模拟代理连接测试显示出口 IP 与延迟、未写文件）、裸 `host:port` 清空先前草稿认证、无法识别/坏端口提示不含原始内容、旧草稿认证不携带到新节点、SOCKS5 测试、重定向拦截、故障节点零直连、renderer 任意 URL 被忽略；并核对已有 A/B 会话窗口与已保存节点/时区（A 固定节点/Asia/Tokyo，B 直连/America/New_York）不变、合成登录分区 Cookie 仍为各自值、无 `muse-proxy-test` 持久化分区、日志/DOM/文件无合成密码。
+  - `node desktop/tests/account-environment-e2e.mjs` **39/39 通过**（日志 `.campus-runtime/account-environment-e2e.log`）：原账号环境、凭据安全与打开流程回归通过。
+  - 隔离预览：独立关闭旧预览（仅旧预览进程 PID 37860，未操作正式安装版）后，已启动新路径 `C:\\Users\\48699\\AppData\\Local\\MuseCreativeCampusProxyPastePreviewFix\\launch-preview.cmd` 的正常窗口（PID 22600，无远程调试端口；仅合成账号 A/B/C，云端 47872、代理 47871、回显 47873，本机 `203.0.113.77`；当前主窗口运行中）。未触碰或重启正式安装版、真实 AppData 或两个真实账号；未启用公开调试端口。
+- **未验证 / 已知边界**：未用真实用户输入的节点、真实 ipify/外网或真实 Muse 账号验证；仍仅本机模拟代理/回显实测；未重构建安装包或替换正式安装版；Codex 独立审查待执行。
+
+## 2026-12-28 · 3D 员工浮签改为纯悬停（撤销缩放/选中触发；全楼层/部门/人才市场一致）
+
+- **完成者**：DSH（DeepSeek Harness）实现、自测与真实浏览器 WebGL 复验；Codex 独立复验待执行。本条只改前端与相关测试，**未触碰**同时进行的桌面代理格式任务文件；未操作正式安装版 47964、真实账号或用户数据；未构建 / 打包 / 推送 / 发布。
+- **用户明确纠正**：3D 员工姓名 / 状态悬浮标签只在鼠标真正悬停员工（或该员工的工位命中区域）时显示 **一个**，移开立即隐藏；撤掉放大阈值与选中状态触发的浮签；全楼层、部门和人才市场一致；切楼层、拖拽、滚动 / 缩放、触屏点击、离开画布、返回工作室不能残留或批量显示；保留员工 / 工位点选、键盘名单与操作面板、实体品牌 / 部门招牌；浮签自身不截获指针。
+- **修复内容**：
+  - `campus-overview.js` 的 `drawOverlay` 改为 `const want = person.id === state.hoverId`：不再有 `zoomedIn` / `alwaysVisible` 或 `selectedId` 浮签条件；移除了浮签 `is-selected` 切换。全总景、公司、直属、部门、人才市场共用同一规则。
+  - 指针行为：`pointermove`（鼠标、非拖拽）调用 `hoverAt` → `hitPerson(projected, ...)` 同时覆盖头像采样点与工位桌面采样点，命中一个成员才写入唯一 `state.hoverId`；命中空白 / 招牌 / 离开立即 `setHover(null)`。`pointerdown` 立即清空悬停；`pointerup` 不再用 `hoverAt` 重新点亮，因此鼠标点击、触屏点击、拖拽结束后都没有浮签残留（下一次真实 `pointermove` 才重新判定悬停）。`pointerleave`、`pointercancel`、`lostpointercapture`、`wheel`、旋转 / 放大 / 缩小 / 重置视角、`fitCameraForZone`、`focusMember`、`selectMember`、切楼层（`setZone`）、页面滚动、窗口 `blur` / `resize`、`document.visibilitychange`、`pageshow` / `pagehide`、返回 3D 工作室后均清空悬停。
+  - 浮签指针：`#labels` 与 `.member-label` 保持 `pointer-events: none`，浮签不接收悬停或点击，不会因标签自身截获指针造成闪烁；名单按钮（右侧 `#ov-roster` 与窄屏 `#ov-quick-roster`）保持原生 `<button>`、可键盘聚焦。
+  - `window.__CAMPUS_OVERVIEW__.snapshot()` 增加 `hoverMemberId` / `hoverOfficeKey` 供验收定位；不改变任何组织 / 账号数据或 API。
+- **改动文件**：`campus/frontend/campus-overview.js`、`campus/frontend/test/campus-overview-boot.test.mjs`、`campus/frontend/test/campus-overview.test.mjs`、`campus/frontend/test/campus-walkthrough.mjs`（默认浮签断言更新为 0）、`docs/evidence/hover-fix-2026-12-28/hover-check-all.js`、`hover-check-leave.js`、`hover-check-talent.js`、`hover-check-transitions.js`（实际浏览器检查脚本）、`docs/evidence/hover-fix-2026-12-28/*.png`（截图）、`docs/codex-evidence.md`。
+- **实际浏览器 WebGL 验证（49653 隔离 100 人 demo；未重启 Host）**：
+  - 环境：`http://127.0.0.1:49653/campus-overview.html`（Codex 提供的隔离 demo，station 49650 / backend 49651）；Chrome 159（browser-skill `bsk` Agent Window，focus 状态）；`body.dataset.webgl="ready"`、`rendered="100"`，真实 WebGL 画布；截图与脚本保存在 `docs/evidence/hover-fix-2026-12-28/`。验证用页面内真实 `PointerEvent` 派发模拟鼠标悬停 / 移开 / 点击 / 触屏，点击与名单 / 工作室导航用 `bsk` 真实浏览器点击；悬停本身未使用操作系统鼠标移动。
+  - **总景（all）结果**：默认 `.member-label.is-visible` **0**；连按 4 次「放大」后仍 **0**、`hover=null`；鼠标 `pointerdown/up` 点击员工后已选中（selected id 变化）但浮签 **0**、`hover=null`；真实 `pointermove` 悬停候选员工时浮签 **1** 且 `hoverMemberId` 正对该成员；移到空白后 **0**、`hover=null`；再次悬停 1 → `wheel` 缩放 **0**、`pointerleave` **0**、`window scroll` **0**、`window blur` **0**；触屏 `pointerdown/up` 点击后 **0**；拖拽中与 `pointerup` 后均 **0**；切到 TechCircuit 层后 **0**、`hover=null`；从成员面板进入 `office3d.html` 再浏览器返回总景后选中仍保留但浮签 **0**、`hover=null`。
+  - **工位命中区域**：在 TechCircuit 对同一员工从标签坐标向下扫描 `dy=0..80px`（每 8px 一次 `pointermove`）：`dy=0/8/16/24/32/40/48` 均命中该员工、浮签始终 **1**（头像 / 工位桌面命中带），`dy=56..80` 空白处 **0**，未出现其他浮签或批量显示。
+  - **人才市场（talent，76 位待聘）结果**：默认 **0**；连按 4 次放大后 **0**、`hover=null`；鼠标点击成员后 selected 变化但浮签 **0**；悬停候选待聘成员时浮签 **1** 且 hover 正对该成员；移开 / wheel / pointerleave / 触屏点击后均 **0**；候选可命中标签数 **76**。截图：`overview-all-default-zero-49653.png`（总景默认 0）、`overview-all-hover-one-49653.png`（总景悬停 1）、`talent-default-zero-49653.png`（人才市场默认 0）、`talent-hover-one-49653.png`（人才市场悬停 1）。
+  - 49653 静态资产与工作区逐文件比对一致：`/campus-overview.js`、`/campus-overview.css`、`/campus-overview-core.js`、`/campus-floor-layout.js`、`/preview/office-scene.js` 均 200 且 equals local；`/api/campus/org/overview` 为 3 公司 / 8 部门 / 24 在岗 / 76 待聘。49623 同读工作区文件，刷新即可预览最新代码。
+- **自动化单测复跑（DSH 自测，全部通过）**：
+  - `node campus/frontend/test/campus-floors.test.mjs` **4/4**；`campus-overview.test.mjs` **9/9**（新增 hover-only 源码断言、无 `zoomedIn/alwaysVisible`、`pointerleave`/`lostpointercapture`/`wheel`、`#labels` 与 `.member-label` `pointer-events:none`）；`campus-overview-boot.test.mjs` **1/1**（新增：默认 0、4 次放大 0、选中 0、真实 hover 1、移开 0、wheel 0、pointerleave 0、点击 0、触屏 0、人才市场默认/放大/悬停 1/移开 0）；`office-entry.test.mjs` **3/3**；`office-entry-boot.test.mjs` **6/6**；`tests/office-scheduler.test.js` **21/21**；改动 JS / 测试全部 `node --check` 通过。
+- **未验证 / 已知边界（不写成已通过）**：悬停 / 移开 / 触屏 / 滚轮 / 滚动 / 失焦用真实页面派发事件验证，未以真实 OS 鼠标移动逐个悬停；返回工作室用浏览器返回路径实测，`pagehide` / bfcache 清空由代码与 listener 覆盖但未单独做 bfcache 深度验证；未操作正式 Electron 47964 与真实账号，未打包 / 发布；Codex 需在正常浏览器原页 reload 做最终独立复验。

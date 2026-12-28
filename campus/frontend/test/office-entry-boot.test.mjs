@@ -69,6 +69,9 @@ function makeElement(id, initial = {}) {
       for (const fn of listeners.get('click') || []) fn({ target: element, preventDefault() {}, stopPropagation() {} });
     },
     _listeners: listeners,
+    _fire(type, event) {
+      for (const fn of listeners.get(type) || []) fn(event);
+    },
   };
   return element;
 }
@@ -83,6 +86,7 @@ function installDom() {
     'chatEntryBtn', 'chatEntryLabel', 'chatEntryShortLabel',
     'officeDoorplate', 'doorplateName', 'doorplateMeta', 'doorplateKey',
     'officeFailure', 'officeFailureTitle', 'officeFailureText', 'officeFailureRetry',
+    'officeReturnBtn', 'officeJobLink', 'officeFailureReturn',
   ];
   const elements = new Map();
   for (const id of ids) {
@@ -155,12 +159,13 @@ function installDom() {
   return { document, window, elements, loadingSub };
 }
 
-async function bootOffice({ key = null, fetchImpl, payload } = {}) {
+async function bootOffice({ key = null, search = null, fetchImpl, payload, desktop = null } = {}) {
   const dom = installDom();
   const calls = [];
-  const search = key === null ? '' : `?officeKey=${encodeURIComponent(key)}`;
-  dom.window.location.href = `http://127.0.0.1/office3d.html${search}`;
+  const query = search !== null ? search : (key === null ? '' : `?officeKey=${encodeURIComponent(key)}`);
+  dom.window.location.href = `http://127.0.0.1/office3d.html${query}`;
   dom.window.location.reload = () => {};
+  if (desktop) dom.window.campusDesktop = desktop;
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), options });
     return fetchImpl ? fetchImpl(String(url), options) : {
@@ -277,9 +282,14 @@ test('valid single-member office payload sets doorplate, member title and chat t
   assert.equal(boot.elements.get('app').dataset.mode, 'office');
   assert.equal(boot.elements.get('brandStudio').textContent.includes('Muse 10'), false);
   assert.equal(boot.elements.get('brandStudio').textContent.includes('Muse 13'), false);
+  assert.equal(boot.elements.get('officeReturnBtn').href, `/campus-overview.html?zone=department%3Adept-1&member=${key}`);
+  assert.equal(boot.elements.get('officeReturnBtn').dataset.returnSource, 'fallback');
+  assert.equal(boot.elements.get('officeJobLink').href, `/campus-overview.html?zone=department%3Adept-1&member=${key}&panel=job`);
+  assert.equal(boot.elements.get('officeFailureReturn').href, `/campus-overview.html?zone=department%3Adept-1&member=${key}`);
 
   // Opening the chat handoff from the member office stays on the member's
-  // unlinked desktop path and does not fetch the sample studio roster.
+  // plain-browser path (clear feedback + member-panel links) and does not
+  // fetch the sample studio roster or read account bindings.
   boot.elements.get('chatEntryBtn').click();
   await new Promise((resolve) => setTimeout(resolve, 15));
   const chatHtml = boot.elements.get('chatContent').innerHTML;
@@ -289,11 +299,231 @@ test('valid single-member office payload sets doorplate, member title and chat t
   assert.ok(chatHtml.includes(key));
   assert.ok(chatHtml.includes('测试成员甲（合成）'));
   assert.ok(chatHtml.includes('不会回落到 Muse 10/13'));
-  assert.ok(chatHtml.includes('已登记组织账号，桌面单聊尚未验证/连接'));
   assert.ok(chatHtml.includes('已登记组织账号不等于桌面单聊已连接'));
+  assert.ok(chatHtml.includes('普通浏览器'));
+  assert.ok(chatHtml.includes('回到同一成员对话页签'));
+  assert.ok(chatHtml.includes('去同一成员派活页签'));
+  assert.ok(chatHtml.includes('data-office-panel-link="chat"'));
+  assert.ok(chatHtml.includes('data-office-panel-link="job"'));
+  assert.ok(chatHtml.includes('zone=department%3Adept-1&amp;member=' + key + '&amp;panel=chat') || chatHtml.includes('zone=department%3Adept-1&member=' + key + '&panel=chat'));
+  assert.ok(!chatHtml.includes('data-office-cloud-chat'), 'plain browser cannot invoke desktop IPC directly');
+  assert.ok(!chatHtml.includes('「消息」'), 'outdated desktop 消息 guidance must be removed');
   assert.ok(!chatHtml.includes('服务端标记已绑定'));
   assert.ok(!chatHtml.includes('Muse 10 的'));
   assert.equal(boot.elements.get('chatEntryBtn').disabled, false);
   assert.equal(boot.calls.length, 1, 'opening the member chat handoff must not fetch the sample overview');
   assert.ok(!boot.calls.some((call) => call.url.includes('/api/campus/overview')));
+  assert.ok(!boot.calls.some((call) => call.url.includes('/account-binding')));
+});
+
+function makeOfficePayload(key, overrides = {}) {
+  return {
+    officeKey: key,
+    memberId: overrides.memberId || `member-${key.slice(-6)}`,
+    displayName: overrides.displayName || '测试成员（合成）',
+    providerId: 'muse',
+    role: 'employee',
+    enabled: true,
+    status: 'offline',
+    available: false,
+    inTalentPool: false,
+    departmentId: 'dept-1',
+    departmentName: '测试部门',
+    effectiveDepartmentId: 'dept-1',
+    companyId: 'co-1',
+    companyName: '测试品牌（合成）',
+    isCompanyManager: false,
+    isDepartmentHead: false,
+    managedDepartments: [],
+    capabilities: {},
+    accountLinked: true,
+    affiliation: {
+      type: 'brand',
+      companyId: 'co-1',
+      companyName: '测试品牌（合成）',
+      departmentId: 'dept-1',
+      departmentName: '测试部门',
+    },
+    ...overrides,
+  };
+}
+
+test('two Muse offices open their own doorplate and return link without mixing', async () => {
+  const keyA = `muse_${'1'.repeat(24)}`;
+  const keyB = `muse_${'2'.repeat(24)}`;
+  const payloadA = makeOfficePayload(keyA, {
+    displayName: '成员甲（合成）',
+    affiliation: { type: 'brand', companyId: 'co-1', departmentId: 'dept-a' },
+    departmentId: 'dept-a',
+    effectiveDepartmentId: 'dept-a',
+  });
+  const payloadB = makeOfficePayload(keyB, {
+    displayName: '成员乙（合成）',
+    affiliation: { type: 'direct', departmentId: 'dept-b' },
+    departmentId: 'dept-b',
+    effectiveDepartmentId: 'dept-b',
+    companyId: null,
+    companyName: null,
+  });
+  const bootA = await bootOffice({
+    key: keyA,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => payloadA }),
+  });
+  const bootB = await bootOffice({
+    key: keyB,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => payloadB }),
+  });
+  assert.equal(bootA.elements.get('doorplateName').textContent, '成员甲（合成）');
+  assert.equal(bootB.elements.get('doorplateName').textContent, '成员乙（合成）');
+  assert.equal(bootA.elements.get('doorplateKey').textContent, keyA);
+  assert.equal(bootB.elements.get('doorplateKey').textContent, keyB);
+  assert.ok(!bootA.elements.get('doorplateName').textContent.includes('成员乙'));
+  assert.ok(!bootB.elements.get('doorplateName').textContent.includes('成员甲'));
+  assert.equal(bootA.elements.get('officeReturnBtn').href, `/campus-overview.html?zone=department%3Adept-a&member=${keyA}`);
+  assert.equal(bootB.elements.get('officeReturnBtn').href, `/campus-overview.html?zone=department%3Adept-b&member=${keyB}`);
+  assert.equal(bootA.elements.get('officeJobLink').href, `/campus-overview.html?zone=department%3Adept-a&member=${keyA}&panel=job`);
+  assert.equal(bootB.elements.get('officeJobLink').href, `/campus-overview.html?zone=department%3Adept-b&member=${keyB}&panel=job`);
+  assert.ok(!bootA.elements.get('officeReturnBtn').href.includes(keyB));
+  assert.ok(!bootB.elements.get('officeReturnBtn').href.includes(keyA));
+});
+
+test('return parameter restores a valid source site and rejects arbitrary/invalid targets', async () => {
+  const key = `muse_${'3'.repeat(24)}`;
+  const payload = makeOfficePayload(key);
+  const validReturn = `/campus-overview.html?zone=company%3Aco-1&member=${key}`;
+  const bootValid = await bootOffice({
+    search: `?officeKey=${key}&return=${encodeURIComponent(`/campus-overview.html?zone=company:co-1&member=${key}`)}`,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => payload }),
+  });
+  assert.equal(bootValid.elements.get('officeReturnBtn').href, validReturn);
+  assert.equal(bootValid.elements.get('officeReturnBtn').dataset.returnSource, 'return');
+  assert.equal(bootValid.elements.get('officeJobLink').href, `/campus-overview.html?zone=department%3Adept-1&member=${key}&panel=job`);
+  for (const evil of [
+    'https://evil.example/campus-overview.html',
+    '//evil.example/campus-overview.html',
+    '/campus-overview.html?token=secret',
+    `/campus-overview.html?zone=company:co-1&member=bad`,
+    `/campus-overview.html?zone=company:co-1&member=${key}&panel=job`,
+  ]) {
+    const boot = await bootOffice({
+      search: `?officeKey=${key}&return=${encodeURIComponent(evil)}`,
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => payload }),
+    });
+    assert.equal(boot.elements.get('officeReturnBtn').dataset.returnSource, 'fallback');
+    assert.equal(boot.elements.get('officeReturnBtn').href, `/campus-overview.html?zone=department%3Adept-1&member=${key}`);
+    assert.ok(!boot.elements.get('officeReturnBtn').href.includes('evil'));
+    assert.ok(!boot.elements.get('officeReturnBtn').href.includes('token'));
+  }
+  const direct = await bootOffice({
+    key,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => payload }),
+  });
+  assert.equal(direct.elements.get('officeReturnBtn').dataset.returnSource, 'fallback');
+  assert.equal(direct.elements.get('officeReturnBtn').href, `/campus-overview.html?zone=department%3Adept-1&member=${key}`);
+  assert.equal(direct.elements.get('officeFailureReturn').href, `/campus-overview.html?zone=department%3Adept-1&member=${key}`);
+
+  const bad = await bootOffice({
+    search: `?officeKey=bad&return=${encodeURIComponent('https://evil.example/steal')}`,
+  });
+  assert.equal(bad.window.__MUSE_OFFICE_FAILED__, true);
+  assert.equal(bad.elements.get('officeFailureReturn').href, '/campus-overview.html');
+  assert.ok(!bad.elements.get('officeFailureReturn').href.includes('evil'));
+  assert.match(bad.elements.get('officeFailureText').textContent, /officeKey/);
+});
+
+test('desktop cloud chat uses owner account-binding + IPC for the exact member and keeps identity boundaries', async () => {
+  const key = `muse_${'4'.repeat(24)}`;
+  const uuid = '123e4567-e89b-12d3-a456-426614174000';
+  const token = 'a'.repeat(64);
+  const payload = makeOfficePayload(key, { displayName: '桌面成员（合成）', accountLinked: true });
+  const bindingCalls = [];
+  const opened = [];
+  const desktop = {
+    isDesktop: true,
+    operatorToken: async () => token,
+    openCloudChat: async (arg) => {
+      opened.push(arg);
+      return { ok: true, alias: '成员账号' };
+    },
+  };
+  const boot = await bootOffice({
+    key,
+    desktop,
+    fetchImpl: async (url, options) => {
+      if (url === `/api/campus/org/offices/${key}`) {
+        return { ok: true, status: 200, json: async () => payload };
+      }
+      if (url === `/api/campus/org/offices/${key}/account-binding`) {
+        bindingCalls.push({ auth: options?.headers?.Authorization });
+        return { ok: true, status: 200, json: async () => ({ officeKey: key, providerId: 'muse', accountUuid: uuid }) };
+      }
+      return { ok: false, status: 404, json: async () => ({ error: 'not_found' }) };
+    },
+  });
+  boot.elements.get('chatEntryBtn').click();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  let chatHtml = boot.elements.get('chatContent').innerHTML;
+  assert.match(chatHtml, /data-office-chat-handoff="desktop"/);
+  assert.match(chatHtml, /data-office-cloud-chat/);
+  assert.ok(chatHtml.includes('打开云端 Muse 对话页'));
+  assert.ok(!chatHtml.includes('「消息」'));
+  const button = { dataset: { officeCloudChat: '' } };
+  boot.elements.get('sheetBody')._fire('click', {
+    target: { closest: (selector) => (selector === 'button' ? button : null) },
+  });
+  const deadline = Date.now() + 1000;
+  while (Date.now() < deadline && opened.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(bindingCalls.length, 1);
+  assert.equal(bindingCalls[0].auth, 'Bearer ' + token);
+  assert.deepEqual(opened, [{ providerId: 'muse', accountUuid: uuid }]);
+  chatHtml = boot.elements.get('chatContent').innerHTML;
+  assert.ok(chatHtml.includes('已打开该成员的云端 Muse 对话页'));
+  assert.ok(chatHtml.includes('成员账号'));
+  assert.ok(!chatHtml.includes(uuid), 'account UUID must not be rendered in the page');
+  assert.ok(!boot.calls.some((call) => call.url.includes('/api/campus/overview')));
+  assert.ok(!boot.calls.some((call) => call.url.includes('/chat/requests')), 'cloud chat must not submit page text');
+
+  // 403 keeps the identity boundary: no IPC call, explicit owner-only feedback.
+  const opened403 = [];
+  const boot403 = await bootOffice({
+    key,
+    desktop: { isDesktop: true, operatorToken: async () => token, openCloudChat: async (arg) => { opened403.push(arg); return { ok: true }; } },
+    fetchImpl: async (url) => {
+      if (url === `/api/campus/org/offices/${key}`) return { ok: true, status: 200, json: async () => payload };
+      if (url === `/api/campus/org/offices/${key}/account-binding`) {
+        return { ok: false, status: 403, json: async () => ({ error: 'forbidden', message: 'only the campus owner may read the account binding' }) };
+      }
+      return { ok: false, status: 404, json: async () => ({ error: 'not_found' }) };
+    },
+  });
+  boot403.elements.get('chatEntryBtn').click();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  boot403.elements.get('sheetBody')._fire('click', { target: { closest: (selector) => (selector === 'button' ? button : null) } });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(opened403.length, 0);
+  assert.match(boot403.elements.get('chatContent').innerHTML, /owner|所有者/);
+  assert.match(boot403.elements.get('chatContent').innerHTML, /403|无法打开云端 Muse 对话页/);
+
+  // Unbound member: explicit feedback, no account-binding fetch, no IPC button.
+  const unlinkedPayload = makeOfficePayload(key, { accountLinked: false });
+  let unlinkedBindingFetches = 0;
+  const bootUnlinked = await bootOffice({
+    key,
+    desktop,
+    fetchImpl: async (url) => {
+      if (url === `/api/campus/org/offices/${key}`) return { ok: true, status: 200, json: async () => unlinkedPayload };
+      if (url === `/api/campus/org/offices/${key}/account-binding`) {
+        unlinkedBindingFetches += 1;
+        return { ok: true, status: 200, json: async () => ({ officeKey: key, providerId: 'muse', accountUuid: uuid }) };
+      }
+      return { ok: false, status: 404, json: async () => ({ error: 'not_found' }) };
+    },
+  });
+  bootUnlinked.elements.get('chatEntryBtn').click();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  const unlinkedHtml = bootUnlinked.elements.get('chatContent').innerHTML;
+  assert.ok(unlinkedHtml.includes('尚未登记组织账号'));
+  assert.ok(!unlinkedHtml.includes('data-office-cloud-chat'));
+  assert.equal(unlinkedBindingFetches, 0);
 });

@@ -8,9 +8,43 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import {
+  defaultAccountSettings,
+  normalizeStoredBrowser,
+  normalizeStoredNetwork,
+  tryNormalizeTimezone,
+} from './account-environment.mjs';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALIAS_MAX = 60;
+
+function cloneAccount(account) {
+  return {
+    ...account,
+    network: account.network
+      ? { ...account.network, node: account.network.node ? { ...account.network.node } : null }
+      : { mode: 'default', node: null },
+    browser: account.browser
+      ? { ...account.browser, screen: { ...(account.browser.screen || {}) } }
+      : undefined,
+  };
+}
+
+function buildAccountRecord(raw) {
+  const id = normalizeAccountId(raw?.id);
+  if (!id) return null;
+  const alias = normalizeAlias(raw?.alias, `Muse 账号 1`);
+  const createdAt = Number.isFinite(raw?.createdAt) ? raw.createdAt : Date.now();
+  const providerId = 'muse';
+  const timezone = tryNormalizeTimezone(raw?.timezone) ?? tryNormalizeTimezone(raw?.timeZone) ?? null;
+  const defaults = defaultAccountSettings(id, providerId);
+  const network = normalizeStoredNetwork(raw?.network ?? defaults.network);
+  const browser = normalizeStoredBrowser(raw?.browser ?? defaults.browser, { accountId: id, providerId, timezone });
+  const settingsRevision = Number.isFinite(raw?.settingsRevision)
+    ? Math.max(0, Math.floor(raw.settingsRevision))
+    : 0;
+  return { id, providerId, alias, createdAt, network, timezone, browser, settingsRevision };
+}
 
 export function normalizeAccountId(raw) {
   const value = String(raw ?? '').trim().toLowerCase();
@@ -40,12 +74,12 @@ export class AccountStore {
         if (!id || seen.has(id)) continue;
         if ((item?.providerId ?? 'muse') !== 'muse') continue;
         seen.add(id);
-        accounts.push({
+        const record = buildAccountRecord({
+          ...item,
           id,
-          providerId: 'muse',
           alias: normalizeAlias(item?.alias, `Muse 账号 ${accounts.length + 1}`),
-          createdAt: Number.isFinite(item?.createdAt) ? item.createdAt : Date.now(),
         });
+        if (record) accounts.push(record);
       }
       return { version: 1, accounts };
     } catch {
@@ -61,26 +95,36 @@ export class AccountStore {
   }
 
   list() {
-    return this.data.accounts.map((account) => ({ ...account }));
+    return this.data.accounts.map(cloneAccount);
   }
 
   find(id) {
     const key = normalizeAccountId(id);
     if (!key) return null;
     const found = this.data.accounts.find((account) => account.id === key);
-    return found ? { ...found } : null;
+    return found ? cloneAccount(found) : null;
   }
 
-  add(alias) {
+  add(alias, fields = {}, options = {}) {
+    const requestedId = options?.id === undefined ? randomUUID() : normalizeAccountId(options.id);
+    if (!requestedId) throw new Error('account id is invalid');
+    if (this.data.accounts.some((item) => item.id === requestedId)) throw new Error('account id already exists');
+    const providerId = 'muse';
+    const defaults = defaultAccountSettings(requestedId, providerId);
+    const timezone = tryNormalizeTimezone(fields?.timezone) ?? null;
     const account = {
-      id: randomUUID(),
-      providerId: 'muse',
+      id: requestedId,
+      providerId,
       alias: normalizeAlias(alias, `Muse 账号 ${this.data.accounts.length + 1}`),
       createdAt: Date.now(),
+      network: normalizeStoredNetwork(fields?.network ?? defaults.network),
+      timezone,
+      browser: normalizeStoredBrowser(fields?.browser ?? defaults.browser, { accountId: requestedId, providerId, timezone }),
+      settingsRevision: 0,
     };
     this.data.accounts.push(account);
     this.save();
-    return { ...account };
+    return cloneAccount(account);
   }
 
   rename(id, alias) {
@@ -91,7 +135,25 @@ export class AccountStore {
     if (!clean) throw new Error('alias is required');
     account.alias = clean;
     this.save();
-    return { ...account };
+    return cloneAccount(account);
+  }
+
+  updateSettings(id, fields = {}) {
+    const key = normalizeAccountId(id);
+    const account = key ? this.data.accounts.find((item) => item.id === key) : null;
+    if (!account) throw new Error('account not found');
+    const timezone = fields?.timezone === undefined
+      ? account.timezone
+      : tryNormalizeTimezone(fields.timezone);
+    account.network = normalizeStoredNetwork(fields?.network === undefined ? account.network : fields.network);
+    account.timezone = timezone;
+    account.browser = normalizeStoredBrowser(
+      fields?.browser === undefined ? account.browser : fields.browser,
+      { accountId: account.id, providerId: 'muse', timezone },
+    );
+    account.settingsRevision = (Number.isFinite(account.settingsRevision) ? account.settingsRevision : 0) + 1;
+    this.save();
+    return cloneAccount(account);
   }
 
   remove(id) {

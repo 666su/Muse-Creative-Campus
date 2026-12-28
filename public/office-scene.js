@@ -130,6 +130,89 @@ function shadowTexture() {
   return new CanvasTexture(canvas);
 }
 
+function signCanvasTexture(spec = {}) {
+  const canvas = document.createElement('canvas');
+  const W = 1024;
+  const planeAspect = spec.width > 0 && spec.height > 0 ? spec.width / spec.height : 4;
+  const H = Math.max(128, Math.min(384, Math.round(W / planeAspect)));
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext && canvas.getContext('2d');
+  if (!ctx) return null;
+  const tones = {
+    public: ['#f0b354', '#3a2b16'],
+    brand: ['#5bcdb0', '#12332f'],
+    direct: ['#8fb8e0', '#182b3d'],
+    manager: ['#e7b05c', '#33261a'],
+  };
+  const [accent, accentInk] = tones[spec.tone] || tones.brand;
+  const gradient = ctx.createLinearGradient(0, 0, W, H);
+  gradient.addColorStop(0, '#10232f');
+  gradient.addColorStop(1, '#0b171f');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(220, 244, 248, 0.22)';
+  ctx.lineWidth = Math.max(4, H * 0.022);
+  ctx.strokeRect(3, 3, W - 6, H - 6);
+  const kicker = String(spec.kicker || '').trim();
+  const kickerWidth = kicker ? Math.min(H * 0.86, 210) : 0;
+  if (kicker) {
+    const pad = Math.max(10, H * 0.08);
+    ctx.fillStyle = accent;
+    ctx.fillRect(pad, pad, kickerWidth, H - pad * 2);
+    ctx.fillStyle = accentInk;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let kSize = Math.min(H * 0.56, 104);
+    ctx.font = `700 ${kSize}px "Microsoft YaHei", "PingFang SC", Arial, sans-serif`;
+    while (kSize > 28 && ctx.measureText(kicker).width > kickerWidth - pad * 3) {
+      kSize -= 4;
+      ctx.font = `700 ${kSize}px "Microsoft YaHei", "PingFang SC", Arial, sans-serif`;
+    }
+    ctx.fillText(kicker, pad + kickerWidth / 2, H * 0.5 + kSize * 0.04);
+  }
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const textX = kicker ? kickerWidth + Math.max(22, H * 0.12) : Math.max(24, H * 0.1);
+  const maxWidth = W - textX - 30;
+  {
+    let title = String(spec.title || '');
+    let size = H * 0.36;
+    const setFont = () => {
+      ctx.font = `700 ${size}px "Microsoft YaHei", "PingFang SC", Arial, sans-serif`;
+    };
+    setFont();
+    while (size > 18 && ctx.measureText(title).width > maxWidth) {
+      size -= 3;
+      setFont();
+    }
+    while (title.length > 2 && ctx.measureText(title).width > maxWidth) title = title.slice(0, -2) + '…';
+    ctx.fillStyle = '#f1fbfd';
+    ctx.fillText(title, textX, H * 0.52);
+  }
+  {
+    let subtitle = String(spec.subtitle || '');
+    if (subtitle) {
+      let size = H * 0.17;
+      const setFont = () => {
+        ctx.font = `500 ${size}px "Microsoft YaHei", "PingFang SC", Arial, sans-serif`;
+      };
+      setFont();
+      while (size > 13 && ctx.measureText(subtitle).width > maxWidth) {
+        size -= 2;
+        setFont();
+      }
+      while (subtitle.length > 2 && ctx.measureText(subtitle).width > maxWidth) subtitle = subtitle.slice(0, -2) + '…';
+      ctx.fillStyle = '#b9d6e0';
+      ctx.fillText(subtitle, textX, H * 0.84);
+    }
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 export function createOfficeScene(canvas, invalidate) {
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
   renderer.outputColorSpace = SRGBColorSpace;
@@ -205,6 +288,46 @@ export function createOfficeScene(canvas, invalidate) {
   let markerPoolCount = 0;
   let markerStateSignature = '';
   let instancedMeshes = [];
+  let signSurfaces = [];
+  let floorSlabMaterials = [];
+
+  function clearSignSurfaces() {
+    for (const item of signSurfaces) {
+      try { item.material?.dispose?.(); } catch { /* ignore */ }
+      try { item.texture?.dispose?.(); } catch { /* ignore */ }
+    }
+    signSurfaces = [];
+  }
+
+  function clearFloorSlabs() {
+    for (const item of floorSlabMaterials) {
+      try { item.material?.dispose?.(); } catch { /* ignore */ }
+      try { item.map?.dispose?.(); } catch { /* ignore */ }
+    }
+    floorSlabMaterials = [];
+  }
+
+  function addSignBoard(sign, tone = 'brand') {
+    if (!sign || !sign.title) return;
+    const texture = signCanvasTexture({ ...sign, tone });
+    if (!texture) return;
+    const material = new MeshBasicMaterial({ map: texture, side: DoubleSide });
+    const frameDepth = .12;
+    mesh(staticWorld, box, frameDark, sign.x, sign.y, sign.z, sign.width + .26, sign.height + .18, frameDepth);
+    // Text is readable from BOTH sides: front plane faces +Z, back plane is
+    // rotated 180 degrees so a camera on either side sees a proper sign face
+    // instead of the dark frame back.
+    const front = new Mesh(plane, material);
+    front.position.set(sign.x, sign.y, sign.z + frameDepth / 2 + .008);
+    front.scale.set(sign.width, sign.height, 1);
+    staticWorld.add(front);
+    const back = new Mesh(plane, material);
+    back.position.set(sign.x, sign.y, sign.z - frameDepth / 2 - .008);
+    back.scale.set(sign.width, sign.height, 1);
+    back.rotation.y = Math.PI;
+    staticWorld.add(back);
+    signSurfaces.push({ material, texture });
+  }
 
   function mesh(parent, geometry, surface, x, y, z, w, h, d) {
     const item = new Mesh(geometry, surface);
@@ -387,6 +510,11 @@ export function createOfficeScene(canvas, invalidate) {
     mesh(staticWorld, box, wood, -5.1, .46, -1.25, 2.4, .76, .62);
     mesh(staticWorld, box, frameDark, -5.1, .88, -1.25, 2.46, .06, .68);
     addPlant(-3.75, -1.25, .92);
+    // Public-floor wayfinding: shared meeting room + shared account-station entrance.
+    addSignBoard({ kicker: '1F', title: '共享会议区', subtitle: 'shared-a / shared-b', x: 0, y: 3.36, z: -9.55, width: 7.4, height: 1.15 }, 'public');
+    mesh(staticWorld, box, frameDark, 4.55, .45, -8.62, 2.7, .9, .5);
+    mesh(staticWorld, box, woodLight, 4.55, .92, -8.62, 2.8, .07, .58);
+    addSignBoard({ kicker: '1F', title: '共享账号站', subtitle: '公共账号入口', x: 4.55, y: 1.66, z: -8.56, width: 2.9, height: .98 }, 'public');
     // Runner between the lobby and the department rooms.
     mesh(staticWorld, box, carpetMaterials[0], 0, .032, 1.65, 2.35, .03, 2.55);
     addPlant(-8.2, .9, .95);
@@ -408,17 +536,52 @@ export function createOfficeScene(canvas, invalidate) {
     mesh(staticWorld, box, wallWarm, room.x, .55, back, room.width, 1.1, .16);
     mesh(staticWorld, box, wood, room.x, 1.14, back + .07, room.width, .08, .12);
     mesh(staticWorld, box, frameDark, room.x, 2.45, back, room.width, .22, .18);
-    const signWidth = Math.min(18, room.width * .56);
-    mesh(staticWorld, box, frameDark, room.x, 2.0, back + .1, signWidth, 1.05, .12);
-    mesh(staticWorld, box, talentGlow, room.x, 2.0, back + .18, signWidth - 1, .86, .04);
-    for (const dx of [-.3, 0, .3]) {
-      mesh(staticWorld, box, frameDark, room.x + dx * (signWidth - 1), 2.0, back + .23, .05, .9, .04);
-    }
+    addSignBoard(room.sign || {
+      kicker: '1F', title: '人才市场', subtitle: `${room.count} 位待聘（非在岗）`,
+      x: room.x, y: 3.35, z: back + .36, width: Math.min(18, room.width * .56), height: 1.35,
+    }, 'public');
     const doorWidth = Math.min(14, room.width * .35);
     mesh(staticWorld, box, wood, room.x, .09, front - .35, doorWidth, .1, .28);
     mesh(staticWorld, box, talentGlow, room.x, .155, front - .35, doorWidth * .82, .025, .08);
     addPlant(room.x - halfWidth + .9, front - .8, 1.05);
     addPlant(room.x + halfWidth - .9, front - .8, 1.05);
+  }
+
+  function buildManagerRoom(room) {
+    const halfWidth = room.width / 2, halfDepth = room.depth / 2;
+    const back = room.z - halfDepth, front = room.z + halfDepth;
+    addShadow(room.x, room.z, room.width * .86, room.depth * .82);
+    mesh(staticWorld, box, carpetMaterials[2], room.x, .028, room.z, room.width - .36, .04, room.depth - .36);
+    mesh(staticWorld, box, frameDark, room.x, .045, room.z, room.width - .28, .022, room.depth - .28);
+    mesh(staticWorld, box, carpetMaterials[2], room.x, .056, room.z, room.width - .42, .024, room.depth - .42);
+    // Solid warm back wall with wood panelling distinguishes the manager room.
+    mesh(staticWorld, box, wallWarm, room.x, .55, back, room.width, 1.1, .16);
+    mesh(staticWorld, box, wood, room.x, 1.14, back + .07, room.width, .08, .12);
+    mesh(staticWorld, box, wallWarm, room.x, 1.94, back, room.width, 1.5, .12);
+    mesh(staticWorld, box, frameDark, room.x, 2.72, back + .02, room.width, .08, .13);
+    for (const side of [-1, 1]) {
+      mesh(staticWorld, box, wallWarm, room.x + side * halfWidth, .58, room.z, .14, 1.16, room.depth);
+      mesh(staticWorld, box, wood, room.x + side * halfWidth, 1.18, room.z, .22, .08, room.depth);
+      mesh(staticWorld, box, frameDark, room.x + side * halfWidth, .05, room.z, .2, .1, room.depth);
+      mesh(staticWorld, box, wood, room.x + side * (halfWidth - .82), 1.42, back + .16, .36, 2.2, .12);
+    }
+    // Front portal door frames the separate personal-office destination.
+    const doorWidth = Math.min(2.8, room.width * .44);
+    mesh(staticWorld, box, frameDark, room.x, 1.25, front - .12, doorWidth + .32, 2.5, .2);
+    mesh(staticWorld, box, wood, room.x, 1.22, front - .01, doorWidth, 2.24, .16);
+    mesh(staticWorld, box, warmGlow, room.x, 1.34, front + .09, doorWidth * .55, .08, .05);
+    mesh(staticWorld, box, wood, room.x, .78, room.z - .35, Math.min(4.1, room.width - 2.1), .13, 1.6);
+    mesh(staticWorld, box, woodLight, room.x, .86, room.z - .35, Math.min(4.18, room.width - 2.02), .035, 1.68);
+    mesh(staticWorld, box, frameDark, room.x - 1.1, .39, room.z - .35, .26, .78, 1.1);
+    mesh(staticWorld, box, frameDark, room.x + 1.1, .39, room.z - .35, .26, .78, 1.1);
+    addChair(room.x, room.z + .95, Math.PI);
+    addLamp(room.x - halfWidth + .72, room.z - halfDepth + .82);
+    addPlant(room.x + halfWidth - .72, room.z - halfDepth + .82, 1.05);
+    addSignBoard(room.sign || {
+      kicker: room.floorCode || '', title: room.name,
+      subtitle: room.managerRoom?.vacant ? (room.managerRoom.note || '未指定') : (room.managerRoom?.displayName || ''),
+      x: room.x, y: 3.22, z: back + .36, width: Math.min(room.width * .84, 6.8), height: .98,
+    }, 'manager');
   }
 
   function buildRoom(room, index) {
@@ -464,6 +627,10 @@ export function createOfficeScene(canvas, invalidate) {
     if (!placeFurniture('bookcase', room.x - halfWidth + .52, back + 3.2, Math.PI / 2)) {
       mesh(staticWorld, box, wood, room.x - halfWidth + .52, .68, back + 3.2, .7, 1.35, 1.25);
     }
+    addSignBoard(room.sign || {
+      kicker: room.floorCode || '', title: room.name, subtitle: '',
+      x: room.x, y: 3.12, z: back + .36, width: Math.min(room.width * .58, 5.2), height: .7,
+    }, room.kind === 'direct' ? 'direct' : 'brand');
     addShadow(room.x, room.z, room.width * .86, room.depth * .82);
   }
 
@@ -512,12 +679,18 @@ export function createOfficeScene(canvas, invalidate) {
   function build(layout, avatarIds, overview) {
     const includeLobby = layout.includeLobby !== false;
     const key = JSON.stringify([includeLobby, overview,
-      layout.rooms.map(room => [room.id, room.kind || 'office', room.carpetIndex ?? null, room.x, room.z, room.width, room.depth]),
+      (layout.floors || []).map(floor => [floor.id, floor.kind, floor.code, floor.name, floor.x, floor.z, floor.width, floor.depth,
+        floor.sign?.title, floor.sign?.subtitle, floor.managerRoom?.displayName, floor.managerRoom?.vacant,
+        (floor.managerRoom?.links || []).map(link => link.officeKey).join(',')]),
+      layout.rooms.map(room => [room.id, room.kind || 'office', room.roomType || '', room.carpetIndex ?? null, room.x, room.z, room.width, room.depth,
+        room.sign?.title, room.sign?.subtitle]),
       layout.people.map(person => [person.id, person.x, person.z, person.avatarX ?? null, person.avatarZ ?? null,
         person.roomId, isTalentPerson(person), person.status]),
       [...avatarIds].sort(), furnitureVersion]);
     if (key === floorPlan) return;
     floorPlan = key;
+    clearSignSurfaces();
+    clearFloorSlabs();
     markerPillars = null;
     markerHeads = null;
     markerIndex = new Map();
@@ -528,30 +701,60 @@ export function createOfficeScene(canvas, invalidate) {
     staticWorld.clear();
 
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const room of layout.rooms) {
-      minX = Math.min(minX, room.x - room.width / 2); maxX = Math.max(maxX, room.x + room.width / 2);
-      minZ = Math.min(minZ, room.z - room.depth / 2); maxZ = Math.max(maxZ, room.z + room.depth / 2);
-    }
-    if (includeLobby || !layout.rooms.length) {
-      minX = Math.min(minX, -LOBBY.width / 2); maxX = Math.max(maxX, LOBBY.width / 2);
-      minZ = Math.min(minZ, LOBBY.z - LOBBY.depth / 2); maxZ = Math.max(maxZ, LOBBY.z + LOBBY.depth / 2);
+    if (Array.isArray(layout.floors) && layout.floors.length) {
+      for (const floor of layout.floors) {
+        minX = Math.min(minX, floor.x - floor.width / 2); maxX = Math.max(maxX, floor.x + floor.width / 2);
+        minZ = Math.min(minZ, floor.z - floor.depth / 2); maxZ = Math.max(maxZ, floor.z + floor.depth / 2);
+      }
+    } else {
+      for (const room of layout.rooms) {
+        minX = Math.min(minX, room.x - room.width / 2); maxX = Math.max(maxX, room.x + room.width / 2);
+        minZ = Math.min(minZ, room.z - room.depth / 2); maxZ = Math.max(maxZ, room.z + room.depth / 2);
+      }
+      if (includeLobby || !layout.rooms.length) {
+        minX = Math.min(minX, -LOBBY.width / 2); maxX = Math.max(maxX, LOBBY.width / 2);
+        minZ = Math.min(minZ, LOBBY.z - LOBBY.depth / 2); maxZ = Math.max(maxZ, LOBBY.z + LOBBY.depth / 2);
+      }
     }
     const spanX = maxX - minX + 2.6, spanZ = maxZ - minZ + 2.6;
     const cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
     floorMap.repeat.set(Math.max(1, spanX / 5.5), Math.max(1, spanZ / 5.5));
-    mesh(staticWorld, box, base, cx, -.30, cz, spanX + .5, .52, spanZ + .5);
-    mesh(staticWorld, box, floorWood, cx, -.06, cz, spanX, .12, spanZ);
-    // Thin timber edging finishes the slab instead of an exposed grey platform.
-    mesh(staticWorld, box, wood, cx, -.015, minZ - 1.15, spanX + .36, .10, .22);
-    mesh(staticWorld, box, wood, cx, -.015, maxZ + 1.15, spanX + .36, .10, .22);
-    mesh(staticWorld, box, wood, minX - 1.15, -.015, cz, .22, .10, spanZ + .36);
-    mesh(staticWorld, box, wood, maxX + 1.15, -.015, cz, .22, .10, spanZ + .36);
+    if (Array.isArray(layout.floors) && layout.floors.length) {
+      for (const floor of layout.floors) {
+        const slabMap = floorMap.clone();
+        slabMap.needsUpdate = true;
+        slabMap.repeat.set(Math.max(1, floor.width / 5.5), Math.max(1, floor.depth / 5.5));
+        const slabMaterial = floorWood.clone();
+        slabMaterial.map = slabMap;
+        floorSlabMaterials.push({ material: slabMaterial, map: slabMap });
+        mesh(staticWorld, box, base, floor.x, -.30, floor.z, floor.width + .5, .52, floor.depth + .5);
+        mesh(staticWorld, box, slabMaterial, floor.x, -.06, floor.z, floor.width, .12, floor.depth);
+        mesh(staticWorld, box, wood, floor.x, -.015, floor.z - floor.depth / 2 - .11, floor.width + .36, .10, .22);
+        mesh(staticWorld, box, wood, floor.x, -.015, floor.z + floor.depth / 2 + .11, floor.width + .36, .10, .22);
+        mesh(staticWorld, box, wood, floor.x - floor.width / 2 - .11, -.015, floor.z, .22, .10, floor.depth + .36);
+        mesh(staticWorld, box, wood, floor.x + floor.width / 2 + .11, -.015, floor.z, .22, .10, floor.depth + .36);
+      }
+    } else {
+      mesh(staticWorld, box, base, cx, -.30, cz, spanX + .5, .52, spanZ + .5);
+      mesh(staticWorld, box, floorWood, cx, -.06, cz, spanX, .12, spanZ);
+      // Thin timber edging finishes the slab instead of an exposed grey platform.
+      mesh(staticWorld, box, wood, cx, -.015, minZ - 1.15, spanX + .36, .10, .22);
+      mesh(staticWorld, box, wood, cx, -.015, maxZ + 1.15, spanX + .36, .10, .22);
+      mesh(staticWorld, box, wood, minX - 1.15, -.015, cz, .22, .10, spanZ + .36);
+      mesh(staticWorld, box, wood, maxX + 1.15, -.015, cz, .22, .10, spanZ + .36);
+    }
 
     if (includeLobby || !layout.rooms.length) buildLobby();
     layout.rooms.forEach((room, index) => {
-      if (room.kind === 'talent') buildTalentHall(room);
+      if (room.kind === 'manager') buildManagerRoom(room);
+      else if (room.kind === 'talent') buildTalentHall(room);
       else buildRoom(room, index);
     });
+    if (Array.isArray(layout.floors) && layout.floors.length) {
+      for (const floor of layout.floors) {
+        addSignBoard(floor.sign, floor.kind === 'public' ? 'public' : floor.kind === 'direct' ? 'direct' : 'brand');
+      }
+    }
     if (layout.rooms.length > 1 && layout.autoFill !== false) {
       const columns = Math.max(1, Math.ceil(Math.sqrt(layout.rooms.length)));
       const rows = Math.ceil(layout.rooms.length / columns);
@@ -808,6 +1011,8 @@ export function createOfficeScene(canvas, invalidate) {
     },
     dispose() {
       disposed = true;
+      clearSignSurfaces();
+      clearFloorSlabs();
       for (const [id, actor] of people) removeActor(id, actor);
       for (const model of prototypes.values()) void model.then(avatar => avatar.dispose(), () => {});
       for (const prototype of furniture.values()) {

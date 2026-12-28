@@ -4,6 +4,70 @@
   display: none !important;
 }
 
+.office-return-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  border-radius: 18px;
+  color: #4a3528;
+  font-size: 12.5px;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.office-return-btn:hover {
+  transform: translateY(-1px);
+}
+
+.office-return-btn svg {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.view-tools .view-tool-link {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  color: #5a4b3f;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.view-tools .view-tool-link:hover {
+  background: rgba(74, 55, 40, 0.08);
+  color: var(--ink);
+}
+
+.view-tools .view-tool-link svg {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.view-tools .office-job-link .chat-label-short {
+  display: none;
+}
+
 .office-doorplate {
   position: fixed;
   z-index: 29;
@@ -113,10 +177,40 @@
 }
 
 @media (max-width: 720px) {
+  .status-cluster .office-return-btn {
+    padding: 0 10px;
+    height: 34px;
+    border-radius: 12px;
+    font-size: 11.5px;
+  }
+  .status-cluster .office-return-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+  .status-cluster .info-card {
+    display: none;
+  }
+  .view-tools .view-tool-link {
+    width: auto;
+    padding: 0 8px;
+    gap: 4px;
+    border-radius: 10px;
+  }
+  .view-tools .office-job-link > span:not(.chat-label-short) {
+    display: none;
+  }
+  .view-tools .office-job-link .chat-label-short {
+    display: inline;
+    font-size: 10.5px;
+  }
+  .view-tools .office-job-link svg {
+    width: 16px;
+    height: 16px;
+  }
   .office-doorplate {
     top: 66px;
     left: 10px;
-    max-width: min(210px, calc(100vw - 154px));
+    max-width: min(210px, calc(100vw - 212px));
     padding: 8px 11px 9px 12px;
     border-radius: 14px;
   }

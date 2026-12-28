@@ -9,6 +9,12 @@
 // from those scoped directory pages, and the only derived fields are placement
 // metadata needed to lay out the 3D campus.
 
+import { normalizeCampusPanel, normalizeCampusZoneKey, officeStudioHref } from './src/office-identity.js';
+import { buildCampusLayout } from './campus-floor-layout.js';
+import { PUBLIC_ZONE, floorForZone } from './campus-floors.js';
+
+export { officeStudioHref, buildCampusLayout, PUBLIC_ZONE, floorForZone };
+
 export const DIRECTORY_PAGE_LIMIT = 50;
 export const MAX_DIRECTORY_PAGES = 200;
 export const ALL_ZONE = 'all';
@@ -84,12 +90,9 @@ const LOBBY_BOUNDS = { x0: -9, x1: 9, z0: -10, z1: 0 };
 
 function normalizeZone(raw) {
   const value = String(raw ?? '').trim();
-  if (!value || value === ALL_ZONE) return { zone: ALL_ZONE, error: '' };
-  if (value === DIRECT_ZONE || value === TALENT_ZONE || value === MEETING_ZONE) return { zone: value, error: '' };
-  if (value.startsWith('company:') && value.length > 'company:'.length) return { zone: value, error: '' };
-  if (value.startsWith('department:') && value.length > 'department:'.length) return { zone: value, error: '' };
-  if (value.startsWith('dept:') && value.length > 'dept:'.length) return { zone: 'department:' + value.slice('dept:'.length), error: '' };
-  return { zone: ALL_ZONE, error: `未知分区：${value}` };
+  const normalized = normalizeCampusZoneKey(value);
+  if (!normalized) return { zone: ALL_ZONE, error: `未知分区：${value}` };
+  return { zone: normalized, error: '' };
 }
 
 export function parseCampusDeepLink(input) {
@@ -108,6 +111,14 @@ export function parseCampusDeepLink(input) {
     memberError = '成员链接格式无效';
     memberKey = null;
   }
+  const rawPanel = (params.get('panel') ?? '').trim();
+  const normalizedPanel = normalizeCampusPanel(rawPanel);
+  let panel = 'summary';
+  let panelError = '';
+  if (rawPanel) {
+    if (normalizedPanel) panel = normalizedPanel;
+    else panelError = '面板页签参数无效';
+  }
   return {
     zone: normalized.zone,
     rawZone: String(rawZone ?? '').trim(),
@@ -115,16 +126,38 @@ export function parseCampusDeepLink(input) {
     memberKey,
     rawMember,
     memberError,
+    panel,
+    rawPanel,
+    panelError,
   };
 }
 
-export function buildCampusDeepLink({ zone = ALL_ZONE, memberKey = null } = {}) {
+export function buildCampusDeepLink({ zone = ALL_ZONE, memberKey = null, panel = 'summary' } = {}) {
   const params = new URLSearchParams();
   const normalized = normalizeZone(zone).zone;
   if (normalized !== ALL_ZONE) params.set('zone', normalized);
   if (memberKey && OFFICE_KEY_RE.test(memberKey)) params.set('member', memberKey);
+  const normalizedPanel = normalizeCampusPanel(panel);
+  if (normalizedPanel && normalizedPanel !== 'summary') params.set('panel', normalizedPanel);
   const query = params.toString();
   return '/campus-overview.html' + (query ? '?' + query : '');
+}
+
+/**
+ * Filter the already-loaded organization directory by member name/display
+ * name. This is a derived view only: no second member store is created.
+ */
+export function findCampusMembers(directory, query, { limit = 20 } = {}) {
+  const members = Array.isArray(directory?.members) ? directory.members : [];
+  const needle = String(query ?? '').trim().toLowerCase();
+  const matched = members.filter(person => {
+    if (!person) return false;
+    const names = [person.displayName, person.name]
+      .filter(value => typeof value === 'string' && value.trim())
+      .map(value => value.toLowerCase());
+    return !needle || names.some(name => name.includes(needle));
+  });
+  return { total: matched.length, items: matched.slice(0, Math.max(1, limit)) };
 }
 
 export function pageMembersPath(scope, id, cursor, limit = DIRECTORY_PAGE_LIMIT) {
@@ -471,177 +504,6 @@ function boundsOfRooms(rooms, includeLobby = false) {
  * Lay out all loaded members in one campus: brand/department rooms, direct
  * departments, a distinct talent-market hall and the shared meeting lobby.
  */
-export function buildCampusLayout(directory) {
-  const departments = Array.isArray(directory?.departments) ? directory.departments : [];
-  const companies = Array.isArray(directory?.companies) ? directory.companies : [];
-  const employees = Array.isArray(directory?.employees) ? directory.employees : [];
-  const talentPool = Array.isArray(directory?.talentPool) ? directory.talentPool : [];
-
-  const staffByDepartment = new Map(departments.map(department => [department.id, []]));
-  for (const member of employees) {
-    const departmentId = member.placementDepartmentId ?? member.departmentId ?? member.effectiveDepartmentId;
-    if (staffByDepartment.has(departmentId)) staffByDepartment.get(departmentId).push(member);
-  }
-  const maxStaffRows = Math.max(1, ...Array.from(staffByDepartment.values(), staff => Math.ceil(staff.length / STAFF_PER_ROW)));
-  const departmentDepth = Math.max(ROOM_DEPTH, maxStaffRows * STAFF_ROW_STEP + 3.4);
-  const roomStepX = ROOM_WIDTH + ROOM_GAP;
-  const roomStepZ = departmentDepth + ROOM_GAP;
-  const rooms = [];
-  const people = [];
-  const roomById = new Map();
-
-  departments.forEach((department, index) => {
-    const row = Math.floor(index / ROOM_COLUMNS);
-    const column = index % ROOM_COLUMNS;
-    const room = {
-      id: department.id,
-      name: department.name,
-      kind: department.kind === 'direct' || !department.companyId ? 'direct' : 'brand',
-      companyId: department.companyId ?? null,
-      companyName: department.companyName,
-      carpetIndex: Number.isFinite(department.carpetIndex) ? department.carpetIndex : index % 6,
-      x: (column - (ROOM_COLUMNS - 1) / 2) * roomStepX,
-      z: 3 + row * roomStepZ + departmentDepth / 2,
-      width: ROOM_WIDTH,
-      depth: departmentDepth,
-    };
-    rooms.push(room);
-    roomById.set(room.id, room);
-    const staff = (staffByDepartment.get(department.id) || []).slice().sort(sortStaff);
-    staff.forEach((member, staffIndex) => {
-      const col = staffIndex % STAFF_PER_ROW;
-      const staffRow = Math.floor(staffIndex / STAFF_PER_ROW);
-      const x = room.x + (col - (STAFF_PER_ROW - 1) / 2) * STAFF_COL_STEP;
-      const z = room.z - room.depth / 2 + 2.55 + staffRow * STAFF_ROW_STEP;
-      people.push({
-        ...member,
-        id: member.memberId ?? member.id,
-        name: member.displayName ?? member.name,
-        roomId: room.id,
-        zoneKey: `department:${room.id}`,
-        kind: 'employee',
-        inTalentPool: false,
-        pool: false,
-        role: member.role ?? 'employee',
-        status: member.status ?? 'offline',
-        x,
-        z,
-        avatarX: x + .5,
-        avatarZ: z + .9,
-      });
-    });
-  });
-
-  const talentRow = Math.ceil(departments.length / ROOM_COLUMNS);
-  const talentWidth = ROOM_COLUMNS * ROOM_WIDTH + (ROOM_COLUMNS - 1) * ROOM_GAP;
-  const poolRows = Math.max(1, Math.ceil(talentPool.length / POOL_COLUMNS));
-  const talentDepth = Math.max(10.5, poolRows * POOL_ROW_STEP + 4.2);
-  const talentTop = 3 + talentRow * roomStepZ;
-  const talentRoom = {
-    id: TALENT_ZONE,
-    name: '人才市场',
-    kind: 'talent',
-    x: 0,
-    z: talentTop + talentDepth / 2,
-    width: talentWidth,
-    depth: talentDepth,
-    count: talentPool.length,
-  };
-  rooms.push(talentRoom);
-  roomById.set(talentRoom.id, talentRoom);
-  const poolStartZ = talentRoom.z - ((poolRows - 1) * POOL_ROW_STEP) / 2 + .35;
-  talentPool.forEach((member, index) => {
-    const col = index % POOL_COLUMNS;
-    const row = Math.floor(index / POOL_COLUMNS);
-    const x = talentRoom.x + (col - (POOL_COLUMNS - 1) / 2) * POOL_COL_STEP;
-    const z = poolStartZ + row * POOL_ROW_STEP;
-    people.push({
-      ...member,
-      id: member.memberId ?? member.id,
-      name: member.displayName ?? member.name,
-      roomId: TALENT_ZONE,
-      zoneKey: TALENT_ZONE,
-      kind: 'talent',
-      inTalentPool: true,
-      pool: true,
-      role: member.role ?? 'employee',
-      status: member.status ?? 'offline',
-      x,
-      z,
-      avatarX: x,
-      avatarZ: z,
-    });
-  });
-
-  const zones = new Map();
-  const allIds = people.map(person => person.id);
-  zones.set(ALL_ZONE, {
-    key: ALL_ZONE,
-    kind: 'all',
-    name: '全部员工总景',
-    roomIds: rooms.map(room => room.id),
-    memberIds: allIds,
-  });
-  for (const company of companies) {
-    const departmentIds = (company.departments || []).map(department => department.id);
-    zones.set(`company:${company.id}`, {
-      key: `company:${company.id}`,
-      kind: 'company',
-      name: company.name,
-      companyId: company.id,
-      roomIds: departmentIds,
-      memberIds: people.filter(person => person.companyZoneKey === `company:${company.id}`).map(person => person.id),
-    });
-  }
-  for (const department of departments) {
-    zones.set(`department:${department.id}`, {
-      key: `department:${department.id}`,
-      kind: 'department',
-      name: department.name,
-      companyName: department.companyName,
-      companyId: department.companyId ?? null,
-      roomIds: [department.id],
-      memberIds: people.filter(person => person.zoneKey === `department:${department.id}`).map(person => person.id),
-    });
-  }
-  const directDepartments = departments.filter(department => !department.companyId);
-  zones.set(DIRECT_ZONE, {
-    key: DIRECT_ZONE,
-    kind: 'direct',
-    name: '集团直属',
-    roomIds: directDepartments.map(department => department.id),
-    memberIds: people.filter(person => person.companyZoneKey === DIRECT_ZONE).map(person => person.id),
-  });
-  zones.set(TALENT_ZONE, {
-    key: TALENT_ZONE,
-    kind: 'talent',
-    name: '人才市场',
-    roomIds: [TALENT_ZONE],
-    memberIds: talentPool.map(person => person.memberId ?? person.id),
-  });
-  zones.set(MEETING_ZONE, {
-    key: MEETING_ZONE,
-    kind: 'meeting',
-    name: '共享会议区',
-    roomIds: [],
-    memberIds: [],
-  });
-
-  const bounds = boundsOfRooms(rooms, true);
-  const center = [(bounds.minX + bounds.maxX) / 2, 0, (bounds.minZ + bounds.maxZ) / 2];
-  return {
-    rooms,
-    roomById,
-    people,
-    zones,
-    includeLobby: true,
-    autoFill: false,
-    center,
-    bounds,
-    extent: Math.max(22, bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ),
-  };
-}
-
 export function resolveCampusZone(layout, zoneKey) {
   const normalized = normalizeZone(zoneKey);
   if (normalized.error) return null;
@@ -657,11 +519,14 @@ export function sceneLayoutForZone(layout, zoneKey) {
   const zone = resolveCampusZone(layout, zoneKey) || resolveCampusZone(layout, ALL_ZONE);
   if (!zone) return layout;
   if (zone.kind === 'all') return layout;
+  const floors = Array.isArray(layout.floors) ? layout.floors : [];
+  const publicFloor = floors.find(floor => floor.kind === 'public') || null;
   if (zone.kind === 'meeting') {
     return {
       ...layout,
       rooms: [],
       people: [],
+      floors: publicFloor ? [publicFloor] : [],
       includeLobby: true,
       autoFill: false,
     };
@@ -669,11 +534,14 @@ export function sceneLayoutForZone(layout, zoneKey) {
   const roomIds = new Set(zone.roomIds || []);
   const rooms = layout.rooms.filter(room => roomIds.has(room.id));
   const people = layout.people.filter(person => roomIds.has(person.roomId));
+  const floorIds = new Set(rooms.map(room => room.floorId).filter(Boolean));
+  const visibleFloors = floors.filter(floor => floorIds.has(floor.id));
   return {
     ...layout,
     rooms,
     people,
-    includeLobby: false,
+    floors: visibleFloors,
+    includeLobby: zone.kind === 'public',
     autoFill: false,
   };
 }
@@ -718,16 +586,33 @@ export function zoneCameraSpec(layout, zoneKey) {
     return {
       zone,
       rooms: layout.rooms,
+      floors: layout.floors || [],
       includeLobby: true,
-      yaw: .55,
-      pitch: .60,
+      target: layout.center || [0, 0, 0],
+      yaw: .42,
+      pitch: .70,
       margin: .9,
+    };
+  }
+  if (zone.kind === 'public') {
+    const floor = layout.floorById?.get?.(zone.floorId) || (layout.floors || []).find(item => item.kind === 'public');
+    const rooms = (zone.roomIds || []).map(id => layout.roomById.get(id)).filter(Boolean);
+    return {
+      zone,
+      rooms,
+      floors: floor ? [floor] : [],
+      includeLobby: true,
+      target: floor ? [floor.x, 0, floor.z] : [0, 0, 0],
+      yaw: .26,
+      pitch: .58,
+      margin: .86,
     };
   }
   if (zone.kind === 'meeting') {
     return {
       zone,
       rooms: [],
+      floors: [],
       includeLobby: true,
       target: [0, 0, -5.7],
       yaw: .22,
@@ -739,13 +624,15 @@ export function zoneCameraSpec(layout, zoneKey) {
   const bounds = boundsOfRooms(rooms, false);
   const target = [Number.isFinite(bounds.minX) ? (bounds.minX + bounds.maxX) / 2 : 0, 0,
     Number.isFinite(bounds.minZ) ? (bounds.minZ + bounds.maxZ) / 2 : 0];
+  const floor = floorForZone(layout, zone.key);
   return {
     zone,
     rooms: rooms.length ? rooms : layout.rooms,
+    floors: floor && (zone.kind === 'company' || zone.kind === 'direct') ? [floor] : [],
     includeLobby: false,
     target,
     yaw: zone.kind === 'talent' ? .22 : .36,
     pitch: zone.kind === 'talent' ? .66 : .56,
-    margin: .84,
+    margin: zone.kind === 'department' ? .84 : .82,
   };
 }

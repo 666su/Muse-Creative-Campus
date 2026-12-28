@@ -1,31 +1,75 @@
 // Muse Creative Campus — Electron (Chromium) desktop shell.
 //
-// Rebuilt from scratch as the new desktop app:
-//   - main window: 3D 园区 (campus overview served by the local campus host)
-//   - account manager window: add / open / rename / remove Muse accounts
-//   - every Muse account gets its own Chromium session partition
-//     (persist:muse-<accountUuid>) and its own cloud chat window (muse.ai)
-//   - clicking a member's "打开云端 Muse 对话页" in the campus page calls
-//     window.campusDesktop.openCloudChat() -> switches to that account window.
+// Main window: 3D 园区 served by the local campus host.
+// Account manager: add / edit / open / rename / remove Muse accounts.
+// Every Muse account keeps its own stable UUID, Chromium session partition
+// (persist:muse-<uuid>), proxy routing, timezone and browser environment.
 //
-// The old 叠号 features (通讯录/代理池/笔记本/特别感谢/更新/登录/团队分组/协议
-// 抓包/浏览器插件/本地 MCP 等) are intentionally NOT part of this shell.
+// Per-account fixed-node proxy credentials are encrypted through Electron
+// safeStorage (see proxy-secret-store.mjs); accounts.json only stores
+// non-secret protocol/host/port/hasAuth metadata. A fixed node is applied as
+// Chromium fixed_servers and never falls back to a direct connection.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createServer } from '../campus/backend/src/app.js';
 import { createCampusHost } from '../campus/host/server.mjs';
 import { seedDemoDatabase } from '../scripts/seed-campus-org-demo.mjs';
 import { AccountStore, normalizeAccountId } from './accounts-store.mjs';
+import { DESKTOP_ACCOUNT_STATION_URL } from './station-endpoint.mjs';
+import {
+  CLOUD_URL_DEFAULT,
+  LOCALE_OPTIONS,
+  PROXY_PROTOCOLS,
+  SCREEN_PRESETS,
+  TIMEZONE_PRESETS,
+  buildAccountErrorPage,
+  buildAcceptLanguages,
+  buildCloudEnvironment,
+  buildLoadErrorMessage,
+  buildSessionProxyConfig,
+  formatNodeAddress,
+  normalizeStoredNetwork,
+  parseProxyNodePaste,
+  resolveCloudUrl,
+  resolveEffectiveSettings,
+  sanitizeErrorText,
+  stripElectronUserAgent,
+} from './account-environment.mjs';
+import { ProxySecretStore } from './proxy-secret-store.mjs';
+import {
+  PROXY_TEST_MAX_BODY_BYTES,
+  PROXY_TEST_TIMEOUT_MS,
+  PROXY_TEST_USER_AGENT,
+  describeProxyTestFailure,
+  isAllowedProxyTestUrl,
+  parseIpEchoResponse,
+  proxyTestServiceLabel,
+  resolveProxyTestDraft,
+  resolveProxyTestEchoUrl,
+} from './proxy-test.mjs';
 
 const require = createRequire(import.meta.url);
 const electron = require('electron');
-const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } = electron;
+const { app, BrowserWindow, Menu, dialog, ipcMain, net, session, shell, safeStorage } = electron;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..');
-const CLOUD_URL = 'https://muse.ai/';
+const CLOUD_URL = resolveCloudUrl(process.env.MUSE_CAMPUS_CLOUD_URL || CLOUD_URL_DEFAULT);
+const PRELOAD_CLOUD = path.join(__dirname, 'preload-cloud.cjs');
+const PROXY_TEST_CONFIG = (() => {
+  try {
+    const url = resolveProxyTestEchoUrl(process.env.MUSE_CAMPUS_PROXY_TEST_ECHO_URL);
+    return { url, label: proxyTestServiceLabel(url), error: null };
+  } catch (error) {
+    return {
+      url: null,
+      label: '',
+      error: sanitizeErrorText(error?.message || 'IP 回显探测地址配置无效。'),
+    };
+  }
+})();
 
 // Tests / portable runs may point the app at an isolated data directory.
 if (process.env.MUSE_CAMPUS_DESKTOP_USERDATA) {
@@ -36,12 +80,20 @@ let mainWindow = null;
 let accountsWindow = null;
 let settingsWindow = null;
 const cloudWindows = new Map(); // accountId -> BrowserWindow
+const cloudWindowSignatures = new Map(); // accountId -> applied env signature
+const accountErrors = new Map(); // accountId -> last actionable load/setup error
+const proxyAuthBySession = new WeakMap(); // Session -> fixed-node credentials
+const sessionEnvBySession = new WeakMap(); // Session -> non-secret applied env
+const managedSessions = new WeakSet(); // sessions with webRequest UA/Accept-Language guard
+const openQueues = new Map(); // accountId -> promise chain (serializes opens)
 let accountsStore = null;
+let secretStore = null;
+let proxyLoginInstalled = false;
+let baseCloudUserAgent = '';
 let adminToken = '';
 let campusHostOrigin = '';
 let backendServer = null;
 let hostServer = null;
-const uaPatched = new Set();
 
 function openExternalUrl(url) {
   try {
@@ -97,6 +149,8 @@ function readOrCreateAdminToken(userData) {
 async function startCampusChain() {
   const userData = app.getPath('userData');
   accountsStore = new AccountStore(path.join(userData, 'accounts.json'));
+  secretStore = new ProxySecretStore(path.join(userData, 'account-proxy-secrets.json'), safeStorage);
+  baseCloudUserAgent = stripElectronUserAgent(session.defaultSession.getUserAgent());
   const dataRoot = path.join(userData, 'campus-data');
   fs.mkdirSync(dataRoot, { recursive: true });
   const officeDb = path.join(dataRoot, 'campus', 'office.sqlite3');
@@ -113,7 +167,7 @@ async function startCampusChain() {
     dataDir: dataRoot,
     officeDbPath: officeDb,
     officeSource: 'demo',
-    accountStationUrl: null,
+    accountStationUrl: DESKTOP_ACCOUNT_STATION_URL,
     stationCacheMs: 0,
     env: {},
     logRequests: false,
@@ -123,7 +177,7 @@ async function startCampusChain() {
     frontendDir: path.join(APP_ROOT, 'campus', 'frontend'),
     publicDir: path.join(APP_ROOT, 'public'),
     backendUrl: `http://127.0.0.1:${backendPort}`,
-    stationUrl: 'http://127.0.0.1:47820',
+    stationUrl: DESKTOP_ACCOUNT_STATION_URL,
   });
   const hostPort = await listenFirstFree(hostServer, 47962);
   campusHostOrigin = `http://127.0.0.1:${hostPort}`;
@@ -181,10 +235,10 @@ function openAccountsWindow() {
     return accountsWindow;
   }
   accountsWindow = new BrowserWindow({
-    width: 780,
-    height: 640,
-    minWidth: 620,
-    minHeight: 480,
+    width: 900,
+    height: 760,
+    minWidth: 680,
+    minHeight: 520,
     title: '账号管理 · Muse Creative Campus',
     backgroundColor: '#0f1720',
     autoHideMenuBar: true,
@@ -203,6 +257,12 @@ function openAccountsWindow() {
 function notifyAccountsChanged() {
   if (accountsWindow && !accountsWindow.isDestroyed()) {
     accountsWindow.webContents.send('accounts:changed');
+  }
+}
+
+function notifyAccountError(accountId, error) {
+  if (accountsWindow && !accountsWindow.isDestroyed()) {
+    accountsWindow.webContents.send('accounts:open-error', { accountId, error });
   }
 }
 
@@ -250,24 +310,424 @@ function accountPartition(accountId) {
   return `persist:muse-${accountId}`;
 }
 
-function openAccountWindow(account) {
+// ---- per-account environment ----------------------------------------------
+
+function decorateAccount(account) {
+  const env = buildCloudEnvironment(account, baseCloudUserAgent, CLOUD_URL);
+  return {
+    ...account,
+    nodeLabel: formatNodeAddress(account.network?.node),
+    environment: {
+      locale: env.locale,
+      timezone: env.timezone,
+      screen: env.screen,
+      hardwareConcurrency: env.hardwareConcurrency,
+      deviceMemory: env.deviceMemory,
+      userAgent: env.userAgent,
+    },
+    lastError: accountErrors.get(account.id) || null,
+  };
+}
+
+function environmentPreloadArg(env) {
+  const payload = {
+    timezone: env.timezone,
+    locale: env.locale,
+    userAgent: env.userAgent,
+    screen: env.screen,
+    hardwareConcurrency: env.hardwareConcurrency,
+    deviceMemory: env.deviceMemory,
+  };
+  return `--muse-env=${encodeURIComponent(JSON.stringify(payload))}`;
+}
+
+function ensureSessionRequestHeaderGuard(ses) {
+  if (managedSessions.has(ses)) return;
+  managedSessions.add(ses);
+  ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    const env = sessionEnvBySession.get(ses);
+    if (!env) {
+      callback({ requestHeaders: details.requestHeaders });
+      return;
+    }
+    const headers = { ...details.requestHeaders };
+    for (const key of Object.keys(headers)) {
+      const lower = key.toLowerCase();
+      if (lower === 'user-agent' || lower === 'accept-language') delete headers[key];
+    }
+    headers['User-Agent'] = env.userAgent;
+    headers['Accept-Language'] = buildAcceptLanguages(env.locale);
+    callback({ requestHeaders: headers });
+  });
+}
+
+function accountWindowSignature(account) {
+  return JSON.stringify({
+    revision: account.settingsRevision,
+    network: normalizeStoredNetwork(account.network),
+    timezone: account.timezone || null,
+    browser: account.browser || null,
+    userAgent: baseCloudUserAgent,
+    cloudUrl: CLOUD_URL,
+  });
+}
+
+async function resolveAccountNetwork(account) {
+  const network = normalizeStoredNetwork(account.network);
+  if (network.mode !== 'fixed') return { network, credentials: null };
+  if (!network.node) {
+    throw new Error('固定节点配置无效或缺失，已阻止打开窗口（不会改用直连）。请在账号管理 →「节点与浏览器环境」重新填写固定节点，或明确切换为默认/直连。');
+  }
+  if (!network.node.hasAuth) return { network, credentials: null };
+  if (!secretStore || !secretStore.has(account.id)) {
+    throw new Error('该账号固定节点的代理认证信息缺失或已丢失（不会改用直连）。请在账号管理 →「节点与浏览器环境」重新填写用户名/密码，或勾选清除认证。');
+  }
+  let credentials;
+  try {
+    credentials = await secretStore.get(account.id);
+  } catch (error) {
+    throw new Error(sanitizeErrorText(error?.message || error));
+  }
+  if (!credentials) {
+    throw new Error('该账号固定节点的代理认证信息缺失（不会改用直连）。请在账号管理 →「节点与浏览器环境」重新填写代理认证或清除认证。');
+  }
+  return { network, credentials };
+}
+
+async function prepareAccountSession(account, ses) {
+  const { network, credentials } = await resolveAccountNetwork(account);
+  let proxyConfig;
+  try {
+    proxyConfig = buildSessionProxyConfig(network, credentials);
+  } catch (error) {
+    throw new Error(sanitizeErrorText(error?.message || error));
+  }
+  try {
+    await ses.setProxy(proxyConfig);
+  } catch (error) {
+    const secrets = credentials ? [credentials.username, credentials.password] : [];
+    throw new Error(`无法应用节点网络设置（${sanitizeErrorText(error?.message || error, secrets)}）。窗口未打开，也不会改用直连；请到账号管理 →「节点与浏览器环境」检查节点配置。`);
+  }
+  try {
+    await ses.closeAllConnections?.();
+  } catch { /* best effort */ }
+  if (network.mode === 'fixed' && network.node?.hasAuth && credentials) {
+    proxyAuthBySession.set(ses, {
+      host: network.node.host,
+      port: network.node.port,
+      username: credentials.username,
+      password: credentials.password,
+    });
+  } else {
+    proxyAuthBySession.delete(ses);
+  }
+  const env = buildCloudEnvironment(account, baseCloudUserAgent, CLOUD_URL);
+  ses.setUserAgent(env.userAgent, buildAcceptLanguages(env.locale));
+  sessionEnvBySession.set(ses, env);
+  ensureSessionRequestHeaderGuard(ses);
+  return { env, network, node: network.node || null };
+}
+
+function makeProxyTestError(message, code = 'PROXY_TEST_FAILED') {
+  const error = new Error(message);
+  error.code = code;
+  error.safeMessage = message;
+  return error;
+}
+
+// Perform one GET against the single configured IP echo endpoint using a
+// disposable in-memory Electron Session. The session uses the same
+// fixed_servers proxy config (no direct fallback) as real account windows, and
+// proxy auth is answered only from the request's own login callback.
+async function runProxyTestRequest({ proxyConfig, credentials, node, endpoint, timeoutMs }) {
+  const partition = `muse-proxy-test-${randomUUID()}`;
+  const ses = session.fromPartition(partition, { cache: false });
+  let activeRequest = null;
+  let timer = null;
+  let cleanedUp = false;
+  const cleanup = async () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    if (timer) clearTimeout(timer);
+    try { activeRequest?.abort(); } catch { /* ignore */ }
+    try { await ses.closeAllConnections(); } catch { /* ignore */ }
+    try { await ses.clearStorageData(); } catch { /* ignore */ }
+  };
+  try {
+    await ses.setProxy(proxyConfig);
+    ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
+      callback({ cancel: !isAllowedProxyTestUrl(details.url, endpoint) });
+    });
+    const started = Date.now();
+    try {
+      const result = await new Promise((resolve, reject) => {
+        let settled = false;
+        let loginAttempts = 0;
+        let size = 0;
+        const chunks = [];
+        const finish = (fn, value) => {
+          if (settled) return;
+          settled = true;
+          try { clearTimeout(timer); } catch { /* ignore */ }
+          fn(value);
+        };
+        const fail = (error) => finish(reject, error);
+        const request = net.request({
+          url: endpoint,
+          method: 'GET',
+          session: ses,
+          redirect: 'manual',
+          cache: 'no-store',
+          useSessionCookies: false,
+          headers: {
+            Accept: 'application/json, text/plain;q=0.9, */*;q=0.1',
+            'User-Agent': PROXY_TEST_USER_AGENT,
+          },
+        });
+        activeRequest = request;
+        request.on('login', (authInfo, callback) => {
+          loginAttempts += 1;
+          const authHost = String(authInfo?.host || '').replace(/^\[|\]$/g, '').toLowerCase();
+          if (
+            credentials
+            && loginAttempts <= 2
+            && authInfo?.isProxy
+            && authHost === String(node.host).toLowerCase()
+            && Number(authInfo.port) === Number(node.port)
+          ) {
+            callback(credentials.username || '', credentials.password || '');
+          } else {
+            callback();
+          }
+        });
+        request.on('redirect', () => {
+          fail(makeProxyTestError('探测服务返回了重定向，已阻止跟随。', 'PROXY_TEST_REDIRECT_BLOCKED'));
+          try { request.abort(); } catch { /* ignore */ }
+        });
+        request.on('response', (response) => {
+          const status = response.statusCode || 0;
+          response.on('data', (chunk) => {
+            size += chunk.length;
+            if (size > PROXY_TEST_MAX_BODY_BYTES) {
+              fail(makeProxyTestError('探测服务返回内容过大，已停止读取。', 'PROXY_TEST_RESPONSE_TOO_LARGE'));
+              try { request.abort(); } catch { /* ignore */ }
+              return;
+            }
+            chunks.push(chunk);
+          });
+          response.on('error', (error) => fail(error));
+          response.on('end', () => {
+            if (settled) return;
+            if (status === 407) {
+              fail(makeProxyTestError('代理认证失败：请检查用户名和密码（不会改用直连）。', 'PROXY_TEST_AUTH_FAILED'));
+              return;
+            }
+            if (status >= 300 && status < 400) {
+              fail(makeProxyTestError('探测服务返回了重定向，已阻止跟随。', 'PROXY_TEST_REDIRECT_BLOCKED'));
+              return;
+            }
+            if (status !== 200) {
+              fail(makeProxyTestError(`探测服务返回 HTTP ${status}。`, 'PROXY_TEST_HTTP_STATUS'));
+              return;
+            }
+            const exitIp = parseIpEchoResponse(Buffer.concat(chunks).toString('utf8'));
+            if (!exitIp) {
+              fail(makeProxyTestError('探测服务返回了无法识别的出口 IP。', 'PROXY_TEST_BAD_RESPONSE'));
+              return;
+            }
+            finish(resolve, {
+              exitIp,
+              latencyMs: Math.max(0, Date.now() - started),
+            });
+          });
+        });
+        request.on('error', (error) => fail(error));
+        timer = setTimeout(() => {
+          fail(makeProxyTestError(`测试超时（${Math.round(timeoutMs / 1000)} 秒）：请检查节点地址、端口与网络（不会改用直连）。`, 'PROXY_TEST_TIMEOUT'));
+          try { request.abort(); } catch { /* ignore */ }
+        }, timeoutMs);
+        request.end();
+      });
+      return result;
+    } finally {
+      activeRequest = null;
+    }
+  } finally {
+    await cleanup();
+  }
+}
+
+async function handleProxyTestConnection(payload) {
+  if (!PROXY_TEST_CONFIG.url) {
+    return { ok: false, error: PROXY_TEST_CONFIG.error || 'IP 回显探测服务配置无效。' };
+  }
+  const raw = payload && typeof payload === 'object' ? payload : {};
+  const rawAccountId = raw.accountId;
+  let account = null;
+  if (rawAccountId !== null && rawAccountId !== undefined && rawAccountId !== '') {
+    const accountId = normalizeAccountId(rawAccountId);
+    if (!accountId) return { ok: false, error: '账号标识无效。' };
+    account = accountsStore?.find(accountId) || null;
+    if (!account) return { ok: false, error: '账号不存在或已被删除。' };
+  }
+  const draftNode = raw.node && typeof raw.node === 'object' ? raw.node : {};
+  const clearCredentials = raw.clearCredentials === true || draftNode.clearCredentials === true;
+  let draft;
+  try {
+    draft = resolveProxyTestDraft({ draftNode, clearCredentials, existingAccount: account });
+  } catch (error) {
+    return {
+      ok: false,
+      error: sanitizeErrorText(error?.message || error, [draftNode.password, draftNode.username]),
+    };
+  }
+  let credentials = draft.credentials;
+  let reusedSavedAuth = false;
+  if (draft.reuseSavedAuth) {
+    if (!secretStore || !secretStore.has(account.id)) {
+      return {
+        ok: false,
+        error: '该账号固定节点的已保存认证信息缺失（不会改用直连或无认证测试）。请重新填写代理认证或勾选清除认证。',
+      };
+    }
+    try {
+      credentials = await secretStore.get(account.id);
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+    if (!credentials) {
+      return {
+        ok: false,
+        error: '该账号固定节点的已保存认证信息缺失（不会改用直连或无认证测试）。请重新填写代理认证或勾选清除认证。',
+      };
+    }
+    reusedSavedAuth = true;
+  }
+  let proxyConfig;
+  try {
+    proxyConfig = buildSessionProxyConfig(draft.network, credentials);
+  } catch (error) {
+    return {
+      ok: false,
+      error: sanitizeErrorText(error?.message || error, [credentials?.username, credentials?.password]),
+    };
+  }
+  const authNote = reusedSavedAuth
+    ? '已使用该账号已保存的代理认证（不回显）。'
+    : draft.savedAuthSkipped
+      ? '节点已变更，未复用该账号已保存的代理认证。'
+      : null;
+  try {
+    const result = await runProxyTestRequest({
+      proxyConfig,
+      credentials,
+      node: draft.node,
+      endpoint: PROXY_TEST_CONFIG.url,
+      timeoutMs: PROXY_TEST_TIMEOUT_MS,
+    });
+    return {
+      ok: true,
+      exitIp: result.exitIp,
+      latencyMs: result.latencyMs,
+      reusedSavedAuth,
+      authNote,
+    };
+  } catch (error) {
+    const message = error?.safeMessage || describeProxyTestFailure(error);
+    return {
+      ok: false,
+      error: sanitizeErrorText(message, [credentials?.username, credentials?.password, draftNode.password, draftNode.username]),
+      authNote,
+    };
+  }
+}
+
+function attachAccountLoadErrorHandler(webContents, { account, network, node }) {
+  let showingErrorPage = false;
+  webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    if (showingErrorPage || (typeof validatedURL === 'string' && validatedURL.startsWith('data:text/html'))) return;
+    const message = buildLoadErrorMessage({ code: errorCode, description: errorDescription, network, node });
+    accountErrors.set(account.id, message);
+    notifyAccountError(account.id, message);
+    showingErrorPage = true;
+    const html = buildAccountErrorPage({ alias: account.alias, error: message, network, node });
+    try {
+      const pending = webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch { /* ignore */ }
+    try {
+      const win = BrowserWindow.fromWebContents(webContents);
+      win?.setTitle(`Muse · ${account.alias}（连接失败）`);
+    } catch { /* ignore */ }
+  });
+}
+
+function popupWebPreferences(partition, envArg) {
+  return {
+    partition,
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    preload: PRELOAD_CLOUD,
+    additionalArguments: [envArg],
+  };
+}
+
+function configureAccountPopup(child, { account, env, network, node, partition, envArg }) {
+  try {
+    child.webContents.setUserAgent(env.userAgent);
+  } catch { /* session UA already applies */ }
+  attachAccountLoadErrorHandler(child.webContents, { account, network, node });
+  child.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 980,
+          height: 760,
+          autoHideMenuBar: true,
+          webPreferences: popupWebPreferences(partition, envArg),
+        },
+      };
+    }
+    return { action: 'deny' };
+  });
+  child.webContents.on('did-create-window', (grandchild) => {
+    configureAccountPopup(grandchild, { account, env, network, node, partition, envArg });
+  });
+}
+
+async function openAccountWindowLocked(account) {
+  const fresh = accountsStore?.find(account.id);
+  if (!fresh) return { ok: false, reason: 'not_found', error: '账号不存在或已被删除。' };
+  account = fresh;
+  const signature = accountWindowSignature(account);
   const existing = cloudWindows.get(account.id);
-  if (existing && !existing.isDestroyed()) {
+  if (existing && !existing.isDestroyed() && cloudWindowSignatures.get(account.id) === signature && !accountErrors.has(account.id)) {
     existing.show();
     existing.focus();
-    return existing;
+    return { ok: true, existing: true, window: existing };
   }
+  if (existing && !existing.isDestroyed()) {
+    existing.destroy();
+    cloudWindows.delete(account.id);
+    cloudWindowSignatures.delete(account.id);
+  }
+  accountErrors.delete(account.id);
   const partition = accountPartition(account.id);
   const ses = session.fromPartition(partition);
-  if (!uaPatched.has(partition)) {
-    // Present a plain Chrome UA (strip Electron/app tokens) so the Muse cloud
-    // page sees the normal Chromium browser it actually is.
-    const ua = ses.getUserAgent()
-      .replace(/\sElectron\/[\d.]+/g, '')
-      .replace(/\smuse-creative-campus\/[\d.]+/gi, '');
-    ses.setUserAgent(ua);
-    uaPatched.add(partition);
+  let prepared;
+  try {
+    prepared = await prepareAccountSession(account, ses);
+  } catch (error) {
+    const message = sanitizeErrorText(error?.message || error);
+    accountErrors.set(account.id, message);
+    notifyAccountError(account.id, message);
+    return { ok: false, reason: 'open_failed', error: message };
   }
+  const { env, network, node } = prepared;
+  const envArg = environmentPreloadArg(env);
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -276,19 +736,21 @@ function openAccountWindow(account) {
     title: `Muse · ${account.alias}`,
     autoHideMenuBar: true,
     backgroundColor: '#ffffff',
-    webPreferences: {
-      partition,
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
+    webPreferences: popupWebPreferences(partition, envArg),
   });
-  win.webContents.setUserAgent(ses.getUserAgent());
   cloudWindows.set(account.id, win);
+  cloudWindowSignatures.set(account.id, signature);
+  try {
+    win.webContents.setUserAgent(env.userAgent);
+  } catch { /* session UA already applies */ }
   win.on('page-title-updated', (event) => event.preventDefault());
   win.on('closed', () => {
-    if (cloudWindows.get(account.id) === win) cloudWindows.delete(account.id);
+    if (cloudWindows.get(account.id) === win) {
+      cloudWindows.delete(account.id);
+      cloudWindowSignatures.delete(account.id);
+    }
   });
+  attachAccountLoadErrorHandler(win.webContents, { account, network, node });
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {
       return {
@@ -297,19 +759,134 @@ function openAccountWindow(account) {
           width: 980,
           height: 760,
           autoHideMenuBar: true,
-          webPreferences: {
-            partition,
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-          },
+          webPreferences: popupWebPreferences(partition, envArg),
         },
       };
     }
     return { action: 'deny' };
   });
-  void win.loadURL(CLOUD_URL);
-  return win;
+  win.webContents.on('did-create-window', (child) => {
+    configureAccountPopup(child, { account, env, network, node, partition, envArg });
+  });
+  try {
+    const pending = win.loadURL(CLOUD_URL);
+    if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+  } catch (error) {
+    const message = sanitizeErrorText(`无法加载云端页面：${error?.message || error}`);
+    accountErrors.set(account.id, message);
+    notifyAccountError(account.id, message);
+  }
+  return { ok: true, existing: false, window: win };
+}
+
+// Serialize opens per account. Without this, two simultaneous opens for the
+// same account can both pass the cloudWindows check while awaiting
+// prepareAccountSession and create two windows. The second caller waits for
+// the first result, then focuses the existing window (same env signature).
+function openAccountWindow(account) {
+  const id = account?.id;
+  if (!id) return Promise.resolve({ ok: false, reason: 'not_found', error: '账号不存在或已被删除。' });
+  const previous = openQueues.get(id) || Promise.resolve();
+  const run = previous.catch(() => {}).then(() => openAccountWindowLocked(account));
+  const tail = run.catch(() => {});
+  openQueues.set(id, tail);
+  void tail.finally(() => {
+    if (openQueues.get(id) === tail) openQueues.delete(id);
+  });
+  return run;
+}
+
+function installProxyLoginHandler() {
+  if (proxyLoginInstalled) return;
+  proxyLoginInstalled = true;
+  app.on('login', (event, webContents, _details, authInfo, callback) => {
+    if (!authInfo?.isProxy) return;
+    let auth = null;
+    try {
+      auth = webContents?.session ? proxyAuthBySession.get(webContents.session) : null;
+    } catch {
+      auth = null;
+    }
+    event.preventDefault();
+    if (
+      auth
+      && String(auth.host).toLowerCase() === String(authInfo.host).toLowerCase()
+      && Number(auth.port) === Number(authInfo.port)
+    ) {
+      callback(auth.username || '', auth.password || '');
+    } else {
+      callback();
+    }
+  });
+}
+
+// ---- account mutations -----------------------------------------------------
+
+async function createConfiguredAccount(payload) {
+  const input = payload && typeof payload === 'object' ? payload : { alias: payload };
+  const id = randomUUID();
+  const { settings, secretAction } = resolveEffectiveSettings(input, null, {
+    accountId: id,
+    providerId: 'muse',
+    hasStoredSecret: false,
+  });
+  if (secretAction.type === 'set') {
+    try {
+      await secretStore.set(id, secretAction.credentials);
+    } catch (error) {
+      throw new Error(sanitizeErrorText(error?.message || error));
+    }
+  }
+  let account;
+  try {
+    account = accountsStore.add(input.alias, settings, { id });
+  } catch (error) {
+    try { await secretStore.remove(id); } catch { /* ignore */ }
+    throw error;
+  }
+  const opened = await openAccountWindow(account);
+  if (!opened.ok) {
+    try { accountsStore.remove(id); } catch { /* ignore */ }
+    try { await secretStore.remove(id); } catch { /* ignore */ }
+    accountErrors.delete(id);
+    notifyAccountsChanged();
+    return { ok: false, error: opened.error || '无法打开账号窗口' };
+  }
+  return { ok: true, account: decorateAccount(account) };
+}
+
+async function updateConfiguredAccount(id, config) {
+  const key = normalizeAccountId(id);
+  const existing = key ? accountsStore.find(key) : null;
+  if (!existing) return { ok: false, error: '账号不存在或已被删除。' };
+  const prevSecretRaw = secretStore.rawEntry(key);
+  const { settings, secretAction } = resolveEffectiveSettings(config, existing, {
+    accountId: key,
+    providerId: 'muse',
+    hasStoredSecret: secretStore.has(key),
+  });
+  if (secretAction.type === 'set') {
+    try {
+      await secretStore.set(key, secretAction.credentials);
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  }
+  let updated;
+  try {
+    updated = accountsStore.updateSettings(key, settings);
+  } catch (error) {
+    if (secretAction.type === 'set') {
+      try { secretStore.restoreEntry(key, prevSecretRaw); } catch { /* ignore */ }
+    }
+    return { ok: false, error: sanitizeErrorText(error?.message || error) };
+  }
+  if (secretAction.type === 'clear') {
+    try { await secretStore.remove(key); } catch { /* stale encrypted entry is never used once hasAuth=false */ }
+  }
+  accountErrors.delete(key);
+  notifyAccountsChanged();
+  return { ok: true, account: decorateAccount(updated) };
 }
 
 // ---- IPC -------------------------------------------------------------------
@@ -318,6 +895,18 @@ function isTrustedCampusSender(event) {
   try {
     const url = event.senderFrame?.url || '';
     return Boolean(campusHostOrigin) && url.startsWith(campusHostOrigin);
+  } catch {
+    return false;
+  }
+}
+
+function isAccountsMainFrameSender(event) {
+  try {
+    if (!accountsWindow || accountsWindow.isDestroyed()) return false;
+    if (!event || event.sender !== accountsWindow.webContents) return false;
+    if (!event.senderFrame || event.senderFrame !== accountsWindow.webContents.mainFrame) return false;
+    const url = String(event.senderFrame.url || '');
+    return url.startsWith('file://') && /\/accounts\.html(?:[?#].*)?$/.test(url);
   } catch {
     return false;
   }
@@ -339,14 +928,17 @@ function registerIpc() {
     openSettingsWindow();
     return true;
   });
-  ipcMain.handle('campus:open-cloud-chat', (event, payload) => {
+  ipcMain.handle('campus:open-cloud-chat', async (event, payload) => {
     if (!isTrustedCampusSender(event)) return { ok: false, reason: 'untrusted_caller' };
     const providerId = String(payload?.providerId ?? '');
     const accountUuid = normalizeAccountId(payload?.accountUuid);
     if (providerId !== 'muse' || !accountUuid) return { ok: false, reason: 'invalid_binding' };
     const account = accountsStore?.find(accountUuid);
     if (!account) return { ok: false, reason: 'account_not_found' };
-    openAccountWindow(account);
+    const opened = await openAccountWindow(account);
+    if (!opened.ok) {
+      return { ok: false, reason: 'open_failed', error: opened.error || '无法打开账号窗口' };
+    }
     return { ok: true, accountId: account.id, alias: account.alias };
   });
 
@@ -354,15 +946,63 @@ function registerIpc() {
   ipcMain.handle('accounts:list', () => {
     const host = campusHostOrigin;
     return {
-      accounts: accountsStore ? accountsStore.list() : [],
+      accounts: accountsStore ? accountsStore.list().map(decorateAccount) : [],
       campusUrl: host ? `${host}/campus-overview.html` : '',
+      options: {
+        timezones: TIMEZONE_PRESETS,
+        locales: LOCALE_OPTIONS,
+        screens: SCREEN_PRESETS,
+        protocols: PROXY_PROTOCOLS,
+        proxyTest: {
+          endpoint: PROXY_TEST_CONFIG.url,
+          label: PROXY_TEST_CONFIG.label,
+          error: PROXY_TEST_CONFIG.error,
+          timeoutMs: PROXY_TEST_TIMEOUT_MS,
+        },
+      },
     };
   });
-  ipcMain.handle('accounts:add', (_event, alias) => {
-    const account = accountsStore.add(alias);
-    openAccountWindow(account);
-    notifyAccountsChanged();
-    return account;
+  ipcMain.handle('accounts:parse-proxy-node', (event, raw) => {
+    if (!isAccountsMainFrameSender(event)) {
+      return { ok: false, error: '仅允许从账号管理窗口粘贴/识别节点地址。' };
+    }
+    try {
+      return { ok: true, result: parseProxyNodePaste(raw) };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error, [String(raw ?? '')]) };
+    }
+  });
+  ipcMain.handle('accounts:test-connection', async (event, payload) => {
+    if (!isAccountsMainFrameSender(event)) {
+      return { ok: false, error: '仅允许从账号管理窗口发起连接测试。' };
+    }
+    try {
+      return await handleProxyTestConnection(payload);
+    } catch (error) {
+      return {
+        ok: false,
+        error: sanitizeErrorText(error?.message || error, [payload?.node?.password, payload?.node?.username]),
+      };
+    }
+  });
+  ipcMain.handle('accounts:create', async (_event, payload) => {
+    try {
+      return await createConfiguredAccount(payload);
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('accounts:add', async (_event, payload) => {
+    const result = await createConfiguredAccount(payload);
+    if (!result.ok) throw new Error(result.error);
+    return result.account;
+  });
+  ipcMain.handle('accounts:update-settings', async (_event, id, config) => {
+    try {
+      return await updateConfiguredAccount(id, config);
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
   });
   ipcMain.handle('accounts:rename', (_event, id, alias) => {
     const account = accountsStore.rename(id, alias);
@@ -379,27 +1019,41 @@ function registerIpc() {
       cancelId: 0,
       title: '删除 Muse 账号',
       message: `删除账号「${account.alias}」？`,
-      detail: '将关闭该账号的云端窗口并清除它在本机的独立 Chromium 会话数据（Cookie / 存储）。Muse 云端账号本身不受影响。',
+      detail: '将关闭该账号的云端窗口、清除它在本机的独立 Chromium 会话数据（Cookie / 存储）以及加密保存的代理认证信息。Muse 云端账号本身不受影响。',
     });
     if (choice.response !== 1) return { ok: false, reason: 'cancelled' };
     const win = cloudWindows.get(account.id);
     if (win && !win.isDestroyed()) win.destroy();
     cloudWindows.delete(account.id);
+    cloudWindowSignatures.delete(account.id);
+    accountErrors.delete(account.id);
     try {
       const ses = session.fromPartition(accountPartition(account.id));
       await ses.clearStorageData();
       await ses.clearCache();
     } catch { /* best effort */ }
+    try { await secretStore?.remove(account.id); } catch { /* best effort */ }
     accountsStore.remove(account.id);
     notifyAccountsChanged();
     return { ok: true };
   });
-  ipcMain.handle('accounts:open', (_event, id) => {
+  ipcMain.handle('accounts:open', async (_event, id) => {
     const account = accountsStore.find(id);
     if (!account) return { ok: false, reason: 'not_found' };
-    openAccountWindow(account);
-    return { ok: true };
+    const opened = await openAccountWindow(account);
+    return opened.ok ? { ok: true } : { ok: false, reason: 'open_failed', error: opened.error };
   });
+  ipcMain.handle('accounts:runtime-status', () => accountsStore.list().map((account) => {
+    const win = cloudWindows.get(account.id);
+    const open = Boolean(win && !win.isDestroyed());
+    return {
+      accountId: account.id,
+      open,
+      windowId: open ? win.id : null,
+      settingsRevision: account.settingsRevision,
+      lastError: accountErrors.get(account.id) || null,
+    };
+  }));
   ipcMain.handle('accounts:open-campus', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.show();
@@ -467,6 +1121,7 @@ if (!gotLock) {
       app.quit();
       return;
     }
+    installProxyLoginHandler();
     registerIpc();
     buildMenu();
     createMainWindow();
