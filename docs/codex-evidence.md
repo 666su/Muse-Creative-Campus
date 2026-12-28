@@ -409,3 +409,10 @@
 - **改动文件**：`desktop/main.mjs`（officeSource 检测）；本机 `campus/office.sqlite3`（重建，gitignore）、`office-worker-tokens.json`（本地秘密，未提交）；证据/交接文字。`local/MuseCreativeCampus/resources/app.asar` 重新打包部署（sha `5b8bc2d7…`），旧 asar 备份 `local/MuseCreativeCampusUpgradeBackup/20261228-1430-real-org-src/app.asar`。
 - **怎么验证的**：只读 SQL 查询：20 位成员（13 在岗、7 人才市场），三家公司的 `manager` 分别为 TechCircuit / TechCypress / TechBalsam；`node --test desktop/tests/*.test.mjs` 29/29 通过。真实应用 CDP 实测 `/api/campus/org/overview`：`source.dataKind=real`、companies=3、departments=8、在岗 13、人才市场 7、online=0；各公司经理与部门人数正确。`/api/campus/org/offices/<TechCircuit officeKey>/account-binding` 返回 `accountUuid=a1294883-baf6-457e-af37-e8b2db73c436`（与 muse7-TechCircuit 的 accounts.json UUID 一致）。
 - **未验证 / 已知边界**：真实 Muse 账号尚未在 Muse 云端环境配置「自定义连接器」指向本园区（前端目前只有本机 127.0.0.1，Muse 云端无法访问）；因此园区会议/派活任务不会被这些真实账号自动领取执行——这需要公网 HTTPS/tunnel + 每账号配置带 Worker Token 的 Muse 自定义连接器（或后续实现浏览器自动化）。待处理提示页仍按账号别名显示，尚未映射成成员姓名。
+
+## 2026-12-28 · 本机组织和节点功能复验，更新 DSH 调用档位
+
+- **Codex 实做**：只读查询本机组织库，确认 20 位成员（13 在岗、7 待聘）、三家公司各有一位指定经理。经 HTTPS 对比 VPS 组织快照，当时只有旧试点的两位已绑定连接器的成员。SSH 主机身份尚未核实，未执行生产备份或写入。
+- **独立验证**：`node --test campus/frontend/test/*.test.mjs desktop/tests/*.test.mjs` 74/74；`npm run test:campus` 19/19；在本机临时目录运行 `node desktop/tests/proxy-paste-e2e.mjs` 45/45，两份合成账号经本地 mock 代理完成导入、测试出口、校验保存前节点和时区不变。未读取真实账号的会话或凭据。
+- **改动文件**：`AGENTS.md`、`docs/Build-with-Codex-参赛证据包.md`、本日志。更新新建 DSH 会话的档位指引，保留历史任务的实际档位。
+- **委派**：通过 DSH MCP 在现有 Muse-Creative-Campus 项目创建托盘、VPS 迁移预演和工位小云朵任务，会话创建响应均选用 `deepseek-v4-1-flash-261214` / `high`。本条记录不计作三项功能交付。

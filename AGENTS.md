@@ -141,7 +141,7 @@ CAMPUS_E2E_HOST=http://127.0.0.1:49633 CAMPUS_E2E_TOKENS=.campus-runtime/e2e/tok
 ### Codex 与 DSH 的工作流
 
 1. Codex 阅读现有实现和交接，明确任务目标、允许改动范围、验收条件及测试环境；DSH 实现功能并自测，Codex 独立验收。
-2. 新任务先调用 `dsh_projects` 查找已有的 **Muse-Creative-Campus** 项目，再用 `dsh_chat` 传入 `project_id`、`title`、`prompt` 和 `reasoning_effort: "max"`。按项目作者指定，新建 DSH 任务明确选择 `max`，记录工具实际返回的模型和档位；若所选模型不支持该档位，先检查 `dsh_info`，不默默降档。`project_id` 控制 DSH 侧栏归属。单独传 `cwd` 只指定执行目录，会话会留在未分组。桥接没有权限参数，新会话采用 DSH 当前设置的默认权限。
+2. 新任务先调用 `dsh_projects` 查找已有的 **Muse-Creative-Campus** 项目，再用 `dsh_chat` 传入 `project_id`、`title`、`prompt` 和 `reasoning_effort: "high"`。按项目作者最新指定，新建 DSH 任务明确选择 `high`，记录工具实际返回的模型和档位；若所选模型不支持该档位，先检查 `dsh_info`，不默默换档。`project_id` 控制 DSH 侧栏归属。单独传 `cwd` 只指定执行目录，会话会留在未分组。桥接没有权限参数，新会话采用 DSH 当前设置的默认权限。
 3. 保存返回的 `session_id` 和 `after_seq`，用 `dsh_result` 查询进度和交付。需要追问或补充现场发现时，使用同一 `session_id` 调用 `dsh_chat`，运行中及时反馈用 `mode: "steer"`，排在当前回复之后用 `mode: "queue"`。对已在处理的事项复用原会话。
 4. 在证据日志中说明实际调用方式、任务交接和复验结果。将合成数据、真实账号、浏览器视觉、单测和安装版验收分别标注。日志中不写入令牌、密码、Cookie 等机密。
 5. 比赛提交材料入口为 [`docs/Build-with-Codex-参赛证据包.md`](docs/Build-with-Codex-参赛证据包.md)，按八个阶段组织，引用原始记录。Codex 和 DSH 的模型信息分别记录，无法核实的历史档位标为未记录。
