@@ -416,3 +416,20 @@
 - **独立验证**：`node --test campus/frontend/test/*.test.mjs desktop/tests/*.test.mjs` 74/74；`npm run test:campus` 19/19；在本机临时目录运行 `node desktop/tests/proxy-paste-e2e.mjs` 45/45，两份合成账号经本地 mock 代理完成导入、测试出口、校验保存前节点和时区不变。未读取真实账号的会话或凭据。
 - **改动文件**：`AGENTS.md`、`docs/Build-with-Codex-参赛证据包.md`、本日志。更新新建 DSH 会话的档位指引，保留历史任务的实际档位。
 - **委派**：通过 DSH MCP 在现有 Muse-Creative-Campus 项目创建托盘、VPS 迁移预演和工位小云朵任务，会话创建响应均选用 `deepseek-v4-1-flash-261214` / `high`。本条记录不计作三项功能交付。
+
+## 2026-12-28 · 桌面端托盘：最小化隐藏、托盘恢复/账号管理/退出与失败回退
+
+- **完成者**：DSH（DeepSeek Harness）实现、自测与隔离 Electron 实测；Codex 独立验收待执行。
+- **做了什么**：
+  - 新增 `desktop/tray.mjs`，只使用 Electron 官方 `Tray` / `Menu` API：创建通知区图标、`打开园区` / `账号管理` / `退出` 菜单与左键 `click` 事件；托盘对象由模块活动引用保持，退出时幂等 `destroy()` 并清空引用。
+  - `desktop/main.mjs` 仅在托盘/窗口生命周期处接线：Windows 且托盘可用时，主窗口 `minimize` 事件 `preventDefault()` 后 `hide()`；托盘点击、菜单「打开园区」、`second-instance` 快捷方式二次启动与 `activate` 统一走 `restoreMainWindow()`（先 `restore` 最小化窗口再 `show/focus`，主窗口已被关闭时重建）；托盘菜单「账号管理」复用 `openAccountsWindow()`，「退出」调用 `app.quit()`；`will-quit` 销毁托盘，`before-quit` 原有 `stopCampusChain()` 保持，显式退出关闭所有窗口并停止本地后台服务。
+  - 未拦截主窗口 `close` 事件，保留关闭按钮现有约定：关闭主窗口仍销毁窗口；无其它窗口时由 `window-all-closed -> app.quit` 退出，有其它窗口时应用继续运行且托盘可重建园区窗口。托盘图标使用现有 `build/icon.ico`，开发路径与打包 `app.asar` 内路径均通过同一 `defaultTrayIconPath()` 解析；图标缺失或 `Tray`/`Menu` 创建失败时捕获异常、记录告警、控制器报告 `available:false`，主窗口保持普通最小化。未改动 `startCampusChain` 远程配置区、旧会话配置、账号存储格式或登录分区。
+  - 新增单测 `desktop/tests/tray.test.mjs` 与隔离真实 Electron E2E `desktop/tests/tray-e2e.mjs`；E2E 仅操作隔离 Electron 的 `Tray`/`Menu`/`BrowserWindow` 方法与事件，使用合成账号、本地 mock 云目标、独立临时 userData 与本机盘临时 app 副本/`app.asar`；不包含 PowerShell、Windows UIA 或鼠标注入脚本。
+- **改动文件**：`desktop/tray.mjs`（新增）、`desktop/main.mjs`（仅托盘/窗口生命周期 hunks）、`desktop/tests/tray.test.mjs`（新增）、`desktop/tests/tray-e2e.mjs`（新增）、`docs/codex-evidence.md`。
+- **怎么验证的（DSH 实测）**：
+  - `npm run test:desktop`：**40/40 通过**，其中新增 `tray.test.mjs` 5 项（开发版 `build/icon.ico` 路径、Electron Tray 菜单与销毁生命周期、图标缺失/Tray 抛错/Menu 构建失败回退、仅 Windows 且托盘可用时拦截最小化、`main.mjs` 接线与不拦截 close）。
+  - `node desktop/tests/tray-e2e.mjs`（Windows、Electron 45.8.0、隔离临时目录、合成账号，日志见本轮运行）：**25/25 通过**。E2E 的退出/关闭动作在隔离主进程 inspector 内延迟触发菜单/窗口方法，并先关闭调试 WebSocket 再等待 `child` 的 `exit` 事件，避免测试调试器挂住正常退出；CDP/HTTP 请求均带短超时。
+    - 开发目录：真实 `Tray` 创建成功，菜单为 `打开园区 / 账号管理 / 退出`，图标 bounds `32×48`；最小化后主窗口 `isVisible:false`（Windows 同时仍报告 `isMinimized:true`，以隐藏为准），园区 Host/后端接口仍返回 200，已打开的隔离云账号窗口与 Cookie/定时器继续运行；托盘对象未销毁；Tray `click` 事件和菜单「打开园区」均可恢复；再次启动同路径/同 userData 的 Electron 二实例会退出并恢复已隐藏主窗口，主窗口数量仍为 1；关闭主窗口（有账号/云窗口时）应用继续运行，托盘可重建园区窗口；菜单「退出」后进程退出码 0，Host 端口关闭、无页面残留；`accounts.json` 哈希前后一致。
+    - 打包 `app.asar`：用 `@electron/asar` 将当前源码打成隔离 `app.asar`（含 `build/icon.ico`）并以 Electron 45 启动；Windows 原生 Tray 从 `app.asar/build/icon.ico` 成功读取图标（`available:true`、`bounds` 非零、菜单正确），最小化隐藏与 Tray 事件恢复通过；关闭最后一个主窗口仍正常退出并停止后台服务。
+    - 无图标回退：移除隔离副本的 `build/icon.ico` 后托盘不可用但不崩溃、日志出现回退告警，最小化走普通任务栏最小化，关闭按钮正常退出。
+- **未验证 / 已知边界（不写成已通过）**：真实用户桌面上的 OS 级托盘左键点击、右键菜单弹出/点击未纳入自动 E2E（已按要求移除鼠标/UIA 注入），需手工或可访问性验收，Codex 如需可单独执行；未重建/替换正式安装版，未测试 NSIS/portable 安装包；打包验证使用隔离 `app.asar` + Electron 45 可执行文件，不是正式安装目录。未读取或修改真实账号、真实登录分区、真实 AppData、旧叠号目录，也未推送/发布；并行远程配置/云朵任务对 `desktop/main.mjs` 的改动未触碰。

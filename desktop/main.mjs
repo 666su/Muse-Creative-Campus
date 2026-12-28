@@ -19,6 +19,7 @@ import { createCampusHost } from '../campus/host/server.mjs';
 import { inspectDemoDatabase, seedDemoDatabase } from '../scripts/seed-campus-org-demo.mjs';
 import { AccountStore, normalizeAccountId } from './accounts-store.mjs';
 import { DESKTOP_ACCOUNT_STATION_URL } from './station-endpoint.mjs';
+import { attachMinimizeToTray, createTrayController } from './tray.mjs';
 import {
   AUTO_PROXY_PROTOCOL,
   CLOUD_URL_DEFAULT,
@@ -55,7 +56,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const electron = require('electron');
-const { app, BrowserWindow, Menu, dialog, ipcMain, net, session, shell, safeStorage, webContents } = electron;
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, net, session, shell, safeStorage, webContents } = electron;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..');
 const CLOUD_URL = resolveCloudUrl(process.env.MUSE_CAMPUS_CLOUD_URL || CLOUD_URL_DEFAULT);
@@ -132,6 +133,7 @@ if (process.env.MUSE_CAMPUS_DESKTOP_USERDATA) {
 let mainWindow = null;
 let accountsWindow = null;
 let settingsWindow = null;
+let trayController = null;
 const cloudWindows = new Map(); // accountId -> BrowserWindow
 const cloudWindowSignatures = new Map(); // accountId -> applied env signature
 const webContentsAccount = new Map(); // webContents.id -> accountId (cloud windows + popups)
@@ -387,7 +389,25 @@ function createMainWindow() {
     }
   });
   mainWindow.on('closed', () => { mainWindow = null; });
+  attachMinimizeToTray(mainWindow, trayController);
   void mainWindow.loadURL(`${campusHostOrigin}/campus-overview.html`);
+  return mainWindow;
+}
+
+function restoreMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    return mainWindow;
+  }
+  if (app.isReady() && campusHostOrigin) {
+    const win = createMainWindow();
+    win.show();
+    win.focus();
+    return win;
+  }
+  return null;
 }
 
 function openAccountsWindow() {
@@ -1300,10 +1320,7 @@ function registerIpc() {
     };
   }));
   ipcMain.handle('accounts:open-campus', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    restoreMainWindow();
     return true;
   });
 
@@ -1395,7 +1412,7 @@ function buildMenu() {
     {
       label: '文件',
       submenu: [
-        { label: '打开 3D 园区', accelerator: 'CmdOrCtrl+1', click: () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); } } },
+        { label: '打开 3D 园区', accelerator: 'CmdOrCtrl+1', click: () => restoreMainWindow() },
         { label: '账号管理', accelerator: 'CmdOrCtrl+2', click: () => openAccountsWindow() },
         { label: '设置', accelerator: 'CmdOrCtrl+,', click: () => openSettingsWindow() },
         { type: 'separator' },
@@ -1420,10 +1437,7 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    restoreMainWindow();
   });
   app.whenReady().then(async () => {
     loadAppSettings();
@@ -1438,9 +1452,16 @@ if (!gotLock) {
     installProxyLoginHandler();
     registerIpc();
     buildMenu();
+    trayController = createTrayController({
+      Tray,
+      Menu,
+      onRestore: () => restoreMainWindow(),
+      onOpenAccounts: () => openAccountsWindow(),
+      onQuit: () => app.quit(),
+    });
     createMainWindow();
     app.on('activate', () => {
-      if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+      restoreMainWindow();
     });
   });
   app.on('window-all-closed', () => {
@@ -1448,5 +1469,9 @@ if (!gotLock) {
   });
   app.on('before-quit', () => {
     stopCampusChain();
+  });
+  app.on('will-quit', () => {
+    trayController?.destroy();
+    trayController = null;
   });
 }
