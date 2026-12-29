@@ -759,3 +759,12 @@
 - **怎么验证**　工作树运行 `node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none tests/office-scheduler.test.js` **27/27** 通过（覆盖在岗跨 30 分钟/2 小时自动续租、已 `uncertain` 的连接器任务自动恢复、停用与退回人才市场撤销任务且旧租约回执被拒）；相关根套件 `office-merge`、`office-organization`、`office-directory`、`office-cross-org-meeting`、`start-campus-env`、`seed-campus-demo` **28/28** 通过；园区后端 5 个测试文件 **21/21** 通过；`node --check` 与线上 OpenAPI JSON 校验通过。HTTPS 规格返回 0.5.0、6 条路径；VPS 服务 `active`，部署文件 SHA-256 与本机暂存副本一致。
 - **备份与回退**　VPS 最终备份后缀 `.bak-20261229-1507`（`src/office-cloud-connector.js`、`src/office-scheduler.js`、`public/mcc-office-connector.openapi.json` 与 `domain-specs` 两份规格副本）；15:02 的中间部署备份 `.bak-20261229-1502` 保留。分支 `manager-dispatch-connector` 提交 `cf1af5d`，尚未合并主分支、未推送。
 - **尚未验收**　三条已恢复任务在真实 Muse 端完成回执或最终产出尚未观察到；未做真实长任务的端到端计时验收。停用/退回目前仍只有 owner 接口，经理连接器没有解聘工具；如需经理直接解聘需另行授权与实现。未运行桌面端构建（本轮未改桌面端）。
+
+## 2026-12-29 · 经理连接器新增解聘员工工具
+
+- **分工**　项目作者要求直接补齐经理端解聘工具。DSH 实现、自测、部署并刷新 `douyin` 的官方 Muse 连接器；Codex 未参与本轮独立验收。DSH 模型 deepseek-v4-1-flash-261214，推理档位未记录。
+- **用户能感知的变化**　经理现在可从 Mcc Office 连接器调用 `dismissManagedMember`，把本部门管理范围内的员工退回人才市场。解聘会取消该员工所有未完成任务（排队、运行中、待核实，含被指派的排队任务），关闭其待处理或生效中的借调，并递增租约版本使旧回执失效；员工身份、Worker Token 与办公室 key 保持不变。经理不能解聘自己或其他经理，不能跨部门解聘，有活跃会议时会被拒绝；重复解聘幂等返回。
+- **改动文件**　`src/office-scheduler.js`（新增 `dismissMember`）、`src/office-routes.js`（新增经理路由 `POST /api/office/worker/manager/members/:id/dismiss`）、`public/mcc-office-connector.openapi.json`（0.5.0 → 0.6.0，新增 `dismissManagedMember`）、`tests/office-scheduler.test.js`、本日志。`mcc.techcircuit.site` 的 Nginx vhost 为该路径前缀增加代理白名单并平滑重载。
+- **怎么验证**　工作树运行 `node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none tests/office-scheduler.test.js` **28/28** 通过（新增覆盖经理解聘本部门员工、取消运行中与排队任务、关闭借调、旧租约回执被拒、员工/跨部门/解聘经理被拒、HTTP 路由与幂等）；相关根套件 **28/28**、园区后端 5 个测试文件 **21/21** 通过；`node --check` 与 OpenAPI JSON 校验通过。线上 HTTPS 规格返回 0.6.0、7 条路径及 `dismissManagedMember`；无凭据 POST 新端点返回 401（Nginx 已放行至后端）；VPS 服务与 Nginx 均 `active`，部署文件 SHA-256 与本机暂存副本一致。临时打开 `douyin` 的官方 Muse 窗口刷新连接器后，它回报 7 个工具（含 `dismissManagedMember`），`getManagerOfficeScope` 只读返回 200，未出现新审批卡、未调用解聘工具；随后关闭临时 Electron（剩余进程 0）并恢复自动审批配置。刷新后快照复核：人才市场 0 人，三条在岗任务仍为 `running`，调度器健康，无员工被误解聘。
+- **备份与回退**　VPS 备份后缀 `.bak-20261229-1513`（`src/office-scheduler.js`、`src/office-routes.js`、`public/mcc-office-connector.openapi.json`、`domain-specs` 两份规格副本与 mcc vhost）。分支 `manager-dispatch-connector` 提交 `7d0522b`，尚未合并主分支、未推送。
+- **尚未验收**　未在线上用真实经理令牌执行解聘写入（避免误退真实员工），权限与副作用仅由隔离单测和 HTTP 测试覆盖；经理不能解聘经理，解聘经理仍需 owner 操作。Codex 独立验收待执行。
