@@ -733,3 +733,10 @@
 - **分工**　作者要求退出本机全部园区窗口，并验证关机后能接活、交活。Codex 通过 DSH MCP 复用已有内存评估会话并以 steer 传达最新约束，另在同项目新开回执修复任务。DSH 完成首单试验、现场排查、调度修复与自测。Codex 独立审核、部署、比对 VPS 任务和本机进程、验证回执。Codex GPT-6.3 Astra，推理档位未记录。DSH 模型 deepseek-v4-1-flash-261214，修复会话 high，原有会话档位未核实。
 - **改动文件**　src/office-cloud-connector.js、src/office-scheduler.js、tests/office-scheduler.test.js、[验收记录](验收记录-Muse关机接单与交付-2026-12-29.md) 和本日志。DSH 代码 ecf36cf 合入本地为 dff91ad。
 - **验证**　DSH 根回归 43/43、园区后端 21/21。Codex 指出同刻派单顺序不确定和桌面实例碰撞风险，改后独立运行八个调度、目录、组织、合并、跨组织会议及后端测试文件 50/50。隔离 20 位合成成员全数成功回执后保持 ready，重复回执未续期。SSH 备份并部署两个源文件，核验服务、绑定、历史任务和实际交付。关闭本机 17 个相关进程后，11 位云端成员各自领取，10 位精准交付并恢复轮询，1 位租约超时待确认，另 9 位离线。未实际关闭电脑，全员目标仍待验收。
+
+## 2026-12-29 · Mcc Office 连接器开放经理派活工具
+
+- **分工**　DSH 实现、自测并更新线上连接器规格与 mcc 域名网关白名单；实际派单验收不在本轮范围，仍由项目作者发起。
+- **改动文件**　`public/mcc-office-connector.openapi.json` 升到 0.2.0，新增只读 `getManagerOfficeScope` 和本部门普通任务创建 `createManagedOfficeTask`；`tests/office-scheduler.test.js` 增加规格声明、经理可读管理范围并可创建任务、员工调用 403、经理令牌不能创建 owner-only `manager_plan` 的测试。后端经理接口此前已存在，本轮未改后端业务代码。
+- **怎么验证**　在独立工作树运行 `node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none tests/office-scheduler.test.js`，25/25 通过。线上规格已备份并更新，HTTPS `/mcc-office-connector.openapi.json` 返回 0.2.0 及五条路径；Nginx mcc vhost 仅为两个经理端点增加精确代理并平滑重载，无凭据请求为 401，服务未重启。临时打开一个经理账号的官方 Muse 窗口，连接器刷新后显示 5 个工具（含两个新工具），只读 `getManagerOfficeScope` 返回 200 并报告其管理范围；未调用写工具、未创建任务。临时 Electron 已退出，自动审批配置已恢复。
+- **尚未验收**　其余经理账号未刷新连接器；真实经理派工写调用尚未执行（按作者要求由作者发验收任务）。VPS 备份：domain-specs 两个 JSON 的 `.bak-20261229-1323` 与 Nginx vhost 的 `.bak-20261229-1330`。
