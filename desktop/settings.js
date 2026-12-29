@@ -15,6 +15,9 @@
   let updateBusy = false;
   let telegramState = null;
   let telegramBusy = false;
+  let groupAccounts = [];
+  let groupSelected = new Set();
+  let groupQuery = '';
   const updateView = window.CampusUpdateView || null;
 
   const STATIC_EN = {
@@ -53,8 +56,13 @@
     openDownloadDir: 'Open download folder',
     downloadNote: 'All Muse account windows save downloads to this folder. Existing files get a numbered name instead of being overwritten. Completed files are checked for size and basic MP4/ZIP signatures; invalid files are removed.',
     cardGroup: 'Group Muse cloud chat',
+    groupSearchPlaceholder: 'Search account names',
+    groupSearchAria: 'Search account names',
+    groupSelectVisible: 'Select all shown',
+    groupClear: 'Clear',
+    groupMessagePlaceholder: 'Enter the message to send to the selected accounts',
     sendGroup: 'Send to selected accounts',
-    groupNote: 'Select multiple manager accounts to send the same message to their Muse cloud chats at once; account windows can open in the background.',
+    groupNote: 'Search by name and select multiple accounts, then send the same message to their Muse cloud chats at once. Account windows can open in the background. With many accounts, search or select all shown instead of scrolling a long list.',
     cardTelegram: 'Telegram Pending-Item Push',
     telegramNote: 'When a Muse account window shows a "waiting for your choice" or "waiting for your approval" item, send a Telegram bot reminder. The desktop app must stay running with the matching account window open. The push only reminds you; it never chooses or approves for you. The Bot Token is encrypted with the OS secure storage.',
     telegramEnabledLabel: 'Enable Telegram pending-item push',
@@ -305,6 +313,32 @@
     toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
   }
 
+  function filteredGroupAccounts() {
+    const query = groupQuery.trim().toLowerCase();
+    return query
+      ? groupAccounts.filter((account) => String(account.alias || '').toLowerCase().includes(query))
+      : groupAccounts;
+  }
+
+  function renderGroupAccounts() {
+    const box = $('group-accounts');
+    if (!box) return;
+    const list = filteredGroupAccounts();
+    if (!groupAccounts.length) {
+      box.innerHTML = `<div class="group-empty">${esc(T('还没有 Muse 账号。', 'No Muse accounts yet.'))}</div>`;
+    } else if (!list.length) {
+      box.innerHTML = `<div class="group-empty">${esc(T(`没有匹配「${groupQuery.trim()}」的账号。`, `No accounts match "${groupQuery.trim()}".`))}</div>`;
+    } else {
+      box.innerHTML = list.map((account) => `
+        <label class="group-account${groupSelected.has(account.id) ? ' is-selected' : ''}">
+          <input type="checkbox" value="${esc(account.id)}" ${groupSelected.has(account.id) ? 'checked' : ''} />
+          <span title="${esc(account.alias)}">${esc(account.alias)}</span>
+        </label>`).join('');
+    }
+    const count = $('group-selected-count');
+    if (count) count.textContent = T(`已选 ${groupSelected.size} 个账号`, `${groupSelected.size} account(s) selected`);
+  }
+
   function renderUpdate() {
     const currentEl = $('update-current');
     if (!currentEl) return;
@@ -381,12 +415,48 @@
     if (api && typeof api.listAccounts === 'function') {
       try {
         const group = await api.listAccounts();
-        const box = $('group-accounts');
-        if (box && group?.ok) {
-          box.innerHTML = group.accounts.map((a) => `<label class="row" style="gap:8px;cursor:pointer;"><input type="checkbox" value="${esc(a.id)}" /><span>${esc(a.alias)}</span></label>`).join('');
+        if (group?.ok) {
+          groupAccounts = Array.isArray(group.accounts) ? group.accounts : [];
+          const known = new Set(groupAccounts.map((account) => account.id));
+          groupSelected = new Set([...groupSelected].filter((id) => known.has(id)));
+          renderGroupAccounts();
         }
       } catch { /* ignore */ }
     }
+  }
+
+  const groupSearch = $('group-search');
+  if (groupSearch) {
+    groupSearch.addEventListener('input', () => {
+      groupQuery = groupSearch.value || '';
+      renderGroupAccounts();
+    });
+  }
+  const groupBox = $('group-accounts');
+  if (groupBox) {
+    groupBox.addEventListener('change', (event) => {
+      const input = event.target?.closest?.('input[type="checkbox"]');
+      if (!input) return;
+      if (input.checked) groupSelected.add(input.value);
+      else groupSelected.delete(input.value);
+      input.closest('.group-account')?.classList.toggle('is-selected', input.checked);
+      const count = $('group-selected-count');
+      if (count) count.textContent = T(`已选 ${groupSelected.size} 个账号`, `${groupSelected.size} account(s) selected`);
+    });
+  }
+  const selectVisibleGroup = $('group-select-visible');
+  if (selectVisibleGroup) {
+    selectVisibleGroup.addEventListener('click', () => {
+      for (const account of filteredGroupAccounts()) groupSelected.add(account.id);
+      renderGroupAccounts();
+    });
+  }
+  const clearGroup = $('group-clear');
+  if (clearGroup) {
+    clearGroup.addEventListener('click', () => {
+      groupSelected.clear();
+      renderGroupAccounts();
+    });
   }
 
   const autoApproveToggle = $('auto-approve-toggle');
@@ -454,7 +524,7 @@
   const sendGroup = $('send-group-message');
   if (sendGroup) {
     sendGroup.addEventListener('click', async () => {
-      const accountIds = [...document.querySelectorAll('#group-accounts input:checked')].map((el) => el.value);
+      const accountIds = [...groupSelected];
       const text = String($('group-message')?.value || '').trim();
       if (!accountIds.length || !text) { toast(T('请选择账号并输入消息', 'Choose accounts and enter a message')); return; }
       sendGroup.disabled = true;

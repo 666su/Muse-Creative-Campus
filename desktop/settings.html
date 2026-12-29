@@ -118,6 +118,37 @@
     }
     .task-item .row { gap: 6px; }
     .task-item button { padding: 4px 9px; font-size: 12.5px; }
+    .group-picker { display: grid; gap: 8px; }
+    .group-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .group-toolbar .text-input { flex: 1 1 220px; min-width: 160px; }
+    .group-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 8px;
+      max-height: 224px;
+      overflow: auto;
+      padding: 8px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--task-bg);
+    }
+    .group-account {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+      cursor: pointer;
+    }
+    .group-account:hover { border-color: var(--line-strong); }
+    .group-account.is-selected { border-color: var(--primary-border); background: var(--task-bg); }
+    .group-account input { width: auto; flex: 0 0 auto; margin: 0; }
+    .group-account span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .group-empty { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; padding: 10px; text-align: center; }
+    .group-count { margin-left: auto; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
     progress { width: 170px; height: 10px; accent-color: var(--primary); }
     .update-notes { white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; }
     #update-error { white-space: pre-wrap; word-break: break-word; }
@@ -216,10 +247,18 @@
     </section>
     <section class="card">
       <h2 data-i18n="cardGroup">群发 Muse 云端对话</h2>
-      <div id="group-accounts" class="task-list"></div>
-      <textarea id="group-message" rows="3" style="width:100%;resize:vertical;" placeholder="输入要同时发给所选账号的内容"></textarea>
+      <div class="group-picker">
+        <div class="group-toolbar">
+          <input id="group-search" class="text-input" type="search" placeholder="搜索账号名称" aria-label="搜索账号名称" data-i18n-attr="placeholder=groupSearchPlaceholder;aria-label=groupSearchAria" autocomplete="off" />
+          <button id="group-select-visible" type="button" data-i18n="groupSelectVisible">全选当前</button>
+          <button id="group-clear" type="button" data-i18n="groupClear">清空</button>
+          <span id="group-selected-count" class="group-count">已选 0 个账号</span>
+        </div>
+        <div id="group-accounts" class="group-grid" role="group" aria-label="选择要群发的账号"></div>
+      </div>
+      <textarea id="group-message" rows="3" style="width:100%;resize:vertical;" placeholder="输入要同时发给所选账号的内容" data-i18n-attr="placeholder=groupMessagePlaceholder"></textarea>
       <div class="row"><button id="send-group-message" class="primary" type="button" data-i18n="sendGroup">发送到所选账号</button></div>
-      <p class="note" data-i18n="groupNote">可多选经理账号，一次向它们的 Muse 云端对话发送同一条消息；账号窗口可在后台打开。</p>
+      <p class="note" data-i18n="groupNote">可按名称搜索并多选账号；一次向所选账号的 Muse 云端对话发送同一条消息，账号窗口可在后台打开。账号较多时可直接搜索或全选当前筛选结果。</p>
     </section>
     <section class="card" id="telegram-card">
       <h2 data-i18n="cardTelegram">Telegram 待处理推送</h2>
