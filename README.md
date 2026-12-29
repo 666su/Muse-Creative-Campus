@@ -4,11 +4,11 @@
 
 # Muse Creative Campus
 
-Upstream 叠号 / Multi-Agent Account Manager provides multi-account and browser-environment management. Muse Creative Campus connects isolated sessions to a new five-floor 3D campus, organization and member offices, shared meeting rooms, and task collaboration. The new Electron app has its own data directory and release channel; the legacy Tauri app is retained separately with attribution.
+Muse Creative Campus is a local-first Windows workspace for running multiple Muse accounts. Each linked account uses its own isolated Chromium session and opens into a five-floor 3D campus with organization and member offices, shared meeting rooms, and task collaboration. Pick a floor or a member to open chat, dispatch, or a personal studio.
 
-Practical deployments currently use 20 Muse accounts, with expansion planned, separate from the 100-member synthetic public demo. A resident backend with configured Muse cloud connectors supports scheduled 24/7 task pickup—running the installed desktop app alone is not an always-online promise—and managers and employees can actively send and receive task-time messages through the connector; continuous 24/7 verification at the current 20-account scale is not claimed.
+Practical deployments currently use 20 Muse accounts and are planned to grow; the public demo has 100 synthetic members. With a resident backend and configured Muse cloud connectors, scheduled tasks can be picked up while the local desktop app is closed, and a separate inbox lets managers and employees actively read and write messages during a task; long-term online testing at the 20-account scale is not claimed.
 
-A local-first Windows workspace for teams that run multiple Muse accounts. Open a five-floor 3D campus, find someone by team or workstation, and move from their personal studio to chat or task dispatch. Each linked Muse account has its own isolated Chromium session on your computer.
+The new Electron app has its own data directory and release channel, and its browser-environment work builds on upstream 叠号 / Multi-Agent Account Manager; the legacy Tauri app is retained separately with attribution.
 
 [Download for Windows](https://github.com/666su/Muse-Creative-Campus/releases/latest) · [Source on GitHub](https://github.com/666su/Muse-Creative-Campus) · [See what changed](CHANGELOG.md) · [Update and release guide](docs/desktop-updates.md)
 
