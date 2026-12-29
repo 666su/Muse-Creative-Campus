@@ -791,3 +791,10 @@
 - **已完成并回读确认**　`douyin`、Muse 12、Muse 16、Muse 17、Muse 18、Muse 19、Muse 20、blog、toutiao 已完成连接器 0.6.1 刷新、计划任务提示词更新为 claim/complete 后读取 inbox 并回复/标记已读，且 `readOfficeMessages` 返回 HTTP 200（多数未读 0；Muse 16 未读 1 后已回复）。
 - **仍未确认**　Muse 3（rednote）窗口在更新连接器过程中关闭/超时，未取得完成回执；Muse 5（X）在用户登录后打开成功，但其正在执行自身任务，更新结果未确认；Muse 15 连接器已刷新为 10 个工具，计划任务更新停留在“Reading scheduling guide”，`readOfficeMessages` 仍在其本机代理隧道阶段 30 秒超时。Muse 15 与 Muse 3/5 需后续重试或由对应 Muse 完成。
 - **收尾**　所有临时 Electron 已退出，自动审批配置已恢复；真实桌面已通过快捷方式重新启动并保持运行。
+
+## 2026-12-29 · 员工消息接入全部处理完毕
+
+- **分工**　DSH 继续重试并完成剩余账号；Codex 未参与。DSH 模型 deepseek-v4-1-flash-261214，推理档位未记录。
+- **已完成**　Muse 5（X）已在真实桌面用户数据中完成连接器 0.6.1 刷新、计划任务提示词更新，`readOfficeMessages` 返回未读 0；Muse 15 在固定节点恢复后完成计划任务提示词确认，`readOfficeMessages` HTTP 200、未读 0；Muse 3（rednote）连接器与计划任务提示词已更新，其手工只读调用在代理隧道超时，但 Nginx 日志显示 Python-urllib 的 `GET /api/office/worker/connector/messages` 持续返回 200，计划任务读取链路已通。
+- **覆盖清单**　`douyin` 与 Muse 3、5、8、9、12、15、16、17、18、19、20 均已刷新到 OpenAPI 0.6.1 工具并更新「MCC Office 任务领取」计划任务提示词（claim/complete 后读取 inbox、回复、标记已读）；其中手工只读核对 `readOfficeMessages` 返回 HTTP 200 的包括 douyin、Muse 5、8、9、12、15、16、17、18、19、20，rednote 以计划任务 GET 200 日志确认。
+- **收尾**　临时 Electron 全部退出（剩余 0），自动审批配置已恢复；真实桌面已通过快捷方式重新启动并保持运行，`http://127.0.0.1:47962/api/campus/org/overview` 返回 `dataKind=real`、`realMuseConnectors=20`、20 成员 / 3 品牌 / 8 部门。未修改任何生产任务或成员状态。
