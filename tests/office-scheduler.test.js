@@ -310,6 +310,9 @@ test('Muse cloud connector completes an authorized meeting without a desktop wor
   const operations=(await spec.json()).paths;
   assert.equal(operations['/api/office/worker/connector/claim'].post.operationId,'claimOfficeTask');
   assert.equal(operations['/api/office/worker/self'].get.operationId,'checkOfficeConnectorIdentity');
+  assert.equal(operations['/api/office/worker/manager'].get.operationId,'getManagerOfficeScope');
+  assert.equal(operations['/api/office/worker/manager/jobs'].post.operationId,'createManagedOfficeTask');
+  assert.deepEqual(operations['/api/office/worker/manager/jobs'].post.requestBody.content['application/json'].schema.properties.mode.enum,['task']);
  }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}
 });
 
@@ -676,3 +679,40 @@ test('native worker may immediately quarantine only its own exact lease',()=>fix
  assert.equal(o.snapshot().jobs.find(j=>j.id===t.id).state,'uncertain');
  assert.throws(()=>o.transition(m.id,t.id,{...lease(job),state:'succeeded',result:'late'},'complete'),/expired/);
 }));
+
+test('manager connector surface exposes scope-limited dispatch and rejects employees',async()=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'mcc-manager-connector-'));
+ const owner='isolated-owner-token';
+ const app=await createApp({dataDir:path.join(base,'data'),workspaceRoot:path.join(base,'work'),token:owner});
+ try{
+  const {port}=await app.listen(0,'127.0.0.1');
+  const call=async(method,pathname,{token=owner,body}={})=>{
+   const response=await fetch('http://127.0.0.1:'+port+pathname,{
+    method,headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},
+    body:body?JSON.stringify(body):undefined,
+   });
+   return {status:response.status,data:await response.json()};
+  };
+  const department=(await call('POST','/api/office/departments',{body:{name:'Manager dispatch fixture'}})).data;
+  const manager=(await call('POST','/api/office/members',{body:{departmentId:department.id,name:'Manager',role:'manager',museUuid:randomUUID()}})).data;
+  const employee=(await call('POST','/api/office/members',{body:{departmentId:department.id,name:'Employee',museUuid:randomUUID()}})).data;
+  const scope=await call('GET','/api/office/worker/manager',{token:manager.workerToken});
+  assert.equal(scope.status,200,scope.data.error);
+  assert.equal(scope.data.department.id,department.id);
+  assert.ok(scope.data.managedDepartmentIds.includes(department.id));
+  assert.ok(scope.data.members.some(m=>m.id===employee.id));
+  const task={departmentId:department.id,requestId:randomUUID(),title:'Manager-created task',prompt:'Synthetic manager dispatch',priority:1,targetMemberId:employee.id,mode:'task'};
+  const created=await call('POST','/api/office/worker/manager/jobs',{token:manager.workerToken,body:task});
+  assert.equal(created.status,200,created.data.error);
+  assert.equal(created.data.state,'queued');
+  const repeated=await call('POST','/api/office/worker/manager/jobs',{token:manager.workerToken,body:task});
+  assert.equal(repeated.status,200,repeated.data.error);
+  assert.equal(repeated.data.repeated,true);
+  const employeeScope=await call('GET','/api/office/worker/manager',{token:employee.workerToken});
+  assert.equal(employeeScope.status,403);
+  const employeeCreate=await call('POST','/api/office/worker/manager/jobs',{token:employee.workerToken,body:{...task,requestId:randomUUID(),title:'Employee attempt'}});
+  assert.equal(employeeCreate.status,403);
+  const ownerOnlyPlan=await call('POST','/api/office/worker/manager/jobs',{token:manager.workerToken,body:{departmentId:department.id,requestId:randomUUID(),title:'Owner-only plan',prompt:'Not available via manager token',targetMemberId:manager.id,mode:'manager_plan'}});
+  assert.equal(ownerOnlyPlan.status,403);
+ }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}
+});
