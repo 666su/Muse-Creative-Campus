@@ -96,5 +96,22 @@ if (trusted) {
       ipcRenderer.on('cloud-assistant:changed', listener);
       return () => ipcRenderer.removeListener('cloud-assistant:changed', listener);
     },
+    // Shared account station: admin console + local borrow bridge. The main
+    // process holds the admin/operator tokens and runner secrets; this bridge
+    // only forwards high-level operations and never exposes credentials.
+    station: {
+      overview: () => ipcRenderer.invoke('station:overview'),
+      createStation: (input) => ipcRenderer.invoke('station:create', input),
+      updateStation: (id, patch) => ipcRenderer.invoke('station:update', { id, patch }),
+      rotateStationToken: (id) => ipcRenderer.invoke('station:rotate-token', id),
+      restartRunner: (id) => ipcRenderer.invoke('station:restart-runner', id),
+      createMember: (name) => ipcRenderer.invoke('station:create-member', name),
+      updateMember: (id, patch) => ipcRenderer.invoke('station:update-member', { id, patch }),
+      forceRelease: (leaseId) => ipcRenderer.invoke('station:force-release', leaseId),
+      borrowStatus: () => ipcRenderer.invoke('station:borrow-status'),
+      borrow: (input) => ipcRenderer.invoke('station:borrow', input),
+      renew: (leaseId) => ipcRenderer.invoke('station:renew', leaseId),
+      release: (leaseId) => ipcRenderer.invoke('station:release', leaseId),
+    },
   });
 }

@@ -1,18 +1,46 @@
 // Independent preload for Muse's two-stage "A task needs review" delivery
-// approval flow. It is registered per account session by the main process and
-// only activates for normal visible Muse account windows (or the explicit
-// local mock flag) with the task-approval argument.
+// approval flow. It is registered per account session by the main process.
 //
-// Stage 1: click the Review button next to "A task needs review" once so the
-//          approval card becomes readable.
-// Stage 2: read the card conservatively. Only a scheduled-task ZIP delivery
-//          to a public link expiring in <= 48 hours whose task name is
-//          explicitly authorized for THIS account may click that card's own
-//          Allow button. Everything else stays pending for the user.
+// Two mutually exclusive modes:
+//   * Visible account windows (--muse-task-approval=1): the existing strict
+//     remembered-ZIP flow. Stage 1 opens Review; Stage 2 only approves a
+//     scheduled-task ZIP public-link card whose task name is explicitly
+//     remembered for THIS account. Flow, scope and behavior are unchanged.
+//   * Hidden background auto-approval windows (explicit background flag, no
+//     task-approval=1): Stage 1 opens Review and Stage 2 approves only a
+//     current one-off public video/ZIP delivery when global auto-approval and
+//     background auto-approval are both enabled, the window is still a
+//     top-level account window, and the shared card analysis accepts every
+//     strict condition. Otherwise the card stays pending for manual review.
 //
-// Read-only observers and hidden background windows never run this module.
+// Read-only observers and generic hidden read-only windows never run either
+// approval mode. Pure parsing/safety analysis is shared with preload-cloud via
+// preload-task-delivery-analysis.cjs so the rules cannot drift.
 (function () {
   const { ipcRenderer } = require('electron');
+
+  const shared = globalThis.__museTaskDeliveryAnalysis;
+  if (!shared) return;
+
+  const {
+    MAX_HOURS,
+    SCOPE,
+    ALLOW_LABEL_RE,
+    DENY_LABEL_RE,
+    REVIEW_LABEL_RE,
+    normText,
+    normTaskKey,
+    extractQuestion,
+    extractUploadQuestions,
+    extractScheduledTask,
+    extractScheduledTasks,
+    extractFiles,
+    hasPublicAnyoneVisibility,
+    hasRestrictedVisibility,
+    extractExpiryHours,
+    hasSensitiveRequest,
+    analyzeTaskCardText,
+  } = shared;
 
   const PAGE_SCAN_ENABLED = /(^|\.)muse\.ai$/i.test(String(location.hostname || ''))
     || process.argv.includes('--muse-test-scan');
@@ -26,21 +54,36 @@
   const TASK_APPROVAL_ENABLED = argValue('--muse-task-approval=') === '1';
   const READONLY_OBSERVER = process.argv.includes('--muse-readonly-observer');
   const HIDDEN_BACKGROUND = process.argv.includes('--muse-hidden-background');
+  const BACKGROUND_FLAG = argValue('--muse-background-auto-approve=') === '1';
+  let autoApproveEnabled = argValue('--muse-auto-approve=') === '1';
+  // A static flag only marks this window as a background candidate. The main
+  // process must explicitly authorize it after load and only while the window
+  // is still tracked as background and not visible. A promoted/reloaded window
+  // therefore never regains background approval from stale argv flags.
+  let backgroundSettingEnabled = false;
+  const TOP_LEVEL_WINDOW = (() => {
+    try {
+      return window.top === window && !window.opener;
+    } catch {
+      return false;
+    }
+  })();
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-  if (!PAGE_SCAN_ENABLED || !TASK_APPROVAL_ENABLED || READONLY_OBSERVER || HIDDEN_BACKGROUND || !UUID_RE.test(ACCOUNT_ID)) {
-    return;
-  }
+  if (!PAGE_SCAN_ENABLED || READONLY_OBSERVER || HIDDEN_BACKGROUND || !UUID_RE.test(ACCOUNT_ID)) return;
 
-  const SCOPE = 'zip-public-link-48h';
-  const MAX_HOURS = 48;
-  const ALLOW_LABEL_RE = /^(?:allow(?:\s+once)?|允许(?:一次|本次)?|批准(?:一次)?|同意)$/i;
-  const DENY_LABEL_RE = /^(?:deny|reject|decline|cancel|拒绝(?:并取消)?|不允许|取消|不同意)$/i;
-  const REVIEW_LABEL_RE = /^(?:review(?:\s+task)?|查看(?:任务)?|审核(?:任务)?|审阅(?:任务)?|复核(?:任务)?|审查(?:任务)?)$/i;
-  const SENSITIVE_EN_RE = /\b(?:finance|financial|payment|pay|billing|invoice|refund|bank|credit\s+card|debit|transfer|withdraw|salary|payroll|tax|password|passcode|token|credential|credentials|api\s*key|secret|login|sign\s*in|account\s+settings|permission|permissions|role|roles|admin|administrator|2fa|two-factor|verification\s+code|security\s+key|delete|remove|share\s+your\s+screen|read\s+your\s+files|access\s+your)\b/i;
-  const SENSITIVE_ZH_RE = /(?:财务|付款|支付|银行|发票|退款|账单|转账|提现|工资|薪资|税|密码|口令|令牌|凭据|密钥|登录|账号设置|权限|角色|管理员|验证码|双重验证|删除|移除|读取你的文件|共享你的屏幕)/;
-  const RESTRICTED_VISIBILITY_EN_RE = /\b(?:only\s+you|private|restricted|specific\s+people|selected\s+people|organization\s+only)\b/i;
-  const RESTRICTED_VISIBILITY_ZH_RE = /(?:仅你|只有你|仅自己|私有|指定人员|特定人员|仅组织内|组织内可见|仅限本人)/;
+  const VISIBLE_MODE = TASK_APPROVAL_ENABLED;
+  const BACKGROUND_MODE_ELIGIBLE = !VISIBLE_MODE && BACKGROUND_FLAG && TOP_LEVEL_WINDOW;
+  if (!VISIBLE_MODE && !BACKGROUND_MODE_ELIGIBLE) return;
+
+  function backgroundModeActive() {
+    if (VISIBLE_MODE || !BACKGROUND_MODE_ELIGIBLE) return false;
+    return autoApproveEnabled
+      && backgroundSettingEnabled
+      && TOP_LEVEL_WINDOW
+      && !READONLY_OBSERVER
+      && !HIDDEN_BACKGROUND;
+  }
 
   let rulesSet = new Set();
   let started = false;
@@ -52,21 +95,6 @@
   const autoApprovedCards = new WeakSet();
   const clickedAllowButtons = new WeakSet();
   const reportedDecisions = new WeakMap();
-
-  function normText(value) {
-    return String(value ?? '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
-  }
-
-  function normTaskKey(value) {
-    return String(value ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
-  }
-
-  function cleanName(value) {
-    return String(value ?? '')
-      .replace(/^[\s"'“”‘’]+|[\s"'“”‘’]+$/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
 
   function isVisible(el) {
     try {
@@ -117,75 +145,33 @@
     return normText(card.innerText || card.textContent || '');
   }
 
-  function extractQuestion(text) {
-    let match = /Allow\s+([^?\n]+?)\s+to\s+upload\s+this\s+file\s+and\s+create\s+a\s+public\s+link\s+for\s+([^?\n]+?)\s*\?/i.exec(text);
-    if (match) return { actor: cleanName(match[1]), taskName: cleanName(match[2]) };
-    const patterns = [
-      /允许\s*([^?？\n]+?)\s*上传(?:此|这个|该)?文件[，,]?\s*并(?:为|给)?\s*([^?？\n]+?)\s*(?:创建|生成)(?:一个)?公开链接\s*[?？]/,
-      /允许\s*([^?？\n]+?)\s*上传(?:此|这个|该)?文件[，,]?\s*并(?:创建|生成)(?:一个)?公开链接[，,]?\s*(?:用于|为|给)?\s*([^?？\n]+?)\s*[?？]/,
-    ];
-    for (const pattern of patterns) {
-      match = pattern.exec(text);
-      if (match) return { actor: cleanName(match[1]), taskName: cleanName(match[2]) };
+  function cardFieldScore(text) {
+    let score = 0;
+    if (extractScheduledTasks(text).length > 0 || extractScheduledTask(text)) score += 1;
+    if (extractFiles(text).length > 0) score += 1;
+    if (hasPublicAnyoneVisibility(text) || /Anyone\s+with\s+the\s+link|任何(?:拥有|有|拿到|获得)?链接的人|Expires?\s|Expiration|有效期|过期时间|到期时间/i.test(text)) score += 1;
+    return score;
+  }
+
+  function hasQuestionlessCardBlock(node) {
+    let descendants = [];
+    try {
+      descendants = [...node.querySelectorAll('section, article, [role="dialog"], div')];
+    } catch {
+      return false;
     }
-    return null;
-  }
-
-  function extractScheduledTask(text) {
-    let match = /This\s+is\s+for\s+the\s+scheduled\s+task\s*[:：]?\s*(?:[“"']([^”"']+)[”"']|([^.。\n]+?))(?:\s*[.。]|\s|$)/i.exec(text);
-    if (match) return cleanName(match[1] || match[2]);
-    match = /(?:这是|此任务)(?:为|针对|用于)?\s*(?:计划任务|定时任务)\s*[:：]?\s*(?:[“"']([^”"']+)[”"']|([^。.?？\n]+?))(?:\s*[。.]|\s|$)/.exec(text);
-    if (match) return cleanName(match[1] || match[2]);
-    match = /(?:scheduled\s+task|计划任务|定时任务)\s*[:：]?\s*[“"']([^”"']+)[”"']/i.exec(text);
-    return match ? cleanName(match[1]) : '';
-  }
-
-  function extractFiles(text) {
-    const files = [];
-    const pattern = /(?:^|\s)(?:File|文件)\s*[:：]?\s*([^\s]+)/g;
-    let match;
-    while ((match = pattern.exec(text))) {
-      const name = String(match[1] || '')
-        .replace(/^["'“”‘’]+|["'“”‘’，,。；;）)]+$/g, '')
-        .trim();
-      // A real file label carries a dot/extension. This avoids treating
-      // "File size ..." as a second file while still rejecting unknown types
-      // such as report.pdf (no dotless names are auto-approved either).
-      if (name && name.includes('.')) files.push(name);
+    for (const el of descendants) {
+      if (el === node) continue;
+      const text = cardText(el);
+      if (!text || text.length > 7000) continue;
+      if (extractUploadQuestions(text).length > 0) continue;
+      if (cardFieldScore(text) < 2) continue;
+      const clickables = visibleClickables(el);
+      const hasAllow = clickables.some((item) => hasLabel(item, ALLOW_LABEL_RE) && !hasLabel(item, DENY_LABEL_RE));
+      const hasDeny = clickables.some((item) => hasLabel(item, DENY_LABEL_RE));
+      if (hasAllow && hasDeny) return true;
     }
-    return files;
-  }
-
-  function hasPublicAnyoneVisibility(text) {
-    if (/Anyone\s+with\s+the\s+link\s+can\s+access\s+this\s+file/i.test(text)) return true;
-    return /(?:任何(?:拥有|有|拿到|获得)?链接的人(?:都)?(?:可以|能)访问(?:此|该|这个)?文件|拥有链接的任何人(?:都)?(?:可以|能)访问(?:此|该|这个)?文件)/.test(text);
-  }
-
-  function extractExpiryHours(text) {
-    if (/(?:never|no\s+expir|永不过期|永久有效|无期限|不限时间)/i.test(text)) {
-      return { hours: null, unlimited: true };
-    }
-    let match = /(?:Expires?\s*(?:In|in)?|Expiration)\s*[:：]?\s*(?:不超过|最长|最多)?\s*(\d+(?:\.\d+)?)\s*(hrs?|hours?|h|mins?|minutes?|days?|d|小时|分钟|天)/i.exec(text);
-    if (!match) {
-      match = /(?:有效期|过期时间|到期时间)\s*[:：]?\s*(?:不超过|最长|最多)?\s*(\d+(?:\.\d+)?)\s*(小时|分钟|天|hrs?|hours?|mins?|minutes?|days?|d)/i.exec(text);
-    }
-    if (!match) return { hours: null, missing: true };
-    const value = Number(match[1]);
-    const unit = String(match[2]).toLowerCase();
-    let hours;
-    if (/^(?:h|hr|hrs|hour|hours|小时)$/.test(unit)) hours = value;
-    else if (/^(?:min|mins|minute|minutes|分钟)$/.test(unit)) hours = value / 60;
-    else if (/^(?:d|day|days|天)$/.test(unit)) hours = value * 24;
-    else return { hours: null, missing: true };
-    return { hours };
-  }
-
-  function hasSensitiveRequest(text) {
-    return SENSITIVE_EN_RE.test(text) || SENSITIVE_ZH_RE.test(text);
-  }
-
-  function hasRestrictedVisibility(text) {
-    return RESTRICTED_VISIBILITY_EN_RE.test(text) || RESTRICTED_VISIBILITY_ZH_RE.test(text);
+    return false;
   }
 
   function findReviewTriggers() {
@@ -213,11 +199,24 @@
     const cards = new Set();
     for (const allowButton of visibleClickables(document)) {
       if (!hasLabel(allowButton, ALLOW_LABEL_RE) || hasLabel(allowButton, DENY_LABEL_RE)) continue;
-      let node = allowButton.parentElement;
+      let buttonBox = allowButton.parentElement;
+      let boxDepth = 0;
+      while (buttonBox && buttonBox !== document.body && buttonBox !== document.documentElement
+        && !visibleClickables(buttonBox).some((el) => hasLabel(el, DENY_LABEL_RE))) {
+        buttonBox = buttonBox.parentElement;
+        boxDepth += 1;
+        if (boxDepth > 6) {
+          buttonBox = null;
+          break;
+        }
+      }
+      if (!buttonBox) continue;
+      let node = buttonBox;
       for (let depth = 0; depth < 10 && node && node !== document.body && node !== document.documentElement; depth += 1, node = node.parentElement) {
         const text = cardText(node);
         if (!text || text.length > 7000) continue;
-        if (!extractQuestion(text)) continue;
+        if (extractUploadQuestions(text).length === 0) continue;
+        if (hasQuestionlessCardBlock(node)) break;
         const hasDeny = visibleClickables(node).some((el) => hasLabel(el, DENY_LABEL_RE));
         if (hasDeny) {
           cards.add(node);
@@ -228,51 +227,37 @@
     return [...cards];
   }
 
-  function analyzeCard(card) {
-    const text = cardText(card);
-    const question = extractQuestion(text);
-    if (!question) return null;
+  function analyzeCard(card, options = {}) {
+    const background = options.mode === 'background';
+    const parsed = analyzeTaskCardText(cardText(card), { mode: background ? 'background' : 'visible' });
+    if (!parsed) return null;
     const buttons = visibleClickables(card);
     const allowButtons = buttons.filter((el) => hasLabel(el, ALLOW_LABEL_RE) && !hasLabel(el, DENY_LABEL_RE));
     const denyButtons = buttons.filter((el) => hasLabel(el, DENY_LABEL_RE));
-    const detailTask = extractScheduledTask(text);
-    const files = extractFiles(text);
-    const fileType = files.length === 1 && /\.zip$/i.test(files[0]) ? 'zip' : (files.length ? 'other' : 'missing');
-    const visibility = hasPublicAnyoneVisibility(text) && !hasRestrictedVisibility(text)
-      ? 'anyone_with_link'
-      : 'other';
-    const expiry = extractExpiryHours(text);
-    const expiresInHours = Number.isFinite(expiry.hours) ? Math.round(expiry.hours * 100) / 100 : null;
-    const taskName = cleanName(detailTask || question.taskName);
-    let reason = 'ok';
+    let reason = parsed.reason;
     if (allowButtons.length === 0 || denyButtons.length === 0) reason = 'missing_buttons';
     else if (allowButtons.length > 1 || denyButtons.length > 1) reason = 'ambiguous_buttons';
-    else if (hasSensitiveRequest(text)) reason = 'sensitive_request';
-    else if (!detailTask) reason = 'missing_task_detail';
-    else if (normTaskKey(detailTask) !== normTaskKey(question.taskName)) reason = 'task_name_mismatch';
-    else if (files.length === 0) reason = 'missing_file';
-    else if (files.length > 1) reason = 'multiple_files';
-    else if (fileType !== 'zip') reason = 'file_not_zip';
-    else if (visibility !== 'anyone_with_link') reason = 'visibility_not_public';
-    else if (!Number.isFinite(expiry.hours)) reason = 'expiry_missing_or_unlimited';
-    else if (expiry.hours <= 0) reason = 'expiry_invalid';
-    else if (expiry.hours > MAX_HOURS) reason = 'expiry_exceeds_48h';
-
     const constraintsOk = reason === 'ok';
-    const ruleMatched = constraintsOk && rulesSet.has(normTaskKey(detailTask));
-    if (constraintsOk && !ruleMatched) reason = 'rule_not_authorized';
-    if (ruleMatched) reason = 'rule_matched';
+    const meta = {
+      ...parsed.meta,
+      reason,
+    };
+    if (background) {
+      meta.rememberable = constraintsOk;
+      return {
+        allowButton: allowButtons.length === 1 ? allowButtons[0] : null,
+        allowed: constraintsOk,
+        meta,
+      };
+    }
+    const ruleMatched = constraintsOk && rulesSet.has(normTaskKey(meta.taskName));
+    if (constraintsOk && !ruleMatched) meta.reason = 'rule_not_authorized';
+    if (ruleMatched) meta.reason = 'rule_matched';
+    meta.rememberable = constraintsOk && !ruleMatched;
     return {
       allowButton: allowButtons.length === 1 ? allowButtons[0] : null,
       ruleMatched,
-      meta: {
-        taskName,
-        fileType: fileType === 'zip' ? 'zip' : 'other',
-        visibility,
-        expiresInHours,
-        reason,
-        rememberable: constraintsOk && !ruleMatched,
-      },
+      meta,
     };
   }
 
@@ -313,6 +298,8 @@
   function scan() {
     if (!started) return;
     if (READONLY_OBSERVER || HIDDEN_BACKGROUND) return;
+    const backgroundMode = backgroundModeActive();
+    if (!VISIBLE_MODE && !backgroundMode) return;
 
     for (const trigger of findReviewTriggers()) {
       if (handledTriggers.has(trigger)) continue;
@@ -323,8 +310,34 @@
 
     const pending = [];
     for (const card of findReviewCards()) {
-      const info = analyzeCard(card);
+      const info = analyzeCard(card, backgroundMode ? { mode: 'background' } : { mode: 'visible' });
       if (!info) continue;
+
+      if (backgroundMode) {
+        const canClick = info.allowed
+          && info.allowButton
+          && !autoApprovedCards.has(card)
+          && !clickedAllowButtons.has(info.allowButton);
+        if (canClick) {
+          autoApprovedCards.add(card);
+          clickedAllowButtons.add(info.allowButton);
+          try {
+            card.setAttribute('data-muse-task-approval', 'auto-approved');
+            card.setAttribute('data-muse-task-upload-auto-approved', '1');
+          } catch { /* ignore */ }
+          try { info.allowButton.click(); } catch { /* ignore */ }
+          scheduleScan(300);
+          continue;
+        }
+        if (!autoApprovedCards.has(card)) {
+          try {
+            card.setAttribute('data-muse-task-approval', 'pending');
+            card.setAttribute('data-muse-task-approval-task', info.meta.taskName || '');
+          } catch { /* ignore */ }
+        }
+        continue;
+      }
+
       const canClick = info.ruleMatched
         && info.allowButton
         && !autoApprovedCards.has(card)
@@ -357,7 +370,7 @@
         reportDecision(card, info.meta, 'needs_user_review', info.meta.reason);
       }
     }
-    sendPending(pending);
+    if (VISIBLE_MODE) sendPending(pending);
   }
 
   function applyRules(list) {
@@ -387,12 +400,20 @@
       if (!payload || String(payload.accountId || '').toLowerCase() !== ACCOUNT_ID) return;
       applyRules(payload.rules);
     });
+    ipcRenderer.on('muse:auto-approve', (_event, enabled) => {
+      autoApproveEnabled = enabled === true;
+      scheduleScan(30);
+    });
+    ipcRenderer.on('muse:background-auto-approve', (_event, enabled) => {
+      backgroundSettingEnabled = enabled === true;
+      scheduleScan(30);
+    });
   } catch { /* ignore */ }
 
   function start() {
     if (started) return;
     started = true;
-    loadRules();
+    if (VISIBLE_MODE) loadRules();
     timer = setInterval(scan, 700);
     try {
       observer = new MutationObserver(() => scheduleScan());
@@ -420,7 +441,7 @@
       if (timer) clearInterval(timer);
       if (observer) observer.disconnect();
       if (scanTimer) clearTimeout(scanTimer);
-      ipcRenderer.send('muse:task-approval-state', { accountId: ACCOUNT_ID, pending: [] });
+      if (VISIBLE_MODE) ipcRenderer.send('muse:task-approval-state', { accountId: ACCOUNT_ID, pending: [] });
     } catch { /* ignore */ }
   });
 })();

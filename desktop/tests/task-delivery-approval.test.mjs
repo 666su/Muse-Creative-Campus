@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
   TASK_DELIVERY_SCOPE,
@@ -15,6 +16,8 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '../..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const require = createRequire(import.meta.url);
+const taskCardAnalysis = require(path.join(root, 'desktop/preload-task-delivery-analysis.cjs'));
 const ID_A = 'a1111111-1111-4111-8111-111111111111';
 const ID_B = 'b2222222-2222-4222-8222-222222222222';
 
@@ -157,24 +160,99 @@ test('main approval manager enforces account mapping, observer denial, and metad
 
 test('independent preload guards observer/hidden windows, validates Chinese visibility, and only clicks a matched card Allow', () => {
   const preload = read('desktop/preload-task-approval.cjs');
+  const analysis = read('desktop/preload-task-delivery-analysis.cjs');
   assert.match(preload, /--muse-task-approval=/);
+  assert.match(preload, /--muse-background-auto-approve=/);
   assert.match(preload, /--muse-readonly-observer/);
   assert.match(preload, /--muse-hidden-background/);
-  assert.match(preload, /if \(!PAGE_SCAN_ENABLED \|\| !TASK_APPROVAL_ENABLED \|\| READONLY_OBSERVER \|\| HIDDEN_BACKGROUND/);
-  assert.match(preload, /SCOPE = 'zip-public-link-48h'/);
-  assert.match(preload, /MAX_HOURS = 48/);
-  assert.match(preload, /RESTRICTED_VISIBILITY_EN_RE/);
-  assert.match(preload, /RESTRICTED_VISIBILITY_ZH_RE/);
-  assert.match(preload, /return RESTRICTED_VISIBILITY_EN_RE\.test\(text\) \|\| RESTRICTED_VISIBILITY_ZH_RE\.test\(text\)/);
-  assert.match(preload, /SENSITIVE_EN_RE\.test\(text\) \|\| SENSITIVE_ZH_RE\.test\(text\)/);
-  assert.match(preload, /to\\s\+upload\\s\+this\\s\+file\\s\+and\\s\+create\\s\+a\\s\+public\\s\+link\\s\+for/);
-  assert.match(preload, /允许\\s\*\(\[\^\?？\\n\]\+/);
+  assert.match(preload, /__museTaskDeliveryAnalysis/);
+  assert.match(preload, /if \(!PAGE_SCAN_ENABLED \|\| READONLY_OBSERVER \|\| HIDDEN_BACKGROUND/);
+  assert.match(preload, /BACKGROUND_MODE_ELIGIBLE/);
+  assert.match(preload, /window\.top === window && !window\.opener/);
+  assert.match(preload, /autoApproveEnabled/);
+  assert.match(preload, /backgroundSettingEnabled/);
+  assert.match(analysis, /SCOPE = 'zip-public-link-48h'/);
+  assert.match(analysis, /MAX_HOURS = 48/);
+  assert.match(analysis, /RESTRICTED_VISIBILITY_EN_RE/);
+  assert.match(analysis, /RESTRICTED_VISIBILITY_ZH_RE/);
+  assert.match(analysis, /RESTRICTED_VISIBILITY_EN_RE\.test\(value\) \|\| RESTRICTED_VISIBILITY_ZH_RE\.test\(value\)/);
+  assert.match(analysis, /SENSITIVE_EN_RE\.test\(value\) \|\| SENSITIVE_ZH_RE\.test\(value\)/);
+  assert.match(analysis, /to\\s\+upload\\s\+this\\s\+file\\s\+and\\s\+create\\s\+a\\s\+public\\s\+link\\s\+for/);
+  assert.match(analysis, /允许\\s\*\(\[\^\?？\\n\]\+/);
+  assert.match(analysis, /normalizeSeparators/);
+  assert.match(analysis, /account\|accounts/);
+  assert.match(analysis, /VIDEO_EXTENSIONS/);
+  assert.match(analysis, /BACKGROUND_EXTENSIONS/);
   assert.match(preload, /data-muse-task-approval/);
+  assert.match(preload, /data-muse-task-upload-auto-approved/);
   assert.match(preload, /autoApprovedCards/);
   assert.match(preload, /clickedAllowButtons/);
   assert.match(preload, /if \(canClick\)/);
   assert.match(preload, /rulesSet\.has\(normTaskKey\(info\.meta\.taskName\)\)/);
   assert.doesNotMatch(preload, /fileName:\s*info|publicLink:|content:/);
+});
+
+test('shared card analysis accepts only one matching public video/ZIP and rejects sensitive or ambiguous cards', () => {
+  const TASK = 'Breaking Cn Clips Watch';
+  const base = (overrides = {}) => {
+    const values = Object.assign({
+      questionTask: TASK,
+      detailTask: TASK,
+      question: `Allow Jason to upload this file and create a public link for ${TASK}?`,
+      detail: `This is for the scheduled task “${TASK}”.`,
+      file: 'runway10-full.mp4',
+      visibility: 'Anyone with the link can access this file',
+      expiry: 'Expires In 48 hr',
+    }, overrides);
+    return `Needs review ${values.question} ${values.detail} File ${values.file} Size 12.4 MB Visibility ${values.visibility} ${values.expiry} Allow Deny`;
+  };
+  const reason = (text, mode = 'background') => {
+    const result = taskCardAnalysis.analyzeTaskCardText(text, { mode });
+    return result ? result.reason : null;
+  };
+
+  assert.equal(reason(base()), 'ok');
+  assert.equal(reason(base({ file: 'archive.zip' })), 'ok');
+  assert.equal(reason(base({ file: 'archive.zip' }), 'visible'), 'ok');
+  assert.equal(reason(base(), 'visible'), 'file_not_zip');
+
+  // Sensitive words must still match when a file name uses separators such as
+  // account_password.zip (the old \bpassword\b check missed the underscore).
+  assert.equal(reason(base({ file: 'account_password.zip' })), 'sensitive_request');
+  assert.equal(reason(base({ file: 'account-password.mp4' })), 'sensitive_request');
+  assert.equal(reason(base({ file: 'account.settings.zip' })), 'sensitive_request');
+  assert.equal(reason(base({ detail: `This is for the scheduled task “${TASK}”. Pay the finance invoice.` })), 'sensitive_request');
+  assert.equal(reason(base({ detail: `This is for the scheduled task “${TASK}”. 删除文件` })), 'sensitive_request');
+
+  assert.equal(reason(base({ file: 'report.pdf' })), 'file_not_supported');
+  assert.equal(reason(base({ file: 'clip.mp4 notes.pdf' })), 'multiple_files');
+  assert.equal(reason(base({ file: 'clip.mp4 archive.zip' })), 'multiple_files');
+  assert.equal(reason(base({ file: 'unknown' })), 'missing_file');
+  assert.equal(reason(base({ detailTask: 'Other Task', detail: 'This is for the scheduled task “Other Task”.' })), 'task_name_mismatch');
+  assert.equal(reason(base({ detail: '' })), 'missing_task_detail');
+  assert.equal(reason(base({ visibility: 'Anyone with the link can access this file (Only you can access)' })), 'visibility_not_public');
+  assert.equal(reason(base({ visibility: 'Only you can access this file' })), 'visibility_not_public');
+  assert.equal(reason(base({ expiry: 'Expires In 48.5 hr' })), 'expiry_exceeds_48h');
+  // Compare the unrounded value: 48.004 must not round down to 48 and pass.
+  assert.equal(reason(base({ expiry: 'Expires In 48.004 hr' })), 'expiry_exceeds_48h');
+  assert.equal(reason(base({ expiry: 'Expires In 48.001 hours' })), 'expiry_exceeds_48h');
+  assert.equal(reason(base({ expiry: 'Expires In 2881 min' })), 'expiry_exceeds_48h');
+  assert.equal(reason(base({ expiry: 'Expires In 72 hr' })), 'expiry_exceeds_48h');
+  assert.equal(reason(base({ expiry: 'Expires In 0 hr' })), 'expiry_invalid');
+  assert.equal(reason(base({ expiry: 'Expires In 48 hx' })), 'expiry_missing_or_unlimited');
+  assert.equal(reason(base({ expiry: 'Expires In 48 hr (Expired)' })), 'expiry_expired');
+  assert.equal(reason(base({ expiry: 'Expires In 48 hr, not valid' })), 'expiry_expired');
+  assert.equal(reason(base({ expiry: 'Expires In 48 hr, 已过期' })), 'expiry_expired');
+  assert.equal(reason(base({ expiry: 'Expires In 48 hr, but Expiration: 72 hr' })), 'expiry_ambiguous');
+  assert.equal(reason(base({ expiry: 'Expires In 48 hr / Never expires' })), 'expiry_missing_or_unlimited');
+  assert.equal(reason(base({ expiry: 'Never' })), 'expiry_missing_or_unlimited');
+  assert.equal(reason(base({ expiry: '' })), 'expiry_missing_or_unlimited');
+  assert.equal(reason(base({ visibility: 'Anyone with the link can access this file, not public' })), 'visibility_not_public');
+  assert.equal(reason(base({ visibility: 'Anyone with the link can access this file, 不公开' })), 'visibility_not_public');
+  assert.equal(taskCardAnalysis.analyzeTaskCardText(base({ expiry: 'Expires In 48.004 hr' }), { mode: 'background' }).meta.expiresInHours, 48);
+  assert.equal(reason(base({ question: `Allow Jason to upload this file and create a public link for ${TASK}? Allow Jason to upload this file and create a public link for Other Task?` })), 'ambiguous_upload_question');
+  assert.equal(reason(`${base()} This is for the scheduled task “Other Task”.`), 'ambiguous_task_detail');
+  assert.equal(reason('Allow Jason to upload this file and create a public link for Breaking Watch? This is for the scheduled task “Breaking Watch”. 财务 invoice. File x.zip Visibility Anyone with the link can access this file Expires In 48 hr'), 'sensitive_request');
 });
 
 test('legacy global Allow skips the whole Needs review region and observer/hidden windows', () => {
@@ -195,8 +273,13 @@ test('main process wires the independent preload and settings IPC without replac
   const main = read('desktop/main.mjs');
   assert.match(main, /import \{ createTaskDeliveryApproval \} from '\.\/task-delivery-approval\.mjs'/);
   assert.match(main, /preload-task-approval\.cjs/);
+  assert.match(main, /preload-task-delivery-analysis\.cjs/);
   assert.match(main, /ses\.registerPreloadScript\(/);
   assert.match(main, /--muse-task-approval=/);
+  assert.match(main, /options\.background === true && options\.autoApprove !== false/);
+  assert.match(main, /function popupPreloadArgs\(preloadArgs\)/);
+  assert.match(main, /backgroundAutoApproveIds\.has\(accountId\) && !win\.isVisible\(\)/);
+  assert.match(main, /backgroundAutoApproveIds\.delete\(account\.id\)/);
   assert.match(main, /taskApprovalAllowedWebContents/);
   assert.match(main, /isTaskApprovalAllowed: \(wc\) => Boolean\(wc && taskApprovalAllowedWebContents\.has\(wc\)\)/);
   assert.match(main, /function isTrustedSettingsSender\(event\)/);

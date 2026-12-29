@@ -101,11 +101,14 @@ if (env && typeof env === 'object') {
     /^同意$/,
   ];
   const DENY_PATTERN = /deny|reject|decline|cancel|never|block|拒绝|取消|不允许|不批准|禁止/i;
+  const TASK_UPLOAD_QUESTION_RE = /Allow\s+.+?\s+to\s+upload\s+this\s+file\s+and\s+create\s+a\s+public\s+link/i;
+  const TASK_UPLOAD_QUESTION_ZH_RE = /允许\s*.+?\s*上传(?:此|这个|该)?文件.*(?:创建|生成).*公开链接/;
 
   // The two-stage "A task needs review" delivery flow is owned by the
   // independent task-approval preload. The legacy global Allow clicker must
   // never click an Allow button inside that region, including cards that do
-  // not match an authorized task rule.
+  // not match an authorized task rule. The upload-question checks cover cards
+  // whose review heading is absent or rendered outside the ancestor scan.
   function isTaskReviewRegion(el) {
     let node = el;
     for (let depth = 0; depth < 8 && node && node !== document.body && node !== document.documentElement; depth += 1, node = node.parentElement) {
@@ -115,6 +118,7 @@ if (env && typeof env === 'object') {
       if (/(?:scheduled\s+task|计划任务|定时任务)/i.test(text)
         && /(?:upload\s+this\s+file|上传(?:此|这个|该)?文件)/i.test(text)
         && /(?:public\s+link|公开链接)/i.test(text)) return true;
+      if (TASK_UPLOAD_QUESTION_RE.test(text) || TASK_UPLOAD_QUESTION_ZH_RE.test(text)) return true;
       if (/(?:有)?任务(?:需要|待)(?:你|您)?(?:审核|审阅|复核|审查)/.test(text)) return true;
     }
     return false;
@@ -417,21 +421,55 @@ if (env && typeof env === 'object') {
     }, delay);
   }
 
-  function choosePrompt(promptId, optionIndex) {
+  function choosePrompt(promptId, optionIndex, expectedLabel) {
     const id = String(promptId || '');
     const index = Number(optionIndex);
     if (!id || !Number.isInteger(index) || index < 0) return { ok: false, error: '无效的选项。' };
-    let entry = lastElements.elements.find((item) => item.id === id);
-    if (!entry) {
-      try {
-        const fresh = collectPrompts();
-        lastElements = fresh;
-        entry = fresh.elements.find((item) => item.id === id);
-      } catch { /* ignore */ }
+    const norm = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
+    const expected = norm(expectedLabel);
+    const fail = (message) => {
+      scheduleReport(0);
+      return { ok: false, error: message };
+    };
+    // Always collect the current DOM; lastElements is only a cache for the
+    // scanner. A navigation, re-render or second approval card must never make
+    // an old cached element or option index get clicked.
+    let fresh;
+    try {
+      fresh = collectPrompts();
+    } catch {
+      fresh = { prompts: [], elements: [] };
     }
-    if (!entry) return { ok: false, error: '这个选择已经不在页面上了，请刷新后重试。' };
-    const target = entry.els[index];
-    if (!target || !target.isConnected) return { ok: false, error: '选项按钮已失效，请刷新后重试。' };
+    lastElements = fresh;
+    const prompt = fresh.prompts.find((item) => item.id === id);
+    const entry = fresh.elements.find((item) => item.id === id);
+    const option = prompt?.options?.[index];
+    const target = entry?.els?.[index];
+    if (!prompt || !entry || !option || !target) {
+      return fail('这个选择已经不在页面上了，请刷新后重试。');
+    }
+    const optionLabel = norm(option.label);
+    if (!optionLabel || (expected && expected !== optionLabel)) {
+      return fail('选项内容已变化，请使用最新消息或刷新后重试。');
+    }
+    let targetLabel = '';
+    try { targetLabel = norm(labelOf(target)); } catch { targetLabel = ''; }
+    if (targetLabel !== optionLabel) {
+      return fail('选项内容已变化，请使用最新消息或刷新后重试。');
+    }
+    let clickable = false;
+    try {
+      clickable = target instanceof HTMLElement
+        && target.isConnected
+        && target.matches(CLICKABLE)
+        && !target.disabled
+        && target.getAttribute('aria-disabled') !== 'true'
+        && isVisible(target)
+        && window.getComputedStyle(target).pointerEvents !== 'none';
+    } catch {
+      clickable = false;
+    }
+    if (!clickable) return fail('选项按钮已失效，请刷新后重试。');
     try {
       target.click();
     } catch (error) {
@@ -439,12 +477,21 @@ if (env && typeof env === 'object') {
     }
     scheduleReport(120);
     setTimeout(scanAndReport, 700);
-    return { ok: true };
+    // This only records the DOM click. Muse business completion is confirmed
+    // later when the pending item disappears from the page.
+    return {
+      ok: true,
+      clicked: true,
+      pendingConfirmation: true,
+      promptId: id,
+      optionIndex: index,
+      label: optionLabel,
+    };
   }
 
   try {
     contextBridge.exposeInMainWorld('__museCampusPromptBridge', {
-      choose: (promptId, optionIndex) => choosePrompt(promptId, optionIndex),
+      choose: (promptId, optionIndex, expectedLabel) => choosePrompt(promptId, optionIndex, expectedLabel),
       list: () => lastElements.prompts,
     });
   } catch { /* ignore */ }

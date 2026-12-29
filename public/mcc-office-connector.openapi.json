@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "MCC Office",
-    "version": "0.2.0",
-    "description": "Claim and complete a single organizational task assigned to the account connected to MCC, and exchange pull-based member messages while a task is running. The API does not access Meta account credentials or manage approval settings. Messages are stored in the office inbox and are marked read by the recipient; they are never pushed into a running task or an existing cloud conversation."
+    "version": "0.7.0",
+    "description": "Claim and complete an office task assigned to the connected account, and let manager-role accounts read their managed scope, create ordinary tasks within it, cancel tasks that are still queued, and dismiss employees in their managed departments back to the talent pool. Cloud-connector task leases renew automatically while the assigned member remains employed; no manual renewal call is needed. Disabling the member or returning them to the talent pool stops renewal and cancels their active connector task. 0.6.2 keeps every 0.6.0 operation, the 0.6.1 pull-based inbox messaging actions, and makes an active assignment resumable: claimOfficeTask returns the same job with its prompt and lease fields when the original connector still owns it, so a worker that lost local context can recover without creating a second task. 0.7.0 adds an isolated shared artifact relay: employees upload delivery files to MCC, authorized managers receive them by artifact ID, and the relay deletes a file after a manager receives it or at its expiry time. A task created with createManagedOfficeTask is a queued task and is not an inbox message; it does not interrupt or wake a running employee. Existing queued tasks are not migrated or cancelled by these message actions. The API does not access Meta account credentials or manage approval settings."
   },
   "servers": [{ "url": "/" }],
   "security": [{ "mccWorkerToken": [] }],
@@ -38,7 +38,7 @@
       "post": {
         "operationId": "claimOfficeTask",
         "summary": "Claim and start one assigned office task",
-        "description": "Write. Call only for an authorized office workflow. A successful claim reserves a single task for ten minutes. If no task is returned, no new work was assigned. If the result has an activeJobId, do not restart that task. For manager_plan, return a JSON string with only the authorized proposals using the supplied expectedResult structure. For an ordinary meeting turn, return only the requested text. The optional messaging object is a backward-compatible hint that independent message tools are available while a task is running; it does not change the task, lease, presence, or heartbeat.",
+        "description": "Write. Call only for an authorized office workflow. A successful claim reserves a single task until leaseUntil (30 minutes by default); cloud-connector leases renew automatically while the assigned member remains employed, so long-running tasks need no manual renewal call. If no task is returned, no new work was assigned. If the result has an activeJobId with a non-null job and resumed=true, this is the SAME assignment owned by this connector (for example after losing local context); use the returned prompt and leaseId/leaseVersion to continue or complete that one task, without creating or executing a second task. If activeJobId is present but job is null, do not restart that task. For manager_plan, return a JSON string with only the authorized proposals using the supplied expectedResult structure. For an ordinary meeting turn, return only the requested text.",
         "responses": {
           "200": {
             "description": "New assignment, idle result, or a prior assignment that remains active",
@@ -51,6 +51,7 @@
                     "state": { "type": "string", "enum": ["idle", "leased", "running", "uncertain"] },
                     "activeJobId": { "type": "string", "format": "uuid" },
                     "job": { "$ref": "#/components/schemas/Assignment" },
+                    "resumed": { "type": "boolean", "description": "True when job is the same active assignment returned for recovery; resume it once instead of creating a new task." },
                     "messaging": { "$ref": "#/components/schemas/MessagingHint" }
                   }
                 }
@@ -66,7 +67,7 @@
       "post": {
         "operationId": "completeOfficeTask",
         "summary": "Record the result of an assigned office task",
-        "description": "Write. Submit only the actual result for the current assignment. After a lost acknowledgement, retry the same submission once without running the task again. A rejected or expired assignment requires reconciliation before starting further work.",
+        "description": "Write. Submit only the actual result for the current assignment. After a lost acknowledgement, retry the same submission once without running the task again. Cloud-connector leases renew automatically while the assigned member remains employed, so long-running tasks stay active until completion or employment ends. A cancelled, reconciled, or reassigned assignment rejects that stale lease.",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
         ],
@@ -92,7 +93,153 @@
           "400": { "description": "Malformed completion or empty result" },
           "401": { "description": "Invalid member token" },
           "404": { "description": "No matching assignment for this account" },
-          "409": { "description": "Expired assignment, invalid lease, or conflicting result" }
+          "409": { "description": "Cancelled, reconciled, or reassigned assignment, invalid lease, or conflicting result" }
+        }
+      }
+    },
+    "/api/office/worker/manager": {
+      "get": {
+        "operationId": "getManagerOfficeScope",
+        "summary": "Read the manager's managed departments, members, and office work",
+        "description": "Read only. Manager-role accounts only; employees receive 403. Returns the manager's managed departments, members, manager directory, borrowable employees, recent jobs, transfers, meetings, messages, and talent pool. Use this to choose departmentId and an optional targetMemberId before creating a task.",
+        "responses": {
+          "200": {
+            "description": "Manager scope and the office work visible to this manager",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["department", "departments", "managedDepartmentIds", "members", "jobs"],
+                  "properties": {
+                    "time": { "type": "integer" },
+                    "department": { "type": "object", "nullable": true },
+                    "departments": { "type": "array", "items": { "type": "object" } },
+                    "managedDepartmentIds": { "type": "array", "items": { "type": "string", "format": "uuid" } },
+                    "companyId": { "type": "string", "format": "uuid", "nullable": true },
+                    "members": { "type": "array", "items": { "type": "object" } },
+                    "jobs": { "type": "array", "items": { "type": "object" } }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "Manager role required" }
+        }
+      }
+    },
+    "/api/office/worker/manager/jobs": {
+      "post": {
+        "operationId": "createManagedOfficeTask",
+        "summary": "Create one ordinary office task in a department managed by this manager",
+        "description": "Write. Manager-role accounts only; employees receive 403. Creates one queued task in a department the manager is authorized to manage. Use getManagerOfficeScope to choose departmentId and, if needed, targetMemberId. Omit targetMemberId to let an eligible employee in the department claim it. Only mode=task is accepted; manager_plan is owner-only and is rejected from a manager token. Reuse requestId only for an identical retry. This does not modify credentials, approvals, or member roles.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["departmentId", "requestId", "title", "prompt"],
+                "properties": {
+                  "departmentId": { "type": "string", "format": "uuid" },
+                  "requestId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Unique idempotency key for this manager; reuse only for an identical retry." },
+                  "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+                  "prompt": { "type": "string", "minLength": 1, "maxLength": 20000 },
+                  "priority": { "type": "integer", "minimum": 0, "maximum": 10, "default": 0 },
+                  "targetMemberId": { "type": "string", "format": "uuid", "nullable": true, "description": "Optional eligible employee in the same department; omit or null to let an employee claim it." },
+                  "mode": { "type": "string", "enum": ["task"], "default": "task", "description": "Only ordinary task mode is allowed from a manager token." }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Task queued, or the same request ID and content returned again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["id", "state"],
+                  "properties": {
+                    "id": { "type": "string", "format": "uuid" },
+                    "state": { "type": "string", "enum": ["queued"] },
+                    "repeated": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Malformed task" },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "Manager role required, department outside managed scope, target outside department, or owner-only manager_plan requested" },
+          "409": { "description": "Department task limit reached, rolling 24-hour limit reached, or request ID reused with different content" }
+        }
+      }
+    },
+    "/api/office/worker/manager/jobs/{id}/cancel": {
+      "post": {
+        "operationId": "cancelManagedOfficeTask",
+        "summary": "Cancel one queued task in a department managed by this manager",
+        "description": "Write. Manager-role accounts only; employees receive 403. Cancels one task in a department the manager is authorized to manage, but only while it is still queued. Use getManagerOfficeScope to find the job id and confirm state=queued. Claimed, running, or uncertain tasks cannot be withdrawn here; they return 409 and require owner reconciliation. The task is marked cancelled and remains in history; it is not deleted. Meeting-turn tasks can only be cancelled through the meeting.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Queued task cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["id", "state"],
+                  "properties": {
+                    "id": { "type": "string", "format": "uuid" },
+                    "state": { "type": "string", "enum": ["cancelled"] }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "Manager role required or department outside managed scope" },
+          "404": { "description": "Job not found" },
+          "409": { "description": "Task is no longer queued, or a meeting-turn task must be cancelled through the meeting" }
+        }
+      }
+    },
+    "/api/office/worker/manager/members/{id}/dismiss": {
+      "post": {
+        "operationId": "dismissManagedMember",
+        "summary": "Dismiss an employee from a managed department back to the talent pool",
+        "description": "Write. Manager-role accounts only; employees receive 403. Dismisses one employee whose home department is managed by this manager back to the talent pool. All unfinished tasks assigned to or targeted at that employee are cancelled (including running and uncertain tasks), pending or active transfers are closed, and the lease version is bumped so stale receipts are rejected. Member identity, worker token and office key are unchanged. Managers cannot dismiss themselves or other managers; a member with an active meeting must wait until it ends. Use getManagerOfficeScope to choose the employee id.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Employee dismissed to the talent pool, or already unassigned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["ok", "id", "inTalentPool"],
+                  "properties": {
+                    "ok": { "type": "boolean" },
+                    "id": { "type": "string", "format": "uuid" },
+                    "departmentId": { "type": "string", "format": "uuid", "nullable": true },
+                    "inTalentPool": { "type": "boolean" },
+                    "cancelledJobs": { "type": "integer" },
+                    "repeated": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "Manager role required or department outside managed scope" },
+          "404": { "description": "Member not found" },
+          "409": { "description": "Member is not an employee, or has an active meeting" }
         }
       }
     },
@@ -142,7 +289,7 @@
               }
             }
           },
-          "400": { "description": "Invalid limit" },
+          "400": { "description": "Invalid limit or unreadOnly value" },
           "401": { "description": "Invalid member token" },
           "403": { "description": "The connector only supports Muse member accounts" }
         }
@@ -150,7 +297,7 @@
       "post": {
         "operationId": "sendOfficeMessage",
         "summary": "Send an office message to an authorized manager or employee",
-        "description": "Write. A manager may message another manager (existing cross-department/cross-company collaboration) or an employee in a department they currently manage. An employee may message a manager who currently manages the employee's effective department; a borrowed employee follows the existing effective-department rule. Lateral employee-to-employee messages and cross-scope contacts are rejected. Messages are written to the recipient's inbox while any task is running and do not create a task, claim or change a lease, send a heartbeat, change presence, or change task state. Retry the same requestId with the same recipient and content to receive the original message without duplicating it; reusing requestId with different content returns 409. The response state is inboxed, not pushed or read.",
+        "description": "Write. A manager may message another manager (existing cross-department/cross-company collaboration) or an employee in a department they currently manage. An employee may message a manager who currently manages the employee's effective department; a borrowed employee follows the existing effective-department rule. Lateral employee-to-employee messages and cross-scope contacts are rejected. Messages are written to the recipient's inbox while any task is running and do not create a task, claim or change a lease, send a heartbeat, change presence, or change task state. Retry the same requestId with the same recipient and content to receive the original message without duplicating it; reusing requestId with different content returns 409. The response state is inboxed, not pushed or read. This is separate from createManagedOfficeTask, which creates a queued task.",
         "requestBody": {
           "required": true,
           "content": {
@@ -206,6 +353,77 @@
           "404": { "description": "Message not found for this member" }
         }
       }
+    },
+    "/api/office/worker/connector/artifacts": {
+      "get": {
+        "operationId": "listOfficeArtifacts",
+        "summary": "List shared delivery artifacts the caller may receive",
+        "description": "Read only. Returns only non-expired, non-deleted artifacts the authenticated member may access: their own uploads, artifacts attached to tasks they requested/claimed/targeted, or (for unbound uploads) uploads by employees they manage. Use taskId to filter a specific task. Each item includes id, filename, size, sha256, uploaderId, taskId, timestamps and download URL; verify sha256 before relying on the content.",
+        "parameters": [
+          { "name": "taskId", "in": "query", "required": false, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Artifacts visible to this member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["artifacts"],
+                  "properties": {
+                    "artifacts": { "type": "array", "items": { "$ref": "#/components/schemas/ArtifactMetadata" } }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Invalid member token" }
+        }
+      },
+      "post": {
+        "operationId": "uploadOfficeArtifact",
+        "summary": "Upload a delivery file to the MCC shared relay",
+        "description": "Write. Send the raw file bytes as application/octet-stream with a positive Content-Length (max 200 MiB by default). Query name is the display filename; taskId is optional and binds the file to a task only when the caller is its requester, assignee or target. Every upload gets a new UUID and an isolated stored file; same filenames never overwrite each other. The returned relay URL should be used in task results/messages instead of a muse.ai/files link, because another Muse account cannot download that account's private file link. The file is deleted after a successful download by an authorized non-uploader (for example the dispatching manager), or when expiresAt is reached (24 hours by default).",
+        "parameters": [
+          { "name": "name", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "taskId", "in": "query", "required": false, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Artifact stored",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArtifactMetadata" } } }
+          },
+          "400": { "description": "Malformed or incomplete upload" },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "Task is not visible to this member" },
+          "404": { "description": "Task not found" },
+          "411": { "description": "Content-Length required" },
+          "413": { "description": "File too large" }
+        }
+      }
+    },
+    "/api/office/worker/connector/artifacts/{id}": {
+      "get": {
+        "operationId": "downloadOfficeArtifact",
+        "summary": "Download a delivery file from the MCC shared relay",
+        "description": "Read only. Streams the raw file to an authorized caller: the uploader, a participant/requester of the bound task, or the manager of an unbound uploader. Other managers cannot read task-bound uploads. Response headers X-Artifact-Id, X-Artifact-Sha256 and X-Artifact-Task-Id identify the exact artifact. After a successful download by a non-uploader the relay deletes the file automatically; the uploader's own download keeps it until expiresAt. An expired or already received artifact returns 404.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Artifact bytes",
+            "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "Artifact is outside this member's scope" },
+          "404": { "description": "Artifact not found, expired, or already received" }
+        }
+      }
     }
   },
   "components": {
@@ -217,6 +435,23 @@
       }
     },
     "schemas": {
+      "ArtifactMetadata": {
+        "type": "object",
+        "required": ["id", "filename", "size", "sha256", "createdAt", "expiresAt", "url"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "uploaderId": { "type": "string", "format": "uuid" },
+          "taskId": { "type": "string", "format": "uuid", "nullable": true },
+          "filename": { "type": "string" },
+          "size": { "type": "integer", "minimum": 0 },
+          "sha256": { "type": "string" },
+          "createdAt": { "type": "integer" },
+          "expiresAt": { "type": "integer" },
+          "downloadedAt": { "type": "integer", "nullable": true },
+          "downloadedBy": { "type": "string", "format": "uuid", "nullable": true },
+          "url": { "type": "string" }
+        }
+      },
       "Assignment": {
         "type": "object",
         "nullable": true,
@@ -228,7 +463,7 @@
           "mode": { "type": "string", "enum": ["task", "manager_plan"] },
           "leaseId": { "type": "string", "format": "uuid" },
           "leaseVersion": { "type": "integer" },
-          "leaseUntil": { "type": "integer", "description": "Unix epoch milliseconds" },
+          "leaseUntil": { "type": "integer", "description": "Unix epoch milliseconds. Cloud-connector leases renew automatically while the assigned member remains employed; disabling the member or returning them to the talent pool cancels the active connector task." },
           "planning": { "type": "object", "description": "Authorized manager scope and expectedResult JSON structure." }
         }
       },

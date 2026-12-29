@@ -25,6 +25,11 @@ test('pending Muse prompts (choices/approvals) are reported, listed, and choices
   assert.match(preloadCloud, /type: 'approval'/);
   assert.match(preloadCloud, /type: 'choice'/);
   assert.match(preloadCloud, /contextBridge\.exposeInMainWorld\('__museCampusPromptBridge'/);
+  assert.match(preloadCloud, /choose: \(promptId, optionIndex, expectedLabel\) => choosePrompt\(promptId, optionIndex, expectedLabel\)/);
+  assert.match(preloadCloud, /fresh = collectPrompts\(\)/);
+  assert.match(preloadCloud, /pendingConfirmation: true/);
+  assert.match(preloadCloud, /targetLabel !== optionLabel/);
+  assert.match(preloadCloud, /pointerEvents !== 'none'/);
   assert.match(preloadCloud, /target\.click\(\)/);
   assert.match(preloadCloud, /window\.addEventListener\('pagehide'/);
 
@@ -36,6 +41,10 @@ test('pending Muse prompts (choices/approvals) are reported, listed, and choices
   assert.match(main, /ipcMain\.handle\('prompts:focus'/);
   assert.match(main, /window\.__museCampusPromptBridge/);
   assert.match(main, /webContents\.fromId\(entry\.senderId\)/);
+  assert.match(main, /webContentsAccount\.get\(senderId\) !== accountId/);
+  assert.match(main, /bridge\.choose\(\$\{JSON\.stringify\(promptId\)\}, \$\{optionIndex\}, \$\{JSON\.stringify\(currentLabel\)\}\)/);
+  assert.match(main, /optionLabel/);
+  assert.match(main, /Never report "completed" from the bridge's click acknowledgement/);
   assert.match(main, /trackCloudWebContents\(win\.webContents, account\.id\)/);
   assert.match(main, /trackCloudWebContents\(child\.webContents, account\.id\)/);
   assert.match(main, /webContents\.send\('prompts:changed', list\)/);

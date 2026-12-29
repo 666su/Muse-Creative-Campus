@@ -17,7 +17,7 @@ It is independent of 叠号 / MCC runtime: no code is shared with the root app, 
 ## Quick start
 
 ```powershell
-cd "D:\save_files\aDrive\DeepSeek Harness\Muse-Creative-Campus\campus\backend"
+cd .\campus\backend   # from the repository root
 
 # Generate a long random admin token (keep it out of source control and shell history):
 D:\app\nodejs\node.exe -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
@@ -53,7 +53,7 @@ Runtime data defaults **outside the repository**; `data/`, `*.sqlite3*`, `.env*`
 ### Run tests
 
 ```powershell
-cd "D:\save_files\aDrive\DeepSeek Harness\Muse-Creative-Campus\campus\backend"
+cd .\campus\backend   # from the repository root
 D:\app\nodejs\node.exe --test
 ```
 

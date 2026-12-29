@@ -57,8 +57,14 @@
     listEl.innerHTML = items.map((item) => {
       const promptsHtml = item.prompts.map((prompt) => {
         const isApproval = prompt.type === 'approval';
+        const locked = prompt.actionState === 'clicked' || prompt.actionState === 'in_flight';
+        const actionNote = prompt.actionState === 'clicked'
+          ? T(`已点击「${prompt.actionLabel || '所选项'}」，等待 Muse 页面确认…`, `Clicked "${prompt.actionLabel || 'the option'}"; waiting for Muse page confirmation…`)
+          : (prompt.actionState === 'in_flight'
+            ? T('正在处理并等待 Muse 页面确认…', 'Processing; waiting for Muse page confirmation…')
+            : '');
         const optionsHtml = (prompt.options || []).map((option, index) => (
-          `<button type="button" class="option-btn" data-account="${esc(item.accountId)}" data-prompt="${esc(prompt.id)}" data-index="${index}">${esc(option.label)}</button>`
+          `<button type="button" class="option-btn" data-account="${esc(item.accountId)}" data-prompt="${esc(prompt.id)}" data-index="${index}"${locked ? ' disabled' : ''}>${esc(option.label)}</button>`
         )).join('');
         return `<div class="prompt" data-prompt-block="${esc(prompt.id)}">
           <div class="prompt-head">
@@ -66,7 +72,7 @@
             ${prompt.title ? `<span class="prompt-title">${esc(prompt.title)}</span>` : ''}
           </div>
           <div class="options">${optionsHtml}</div>
-          <div class="result" data-result="${esc(item.accountId)}|${esc(prompt.id)}" role="status"></div>
+          <div class="result" data-result="${esc(item.accountId)}|${esc(prompt.id)}" role="status">${actionNote ? esc(actionNote) : ''}</div>
         </div>`;
       }).join('');
       return `<section class="account-card" data-account-card="${esc(item.accountId)}">
@@ -135,7 +141,22 @@
         result = { ok: false, error: String(error?.message || error) };
       }
       if (result?.ok) {
-        if (resultEl) resultEl.textContent = T('已发送你的选择。', 'Your choice has been sent.');
+        if (resultEl) {
+          resultEl.textContent = T(
+            '已点击所选项，等待 Muse 页面确认…请勿重复点击。',
+            'Clicked the option; waiting for Muse page confirmation… Do not click again.',
+          );
+          resultEl.classList.remove('is-error');
+        }
+        setTimeout(() => { void refresh(); }, 700);
+      } else if (result?.pendingConfirmation) {
+        if (resultEl) {
+          resultEl.textContent = T(
+            `已点击或正在处理：${result.error || '请等待 Muse 页面确认'}`,
+            `Clicked or processing: ${result.error || 'wait for Muse page confirmation'}`,
+          );
+          resultEl.classList.remove('is-error');
+        }
         setTimeout(() => { void refresh(); }, 700);
       } else {
         if (resultEl) {

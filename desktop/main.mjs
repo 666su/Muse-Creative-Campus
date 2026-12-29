@@ -19,7 +19,8 @@ import { createCampusHost } from '../campus/host/server.mjs';
 import { inspectDemoDatabase, seedDemoDatabase } from '../scripts/seed-campus-org-demo.mjs';
 import { resolveRemoteCampusConfig } from './remote-campus.mjs';
 import { AccountStore, normalizeAccountId } from './accounts-store.mjs';
-import { DESKTOP_ACCOUNT_STATION_URL } from './station-endpoint.mjs';
+import { closeAccountStationServer, readOrCreateStationAdminToken, startAccountStationServer } from './account-station-host.mjs';
+import { createStationService } from './station-service.mjs';
 import { attachMinimizeToTray, createTrayController } from './tray.mjs';
 import {
   AUTO_PROXY_PROTOCOL,
@@ -58,6 +59,16 @@ import { registerCloudAssistantIpc } from './cloud-assistant.mjs';
 import { createHiddenReadOnlyCloudWindow } from './cloud-assistant-window.mjs';
 import { createTaskDeliveryApproval } from './task-delivery-approval.mjs';
 import { createUpdateService, registerUpdateIpc } from './updater.mjs';
+import {
+  createTelegramNotifier,
+  migrateLegacyTelegramProxy,
+  TelegramProxyAuthStore,
+  TelegramTokenStore,
+} from './telegram-notify.mjs';
+import { createElectronTelegramTransport } from './telegram-transport.mjs';
+import { dedupeGroupAccountIds, sendGroupMessageToAccount, summarizeGroupSendResults } from './group-send.mjs';
+import { createDownloadPathReservations } from './download-paths.mjs';
+import { attachDownloadHandler } from './download-save.mjs';
 
 const require = createRequire(import.meta.url);
 const electron = require('electron');
@@ -142,8 +153,11 @@ let settingsWindow = null;
 let trayController = null;
 const cloudWindows = new Map(); // accountId -> BrowserWindow
 const cloudWindowSignatures = new Map(); // accountId -> applied env signature
+const backgroundAutoApproveIds = new Set();
+let backgroundAutoApproveTimer = null;
 const webContentsAccount = new Map(); // webContents.id -> accountId (cloud windows + popups)
 const pendingPromptsByAccount = new Map(); // accountId -> { prompts, updatedAt, senderId }
+const promptActionStates = new Map(); // accountId\0promptId -> click-in-flight / clicked state
 const accountErrors = new Map(); // accountId -> last actionable load/setup error
 const proxyAuthBySession = new WeakMap(); // Session -> fixed-node credentials
 const sessionEnvBySession = new WeakMap(); // Session -> non-secret applied env
@@ -158,7 +172,14 @@ let adminToken = '';
 let campusHostOrigin = '';
 let backendServer = null;
 let hostServer = null;
+let stationServer = null;
+let stationService = null;
+let accountStationOrigin = '';
 let updaterService = null;
+let telegramNotifier = null;
+let telegramProxyAuthStore = null;
+let telegramProxyMigrationPending = false;
+let telegramProxyMigrationError = '';
 const UI_LANGUAGES = Object.freeze(['zh-CN', 'en']);
 const UI_THEMES = Object.freeze(['dark', 'light']);
 const UI_DEFAULTS = Object.freeze({ language: 'zh-CN', theme: 'dark' });
@@ -173,7 +194,7 @@ const UI_MENU_LABELS = Object.freeze({
     view: 'View', reload: 'Reload Campus', devtools: 'Toggle Developer Tools', fullscreen: 'Fullscreen',
   }),
 });
-let appSettings = { museAutoApprove: false, language: UI_DEFAULTS.language, theme: UI_DEFAULTS.theme };
+let appSettings = { museAutoApprove: false, backgroundAutoApprove: false, downloadDir: '', language: UI_DEFAULTS.language, theme: UI_DEFAULTS.theme };
 let appSettingsFile = '';
 
 function normalizeUiLanguage(value) {
@@ -182,6 +203,16 @@ function normalizeUiLanguage(value) {
 
 function normalizeUiTheme(value) {
   return value === 'light' ? 'light' : 'dark';
+}
+
+function normalizeTelegramSettings(raw) {
+  return {
+    telegramNotifyEnabled: raw?.telegramNotifyEnabled === true,
+    telegramChatIds: typeof raw?.telegramChatIds === 'string' ? raw.telegramChatIds.slice(0, 1000) : '',
+    telegramApiBase: typeof raw?.telegramApiBase === 'string' ? raw.telegramApiBase.slice(0, 2048) : '',
+    telegramProxyUrl: typeof raw?.telegramProxyUrl === 'string' ? raw.telegramProxyUrl.slice(0, 2048) : '',
+    telegramIncludePreview: raw?.telegramIncludePreview !== false,
+  };
 }
 
 function uiPrefsPayload() {
@@ -214,19 +245,32 @@ function applyNativeUiTheme() {
 function loadAppSettings() {
   appSettingsFile = path.join(app.getPath('userData'), 'desktop-settings.json');
   try {
-    const raw = JSON.parse(fs.readFileSync(appSettingsFile, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(appSettingsFile, 'utf8').replace(/^\uFEFF/, ''));
     appSettings = {
       museAutoApprove: raw?.museAutoApprove === true,
+      backgroundAutoApprove: raw?.backgroundAutoApprove === true,
+      downloadDir: typeof raw?.downloadDir === 'string' ? raw.downloadDir.trim() : '',
       language: normalizeUiLanguage(raw?.language),
       theme: normalizeUiTheme(raw?.theme),
+      ...normalizeTelegramSettings(raw),
     };
   } catch {
-    appSettings = { museAutoApprove: false, language: UI_DEFAULTS.language, theme: UI_DEFAULTS.theme };
+    appSettings = {
+      museAutoApprove: false,
+      backgroundAutoApprove: false,
+      downloadDir: '',
+      language: UI_DEFAULTS.language,
+      theme: UI_DEFAULTS.theme,
+      ...normalizeTelegramSettings(null),
+    };
   }
 }
 
 function saveAppSettings() {
   if (!appSettingsFile) return;
+  if (telegramProxyMigrationPending) {
+    throw new Error(telegramProxyMigrationError || 'Telegram 代理凭据尚未迁移到系统安全存储，设置暂不可保存。');
+  }
   fs.mkdirSync(path.dirname(appSettingsFile), { recursive: true });
   const tmp = `${appSettingsFile}.tmp-${process.pid}`;
   fs.writeFileSync(tmp, JSON.stringify(appSettings, null, 2), { mode: 0o600 });
@@ -239,6 +283,33 @@ function broadcastAutoApproveSetting() {
       if (win && !win.isDestroyed()) win.webContents.send('muse:auto-approve', appSettings.museAutoApprove === true);
     } catch { /* ignore */ }
   }
+}
+
+function broadcastBackgroundAutoApproveSetting() {
+  const enabled = appSettings.museAutoApprove === true && appSettings.backgroundAutoApprove === true;
+  for (const [accountId, win] of cloudWindows) {
+    try {
+      if (!win || win.isDestroyed()) continue;
+      const trueBackground = backgroundAutoApproveIds.has(accountId) && !win.isVisible();
+      if (enabled && trueBackground) win.webContents.send('muse:background-auto-approve', true);
+      else win.webContents.send('muse:background-auto-approve', false);
+    } catch { /* ignore */ }
+  }
+}
+
+function resolvedDownloadDir() {
+  const configured = String(appSettings.downloadDir || '').trim();
+  return configured || app.getPath('downloads');
+}
+
+const downloadSessions = new WeakSet();
+const downloadPathReservations = createDownloadPathReservations();
+function registerDownloadHandler(ses) {
+  attachDownloadHandler(ses, {
+    sessions: downloadSessions,
+    reservations: downloadPathReservations,
+    resolveDirectory: resolvedDownloadDir,
+  });
 }
 
 function broadcastUiPrefs(exceptWebContentsId = null) {
@@ -285,13 +356,189 @@ function buildPendingPromptList() {
       accountId,
       alias: account.alias,
       providerId: account.providerId,
-      prompts: entry.prompts,
+      prompts: entry.prompts.map((prompt) => {
+        const action = promptActionStates.get(promptActionKey(accountId, prompt.id));
+        if (!action) return prompt;
+        return {
+          ...prompt,
+          actionState: action.clicked ? 'clicked' : 'in_flight',
+          actionOptionIndex: action.optionIndex,
+          actionLabel: action.label,
+          actionUncertain: action.uncertain === true,
+        };
+      }),
       updatedAt: entry.updatedAt,
       windowOpen: Boolean(win && !win.isDestroyed()),
     });
   }
   out.sort((a, b) => b.updatedAt - a.updatedAt);
+  prunePromptActionStates(out);
   return out;
+}
+
+function promptActionKey(accountId, promptId) {
+  return `${accountId}\u0000${promptId}`;
+}
+
+function normalizePromptOptionLabel(raw) {
+  return String(raw ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function prunePromptActionStates(list) {
+  const active = new Set();
+  for (const account of Array.isArray(list) ? list : []) {
+    for (const prompt of Array.isArray(account?.prompts) ? account.prompts : []) {
+      if (prompt?.id) active.add(promptActionKey(account.accountId, prompt.id));
+    }
+  }
+  for (const key of [...promptActionStates.keys()]) {
+    if (!active.has(key)) promptActionStates.delete(key);
+  }
+}
+
+function clearPromptActionStatesForAccount(accountId) {
+  const prefix = `${accountId}\u0000`;
+  for (const key of [...promptActionStates.keys()]) {
+    if (key.startsWith(prefix)) promptActionStates.delete(key);
+  }
+}
+
+// Shared by the desktop "Pending" page and Telegram buttons. A successful
+// bridge result means the DOM button was clicked, not that Muse completed the
+// business action: callers must wait for the item to disappear from the page.
+async function choosePendingPrompt(payload) {
+  let claimedState = null;
+  let stateKey = '';
+  try {
+    const accountId = normalizeAccountId(payload?.accountId);
+    if (!accountId) return { ok: false, error: '账号标识无效。' };
+    const entry = pendingPromptsByAccount.get(accountId);
+    if (!entry) return { ok: false, error: '该账号当前没有待处理的提示。' };
+    const promptId = String(payload?.promptId || '');
+    const prompt = entry.prompts.find((item) => item.id === promptId);
+    if (!prompt) return { ok: false, error: '这个提示已经失效，请刷新后重试。' };
+    const optionIndex = Number(payload?.optionIndex);
+    if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= prompt.options.length) {
+      return { ok: false, error: '选项无效。' };
+    }
+    const currentLabel = normalizePromptOptionLabel(prompt.options[optionIndex]?.label);
+    if (!currentLabel) return { ok: false, error: '选项内容无效。' };
+    if (payload && typeof payload === 'object' && Object.prototype.hasOwnProperty.call(payload, 'optionLabel')) {
+      const expectedLabel = normalizePromptOptionLabel(payload.optionLabel);
+      if (!expectedLabel || expectedLabel !== currentLabel) {
+        return { ok: false, error: '选项内容已变化，请使用最新消息或刷新后重试。' };
+      }
+    }
+
+    // Verify the reporting webContents still belongs to this exact account.
+    // Never fall back to an unrelated window when the page navigated or closed.
+    const senderId = entry.senderId;
+    if (!senderId || webContentsAccount.get(senderId) !== accountId) {
+      return { ok: false, error: '账号页面已切换或失效，请重新打开该账号窗口。' };
+    }
+    let wc = null;
+    try { wc = webContents.fromId(entry.senderId); } catch { /* ignore */ }
+    if (!wc || wc.isDestroyed()) return { ok: false, error: '该账号的 Muse 窗口未打开。' };
+
+    stateKey = promptActionKey(accountId, promptId);
+    const existing = promptActionStates.get(stateKey);
+    if (existing?.clicked) {
+      return {
+        ok: false,
+        error: existing.uncertain
+          ? '已尝试点击该事项，结果待页面确认；请勿重复操作，可到桌面端核对。'
+          : '该事项已点击过，正在等待 Muse 页面确认；请勿重复操作。',
+        pendingConfirmation: true,
+        alreadyClicked: true,
+      };
+    }
+    if (existing?.inFlight) {
+      return {
+        ok: false,
+        error: '该事项正在处理中，请稍候。',
+        pendingConfirmation: true,
+        busy: true,
+      };
+    }
+    claimedState = {
+      inFlight: true,
+      clicked: false,
+      uncertain: false,
+      optionIndex,
+      label: currentLabel,
+      startedAt: Date.now(),
+    };
+    promptActionStates.set(stateKey, claimedState);
+
+    const script = `(() => {
+      const bridge = window.__museCampusPromptBridge;
+      if (!bridge || typeof bridge.choose !== 'function') return { ok: false, error: '页面桥不可用（可能不是 Muse 页面）。' };
+      return bridge.choose(${JSON.stringify(promptId)}, ${optionIndex}, ${JSON.stringify(currentLabel)});
+    })()`;
+    let result;
+    try {
+      result = await wc.executeJavaScript(script);
+    } catch (error) {
+      if (promptActionStates.get(stateKey) === claimedState) {
+        claimedState.inFlight = false;
+        claimedState.clicked = true;
+        claimedState.uncertain = true;
+        claimedState.clickedAt = Date.now();
+      }
+      return {
+        ok: false,
+        error: sanitizeErrorText(error?.message || error),
+        pendingConfirmation: true,
+        uncertain: true,
+      };
+    }
+    if (!result || typeof result !== 'object') {
+      if (promptActionStates.get(stateKey) === claimedState) {
+        claimedState.inFlight = false;
+        claimedState.clicked = true;
+        claimedState.uncertain = true;
+        claimedState.clickedAt = Date.now();
+      }
+      return {
+        ok: false,
+        error: '页面没有返回结果；请到桌面端核对，勿重复点击。',
+        pendingConfirmation: true,
+        uncertain: true,
+      };
+    }
+    if (result.ok === true && result.clicked !== false) {
+      if (promptActionStates.get(stateKey) === claimedState) {
+        claimedState.inFlight = false;
+        claimedState.clicked = true;
+        claimedState.uncertain = result.uncertain === true || result.clicked !== true;
+        claimedState.optionIndex = optionIndex;
+        claimedState.label = currentLabel;
+        claimedState.clickedAt = Date.now();
+      }
+      // Never report "completed" from the bridge's click acknowledgement.
+      return {
+        ok: true,
+        clicked: true,
+        pendingConfirmation: true,
+        uncertain: result.uncertain === true || result.clicked !== true,
+        optionIndex,
+        label: currentLabel,
+        accountId,
+        promptId,
+      };
+    }
+    if (promptActionStates.get(stateKey) === claimedState) promptActionStates.delete(stateKey);
+    return {
+      ok: false,
+      error: String(result.error || '处理失败'),
+      ...(result.pendingConfirmation ? { pendingConfirmation: true, uncertain: result.uncertain === true } : {}),
+    };
+  } catch (error) {
+    if (claimedState && promptActionStates.get(stateKey) === claimedState && claimedState.inFlight) {
+      promptActionStates.delete(stateKey);
+    }
+    return { ok: false, error: sanitizeErrorText(error?.message || error) };
+  }
 }
 
 function notifyPromptsChanged() {
@@ -301,6 +548,7 @@ function notifyPromptsChanged() {
       if (target && !target.isDestroyed()) target.webContents.send('prompts:changed', list);
     } catch { /* ignore */ }
   }
+  if (telegramNotifier) void telegramNotifier.sync(list);
 }
 
 function sendToAccountWebContents(accountId, channel, payload) {
@@ -327,12 +575,14 @@ function trackCloudWebContents(wc, accountId) {
     const entry = pendingPromptsByAccount.get(accountId);
     if (entry && entry.senderId === wc.id) {
       pendingPromptsByAccount.delete(accountId);
+      clearPromptActionStatesForAccount(accountId);
       notifyPromptsChanged();
     }
   });
 }
 
 function clearAccountPrompts(accountId) {
+  clearPromptActionStatesForAccount(accountId);
   if (!pendingPromptsByAccount.has(accountId)) return;
   pendingPromptsByAccount.delete(accountId);
   notifyPromptsChanged();
@@ -395,6 +645,32 @@ async function startCampusChain() {
   secretStore = new ProxySecretStore(path.join(userData, 'account-proxy-secrets.json'), safeStorage);
   baseCloudUserAgent = stripElectronUserAgent(session.defaultSession.getUserAgent());
   adminToken = readOrCreateAdminToken(userData);
+  // Shared account station control plane: start it in-process so the station
+  // page and the admin console are reachable whenever the desktop app runs.
+  // The admin token and vault key stay in the main process / userData.
+  try {
+    const stationAdminToken = readOrCreateStationAdminToken(userData);
+    const started = await startAccountStationServer({
+      adminToken: stationAdminToken,
+      dataDir: path.join(userData, 'account-station'),
+    });
+    stationServer = started.server;
+    accountStationOrigin = started.origin;
+    stationService = createStationService({
+      controlPlaneUrl: accountStationOrigin,
+      adminToken: stationAdminToken,
+      userData,
+      safeStorage,
+      env: process.env,
+    });
+    await stationService.start();
+    console.log(`[desktop] account station: ${accountStationOrigin}`);
+  } catch (error) {
+    console.error('[desktop] failed to start shared account station:', error?.message || error);
+    stationService = null;
+    accountStationOrigin = '';
+  }
+  const stationUrl = accountStationOrigin || 'http://127.0.0.1:47820';
   const remoteConfig = resolveRemoteCampusConfig(process.env);
   if (remoteConfig) {
     // Remote authority mode: no local campus backend, no local OfficeScheduler
@@ -407,7 +683,7 @@ async function startCampusChain() {
       backendUrl: remoteConfig.backendUrl,
       backendToken: remoteConfig.ownerToken,
       localOperatorToken: adminToken,
-      stationUrl: DESKTOP_ACCOUNT_STATION_URL,
+      stationUrl,
       remoteAuthority: true,
     });
     const remoteHostPort = await listenFirstFree(hostServer, 47962);
@@ -439,7 +715,7 @@ async function startCampusChain() {
     dataDir: dataRoot,
     officeDbPath: officeDb,
     officeSource,
-    accountStationUrl: DESKTOP_ACCOUNT_STATION_URL,
+    accountStationUrl: stationUrl,
     stationCacheMs: 0,
     env: {},
     logRequests: false,
@@ -449,7 +725,7 @@ async function startCampusChain() {
     frontendDir: path.join(APP_ROOT, 'campus', 'frontend'),
     publicDir: path.join(APP_ROOT, 'public'),
     backendUrl: `http://127.0.0.1:${backendPort}`,
-    stationUrl: DESKTOP_ACCOUNT_STATION_URL,
+    stationUrl,
   });
   const hostPort = await listenFirstFree(hostServer, 47962);
   campusHostOrigin = `http://127.0.0.1:${hostPort}`;
@@ -457,6 +733,11 @@ async function startCampusChain() {
 }
 
 function stopCampusChain() {
+  try { stationService?.shutdown?.({ sync: true }); } catch { /* ignore */ }
+  stationService = null;
+  closeAccountStationServer(stationServer);
+  stationServer = null;
+  accountStationOrigin = '';
   for (const srv of [hostServer, backendServer]) {
     try {
       srv?.closeAllConnections?.();
@@ -594,6 +875,8 @@ function settingsInfo() {
     campusUrl: campusHostOrigin ? `${campusHostOrigin}/campus-overview.html` : '',
     accounts: accountsStore ? accountsStore.list().length : 0,
     museAutoApprove: appSettings.museAutoApprove === true,
+    backgroundAutoApprove: appSettings.backgroundAutoApprove === true,
+    downloadDir: resolvedDownloadDir(),
     language: uiPrefsPayload().language,
     theme: uiPrefsPayload().theme,
   };
@@ -649,10 +932,19 @@ function cloudPreloadArgs(env, accountId, options = {}) {
   ];
   if (options.readonlyObserver === true) args.push('--muse-readonly-observer');
   if (options.hiddenBackground === true) args.push('--muse-hidden-background');
+  if (options.background === true && options.autoApprove !== false
+    && options.readonlyObserver !== true && options.hiddenBackground !== true) {
+    args.push('--muse-background-auto-approve=1');
+  }
   // A local mock cloud target is only used by isolated preview/E2E runs.
   // Real https://muse.ai pages never receive this test-scan flag.
   if (/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(CLOUD_URL)) args.push('--muse-test-scan');
   return args;
+}
+
+function popupPreloadArgs(preloadArgs) {
+  if (!Array.isArray(preloadArgs)) return preloadArgs;
+  return preloadArgs.filter((arg) => typeof arg !== 'string' || !arg.startsWith('--muse-background-auto-approve='));
 }
 
 function preloadArgsAllowTaskApproval(preloadArgs) {
@@ -743,6 +1035,7 @@ const taskApprovalPreloadSessions = new WeakSet();
 function ensureTaskApprovalPreload(ses) {
   if (!ses || taskApprovalPreloadSessions.has(ses)) return;
   taskApprovalPreloadSessions.add(ses);
+  const analysisPath = path.join(__dirname, 'preload-task-delivery-analysis.cjs');
   const filePath = path.join(__dirname, 'preload-task-approval.cjs');
   try {
     const matches = ['https://muse.ai/*', 'https://*.muse.ai/*'];
@@ -757,22 +1050,31 @@ function ensureTaskApprovalPreload(ses) {
       }
     } catch { /* keep the Muse patterns */ }
     ses.registerPreloadScript({
+      id: 'muse-task-delivery-analysis',
+      type: 'frame',
+      filePath: analysisPath,
+      matches,
+    });
+    ses.registerPreloadScript({
       id: 'muse-task-delivery-approval',
       type: 'frame',
       filePath,
       matches,
     });
   } catch {
-    // Older Electron builds only expose setPreloads. The preload still checks
-    // the per-window arguments + host before activating.
+    // Older Electron builds only expose setPreloads. Register the shared
+    // analysis first so the approval preload can read it from the isolated
+    // world at document start.
     try {
       const existing = typeof ses.getPreloads === 'function' ? ses.getPreloads() : [];
-      if (!existing.includes(filePath)) ses.setPreloads([...existing, filePath]);
+      const missing = [analysisPath, filePath].filter((item) => !existing.includes(item));
+      if (missing.length) ses.setPreloads([...existing, ...missing]);
     } catch { /* ignore */ }
   }
 }
 
 async function prepareAccountSession(account, ses) {
+  registerDownloadHandler(ses);
   const { network, credentials, autoProtocol } = await resolveAccountNetwork(account);
   let proxyConfig;
   try {
@@ -1094,8 +1396,9 @@ function popupWebPreferences(partition, preloadArgs) {
 }
 
 function configureAccountPopup(child, { account, env, network, node, partition, preloadArgs }) {
+  const childPreloadArgs = popupPreloadArgs(preloadArgs);
   trackCloudWebContents(child.webContents, account.id);
-  if (preloadArgsAllowTaskApproval(preloadArgs)) taskApprovalAllowedWebContents.add(child.webContents);
+  if (preloadArgsAllowTaskApproval(childPreloadArgs)) taskApprovalAllowedWebContents.add(child.webContents);
   try {
     child.webContents.setUserAgent(env.userAgent);
   } catch { /* session UA already applies */ }
@@ -1108,24 +1411,32 @@ function configureAccountPopup(child, { account, env, network, node, partition, 
           width: 980,
           height: 760,
           autoHideMenuBar: true,
-          webPreferences: popupWebPreferences(partition, preloadArgs),
+          webPreferences: popupWebPreferences(partition, childPreloadArgs),
         },
       };
     }
     return { action: 'deny' };
   });
   child.webContents.on('did-create-window', (grandchild) => {
-    configureAccountPopup(grandchild, { account, env, network, node, partition, preloadArgs });
+    configureAccountPopup(grandchild, { account, env, network, node, partition, preloadArgs: childPreloadArgs });
   });
 }
 
-async function openAccountWindowLocked(account) {
+async function openAccountWindowLocked(account, options = {}) {
+  const background = options.background === true;
   const fresh = accountsStore?.find(account.id);
   if (!fresh) return { ok: false, reason: 'not_found', error: '账号不存在或已被删除。' };
   account = fresh;
   const signature = accountWindowSignature(account);
   const existing = cloudWindows.get(account.id);
   if (existing && !existing.isDestroyed() && cloudWindowSignatures.get(account.id) === signature && !accountErrors.has(account.id)) {
+    if (background) return { ok: true, existing: true, window: existing };
+    if (backgroundAutoApproveIds.has(account.id)) {
+      // Promote the same hidden window/page/task without reloading it. Revoke
+      // the background-only approval capability before it becomes visible.
+      backgroundAutoApproveIds.delete(account.id);
+      try { existing.webContents.send('muse:background-auto-approve', false); } catch { /* ignore */ }
+    }
     existing.show();
     existing.focus();
     return { ok: true, existing: true, window: existing };
@@ -1148,7 +1459,7 @@ async function openAccountWindowLocked(account) {
     return { ok: false, reason: 'open_failed', error: message };
   }
   const { env, network, node } = prepared;
-  const preloadArgs = cloudPreloadArgs(env, account.id);
+  const preloadArgs = cloudPreloadArgs(env, account.id, background ? { taskApproval: false, background: true } : {});
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -1156,10 +1467,13 @@ async function openAccountWindowLocked(account) {
     minHeight: 480,
     title: `Muse · ${account.alias}`,
     autoHideMenuBar: true,
+    show: !background,
+    skipTaskbar: background,
     backgroundColor: '#ffffff',
-    webPreferences: popupWebPreferences(partition, preloadArgs),
+    webPreferences: { ...popupWebPreferences(partition, preloadArgs), ...(background ? { backgroundThrottling: false } : {}) },
   });
   cloudWindows.set(account.id, win);
+  if (background) backgroundAutoApproveIds.add(account.id);
   cloudWindowSignatures.set(account.id, signature);
   trackCloudWebContents(win.webContents, account.id);
   if (preloadArgsAllowTaskApproval(preloadArgs)) taskApprovalAllowedWebContents.add(win.webContents);
@@ -1167,11 +1481,26 @@ async function openAccountWindowLocked(account) {
     win.webContents.setUserAgent(env.userAgent);
   } catch { /* session UA already applies */ }
   win.on('page-title-updated', (event) => event.preventDefault());
+  win.on('show', () => {
+    if (!background) return;
+    backgroundAutoApproveIds.delete(account.id);
+    try { win.webContents.send('muse:background-auto-approve', false); } catch { /* ignore */ }
+  });
+  win.webContents.on('did-finish-load', () => {
+    if (!background) return;
+    const allowed = backgroundAutoApproveIds.has(account.id)
+      && !win.isVisible()
+      && appSettings.museAutoApprove === true
+      && appSettings.backgroundAutoApprove === true;
+    try { win.webContents.send('muse:background-auto-approve', allowed); } catch { /* ignore */ }
+  });
   win.on('closed', () => {
     if (cloudWindows.get(account.id) === win) {
       cloudWindows.delete(account.id);
       cloudWindowSignatures.delete(account.id);
+      backgroundAutoApproveIds.delete(account.id);
       clearAccountPrompts(account.id);
+      if (background && appSettings.museAutoApprove === true && appSettings.backgroundAutoApprove === true) scheduleBackgroundAutoApprove();
     }
   });
   attachAccountLoadErrorHandler(win.webContents, { account, network, node });
@@ -1183,7 +1512,7 @@ async function openAccountWindowLocked(account) {
           width: 980,
           height: 760,
           autoHideMenuBar: true,
-          webPreferences: popupWebPreferences(partition, preloadArgs),
+          webPreferences: popupWebPreferences(partition, popupPreloadArgs(preloadArgs)),
         },
       };
     }
@@ -1207,17 +1536,48 @@ async function openAccountWindowLocked(account) {
 // same account can both pass the cloudWindows check while awaiting
 // prepareAccountSession and create two windows. The second caller waits for
 // the first result, then focuses the existing window (same env signature).
-function openAccountWindow(account) {
+function openAccountWindow(account, options = {}) {
   const id = account?.id;
   if (!id) return Promise.resolve({ ok: false, reason: 'not_found', error: '账号不存在或已被删除。' });
   const previous = openQueues.get(id) || Promise.resolve();
-  const run = previous.catch(() => {}).then(() => openAccountWindowLocked(account));
+  const run = previous.catch(() => {}).then(() => openAccountWindowLocked(account, options));
   const tail = run.catch(() => {});
   openQueues.set(id, tail);
   void tail.finally(() => {
     if (openQueues.get(id) === tail) openQueues.delete(id);
   });
   return run;
+}
+
+function scheduleBackgroundAutoApprove(delay = 1500) {
+  if (backgroundAutoApproveTimer) clearTimeout(backgroundAutoApproveTimer);
+  backgroundAutoApproveTimer = setTimeout(() => {
+    backgroundAutoApproveTimer = null;
+    void ensureBackgroundAutoApproveWindows();
+  }, delay);
+  backgroundAutoApproveTimer.unref?.();
+}
+
+async function ensureBackgroundAutoApproveWindows() {
+  if (appSettings.museAutoApprove !== true || appSettings.backgroundAutoApprove !== true) return;
+  if (!accountsStore) return;
+  for (const account of accountsStore.list()) {
+    const existing = cloudWindows.get(account.id);
+    if (existing && !existing.isDestroyed()) continue;
+    try { await openAccountWindow(account, { background: true }); } catch { /* keep trying other accounts */ }
+  }
+}
+
+function stopBackgroundAutoApproveWindows() {
+  for (const id of [...backgroundAutoApproveIds]) {
+    const win = cloudWindows.get(id);
+    try { if (win && !win.isDestroyed()) win.destroy(); } catch { /* ignore */ }
+    backgroundAutoApproveIds.delete(id);
+  }
+}
+
+async function sendCloudChatMessage(account, text) {
+  return sendGroupMessageToAccount(account, text, { openAccountWindow });
 }
 
 function installProxyLoginHandler() {
@@ -1376,6 +1736,24 @@ function updateUiPrefs(patch) {
 }
 
 function registerIpc() {
+  telegramNotifier = createTelegramNotifier({
+    tokenStore: new TelegramTokenStore(
+      path.join(app.getPath('userData'), 'telegram-bot-token.json'),
+      safeStorage,
+    ),
+    proxyAuthStore: telegramProxyAuthStore,
+    getSettings: () => appSettings,
+    saveSettings: () => saveAppSettings(),
+    getProxyMigrationState: () => ({
+      pending: telegramProxyMigrationPending,
+      error: telegramProxyMigrationError,
+    }),
+    transport: createElectronTelegramTransport({ net, session, randomUUID }),
+    onChoosePrompt: (payload) => choosePendingPrompt(payload),
+    getCampusUrl: () => (campusHostOrigin ? `${campusHostOrigin}/campus-prompts.html` : ''),
+  });
+  void telegramNotifier.ensurePolling();
+
   const taskApproval = createTaskDeliveryApproval({
     app,
     accountsStore,
@@ -1414,6 +1792,52 @@ function registerIpc() {
     }
     return { ok: true, accountId: account.id, alias: account.alias };
   });
+
+  // Shared account station admin / local borrow bridge. Only the trusted
+  // campus renderer may call these; all tokens and proxy secrets stay in the
+  // main process and are never returned except one-time station/member tokens.
+  const stationDenied = (event) => {
+    if (!isTrustedCampusSender(event)) return { ok: false, error: 'untrusted_caller' };
+    if (!stationService) return { ok: false, error: '共享账号站控制面未启动。' };
+    return null;
+  };
+  const stationFailure = (error) => ({
+    ok: false,
+    error: sanitizeErrorText(error?.message || error, [accountStationOrigin]),
+  });
+  const stationHandler = (channel, handler) => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      const denied = stationDenied(event);
+      if (denied) return denied;
+      try {
+        return await handler(event, ...args);
+      } catch (error) {
+        return stationFailure(error);
+      }
+    });
+  };
+  stationHandler('station:overview', () => stationService.overview());
+  stationHandler('station:create', (_event, payload) => stationService.createStation(
+    payload && typeof payload === 'object' ? payload : {},
+  ));
+  stationHandler('station:update', (_event, payload) => stationService.updateStation(
+    String(payload?.id || ''),
+    payload?.patch && typeof payload.patch === 'object' ? payload.patch : {},
+  ));
+  stationHandler('station:rotate-token', (_event, id) => stationService.rotateStationToken(String(id || '')));
+  stationHandler('station:restart-runner', (_event, id) => stationService.restartRunner(String(id || '')));
+  stationHandler('station:create-member', (_event, name) => stationService.createMember(String(name || '')));
+  stationHandler('station:update-member', (_event, payload) => stationService.updateMember(
+    String(payload?.id || ''),
+    payload?.patch && typeof payload.patch === 'object' ? payload.patch : {},
+  ));
+  stationHandler('station:force-release', (_event, leaseId) => stationService.forceRelease(String(leaseId || '')));
+  stationHandler('station:borrow-status', () => stationService.borrowStatus());
+  stationHandler('station:borrow', (_event, payload) => stationService.borrow(
+    payload && typeof payload === 'object' ? payload : {},
+  ));
+  stationHandler('station:renew', (_event, leaseId) => stationService.renew(String(leaseId || '')));
+  stationHandler('station:release', (_event, leaseId) => stationService.release(String(leaseId || '')));
 
   // Accounts manager window
   ipcMain.handle('accounts:list', () => {
@@ -1579,9 +2003,140 @@ function registerIpc() {
       appSettings = { ...appSettings, museAutoApprove: enabled === true };
       saveAppSettings();
       broadcastAutoApproveSetting();
+      broadcastBackgroundAutoApproveSetting();
+      if (appSettings.museAutoApprove && appSettings.backgroundAutoApprove) scheduleBackgroundAutoApprove();
+      else stopBackgroundAutoApproveWindows();
       return { ok: true, museAutoApprove: appSettings.museAutoApprove === true };
     } catch (error) {
       return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('telegram:get-state', (event) => {
+    if (!isTrustedSettingsSender(event)) return { ok: false, error: 'untrusted_caller' };
+    try {
+      return { ok: true, state: telegramNotifier.getPublicState() };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('telegram:save', async (event, draft) => {
+    if (!isTrustedSettingsSender(event)) return { ok: false, error: 'untrusted_caller' };
+    const hadPendingMigration = telegramProxyMigrationPending;
+    const previousMigrationError = telegramProxyMigrationError;
+    const hasProxyInput = Boolean(draft && typeof draft === 'object' && Object.prototype.hasOwnProperty.call(draft, 'proxyUrl'));
+    try {
+      if (hadPendingMigration && hasProxyInput) {
+        telegramProxyMigrationPending = false;
+        telegramProxyMigrationError = '';
+      }
+      await telegramNotifier.saveConfig(draft);
+      void telegramNotifier.sync(buildPendingPromptList());
+      void telegramNotifier.ensurePolling();
+      return { ok: true, state: telegramNotifier.getPublicState() };
+    } catch (error) {
+      if (hadPendingMigration && hasProxyInput) {
+        telegramProxyMigrationPending = true;
+        telegramProxyMigrationError = previousMigrationError;
+      }
+      return {
+        ok: false,
+        error: sanitizeErrorText(error?.message || error, [draft?.botToken, draft?.proxyUrl]),
+      };
+    }
+  });
+  ipcMain.handle('telegram:test', async (event, draft) => {
+    if (!isTrustedSettingsSender(event)) return { ok: false, error: 'untrusted_caller' };
+    try {
+      await telegramNotifier.test(draft);
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error: sanitizeErrorText(error?.message || error, [draft?.botToken, draft?.proxyUrl]),
+      };
+    }
+  });
+  ipcMain.handle('settings:choose-download-dir', async (event) => {
+    if (!isTrustedSettingsSender(event)) return { ok: false, error: 'untrusted_caller' };
+    try {
+      const result = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
+      if (result.canceled || !result.filePaths?.[0]) return { ok: false, canceled: true };
+      const downloadDir = path.resolve(result.filePaths[0]);
+      fs.mkdirSync(downloadDir, { recursive: true });
+      appSettings = { ...appSettings, downloadDir };
+      saveAppSettings();
+      return { ok: true, downloadDir };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('settings:set-download-dir', (event, dir) => {
+    if (!isTrustedSettingsSender(event)) return { ok: false, error: 'untrusted_caller' };
+    try {
+      const downloadDir = String(dir || '').trim() ? path.resolve(String(dir).trim()) : '';
+      if (downloadDir) fs.mkdirSync(downloadDir, { recursive: true });
+      appSettings = { ...appSettings, downloadDir };
+      saveAppSettings();
+      return { ok: true, downloadDir: resolvedDownloadDir() };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('settings:open-download-dir', async (event) => {
+    if (!isTrustedSettingsSender(event)) return { ok: false, error: 'untrusted_caller' };
+    try {
+      const dir = resolvedDownloadDir();
+      fs.mkdirSync(dir, { recursive: true });
+      const error = await shell.openPath(dir);
+      return { ok: !error, error: error || undefined };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('settings:set-background-auto-approve', (event, enabled) => {
+    if (!isTrustedSettingsSender(event)) return { ok: false, error: 'untrusted_caller' };
+    try {
+      appSettings = { ...appSettings, backgroundAutoApprove: enabled === true };
+      saveAppSettings();
+      broadcastBackgroundAutoApproveSetting();
+      if (appSettings.museAutoApprove && appSettings.backgroundAutoApprove) scheduleBackgroundAutoApprove();
+      else stopBackgroundAutoApproveWindows();
+      return { ok: true, backgroundAutoApprove: appSettings.backgroundAutoApprove === true };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('settings:list-accounts', (event) => {
+    if (!isTrustedSettingsSender(event)) return { ok: false, error: 'untrusted_caller', accounts: [] };
+    try {
+      return { ok: true, accounts: (accountsStore?.list() || []).map((a) => ({ id: a.id, alias: a.alias })) };
+    } catch (error) { return { ok: false, error: sanitizeErrorText(error?.message || error), accounts: [] }; }
+  });
+  ipcMain.handle('settings:send-group-message', async (event, payload) => {
+    const emptySummary = { confirmed: 0, attempted: 0, failed: 0, total: 0, ok: false };
+    if (!isTrustedSettingsSender(event)) return { ok: false, error: 'untrusted_caller', results: [], summary: emptySummary };
+    try {
+      const ids = dedupeGroupAccountIds(payload?.accountIds);
+      const text = String(payload?.text || '').trim();
+      if (!text) return { ok: false, error: 'message required', results: [], summary: emptySummary };
+      if (text.length > 4000) return { ok: false, error: 'message too long', results: [], summary: emptySummary };
+      if (!ids.length) return { ok: false, error: 'no_accounts', results: [], summary: emptySummary };
+      const results = [];
+      for (const id of ids) {
+        const account = accountsStore?.find(id);
+        if (!account) { results.push({ id, ok: false, status: 'failed', error: 'not_found' }); continue; }
+        const result = await sendCloudChatMessage(account, text);
+        results.push({ id, alias: account.alias, ...result });
+      }
+      const summary = summarizeGroupSendResults(results);
+      return { ok: summary.ok, results, summary };
+    } catch (error) {
+      return {
+        ok: false,
+        error: sanitizeErrorText(error?.message || error),
+        results: [],
+        summary: emptySummary,
+      };
     }
   });
 
@@ -1610,39 +2165,7 @@ function registerIpc() {
     notifyPromptsChanged();
   });
   ipcMain.handle('prompts:list', () => buildPendingPromptList());
-  ipcMain.handle('prompts:choose', async (_event, payload) => {
-    try {
-      const accountId = normalizeAccountId(payload?.accountId);
-      if (!accountId) return { ok: false, error: '账号标识无效。' };
-      const entry = pendingPromptsByAccount.get(accountId);
-      if (!entry) return { ok: false, error: '该账号当前没有待处理的提示。' };
-      const promptId = String(payload?.promptId || '');
-      const prompt = entry.prompts.find((item) => item.id === promptId);
-      if (!prompt) return { ok: false, error: '这个提示已经失效，请刷新后重试。' };
-      const optionIndex = Number(payload?.optionIndex);
-      if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= prompt.options.length) {
-        return { ok: false, error: '选项无效。' };
-      }
-      let wc = null;
-      try {
-        wc = webContents.fromId(entry.senderId);
-      } catch { /* ignore */ }
-      if (!wc || wc.isDestroyed()) {
-        const win = cloudWindows.get(accountId);
-        wc = win && !win.isDestroyed() ? win.webContents : null;
-      }
-      if (!wc) return { ok: false, error: '该账号的 Muse 窗口未打开。' };
-      const script = `(() => {
-        const bridge = window.__museCampusPromptBridge;
-        if (!bridge || typeof bridge.choose !== 'function') return { ok: false, error: '页面桥不可用（可能不是 Muse 页面）。' };
-        return bridge.choose(${JSON.stringify(promptId)}, ${optionIndex});
-      })()`;
-      const result = await wc.executeJavaScript(script);
-      return result && typeof result === 'object' ? result : { ok: false, error: '页面没有返回结果。' };
-    } catch (error) {
-      return { ok: false, error: sanitizeErrorText(error?.message || error) };
-    }
-  });
+  ipcMain.handle('prompts:choose', async (_event, payload) => choosePendingPrompt(payload));
   ipcMain.handle('prompts:focus', async (_event, accountId) => {
     const id = normalizeAccountId(accountId);
     const account = id && accountsStore ? accountsStore.find(id) : null;
@@ -1728,6 +2251,22 @@ if (!gotLock) {
   });
   app.whenReady().then(async () => {
     loadAppSettings();
+    try {
+      telegramProxyAuthStore = new TelegramProxyAuthStore(
+        path.join(app.getPath('userData'), 'telegram-proxy-auth.json'),
+        safeStorage,
+      );
+      const migration = await migrateLegacyTelegramProxy({
+        settings: appSettings,
+        proxyAuthStore: telegramProxyAuthStore,
+        saveSettings: () => saveAppSettings(),
+      });
+      telegramProxyMigrationPending = migration.pending === true;
+      telegramProxyMigrationError = migration.error || '';
+    } catch {
+      telegramProxyMigrationPending = true;
+      telegramProxyMigrationError = 'Telegram 代理凭据迁移失败（不会以明文保存）。请检查系统凭据服务后重启。';
+    }
     applyNativeUiTheme();
     try {
       await startCampusChain();
@@ -1764,6 +2303,7 @@ if (!gotLock) {
       onQuit: () => app.quit(),
     });
     createMainWindow();
+    if (appSettings.museAutoApprove && appSettings.backgroundAutoApprove) scheduleBackgroundAutoApprove(2000);
     app.on('activate', () => {
       restoreMainWindow();
     });
@@ -1772,6 +2312,7 @@ if (!gotLock) {
     app.quit();
   });
   app.on('before-quit', () => {
+    try { telegramNotifier?.dispose?.(); } catch { /* ignore */ }
     stopCampusChain();
   });
   app.on('will-quit', () => {

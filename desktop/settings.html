@@ -90,6 +90,17 @@
     button:hover { background: var(--btn-hover); }
     button.primary { background: var(--primary); border-color: var(--primary-border); color: #fff; font-weight: 600; }
     button.primary:hover { background: var(--primary-hover); }
+    .text-input {
+      flex: 1 1 260px;
+      min-width: 180px;
+      font: inherit;
+      color: var(--ink);
+      background: var(--code-bg);
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      padding: 6px 9px;
+    }
+    .text-input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
     .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 9px; overflow: hidden; }
     .seg button { border: 0; border-radius: 0; padding: 5px 12px; background: transparent; }
     .seg button + button { border-left: 1px solid var(--line-strong); }
@@ -107,6 +118,37 @@
     }
     .task-item .row { gap: 6px; }
     .task-item button { padding: 4px 9px; font-size: 12.5px; }
+    .group-picker { display: grid; gap: 8px; }
+    .group-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .group-toolbar .text-input { flex: 1 1 220px; min-width: 160px; }
+    .group-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 8px;
+      max-height: 224px;
+      overflow: auto;
+      padding: 8px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--task-bg);
+    }
+    .group-account {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+      cursor: pointer;
+    }
+    .group-account:hover { border-color: var(--line-strong); }
+    .group-account.is-selected { border-color: var(--primary-border); background: var(--task-bg); }
+    .group-account input { width: auto; flex: 0 0 auto; margin: 0; }
+    .group-account span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .group-empty { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; padding: 10px; text-align: center; }
+    .group-count { margin-left: auto; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
     progress { width: 170px; height: 10px; accent-color: var(--primary); }
     .update-notes { white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; }
     #update-error { white-space: pre-wrap; word-break: break-word; }
@@ -186,7 +228,76 @@
           <span data-i18n="autoApproveLabel">自动同意 Muse 网页里的许可请求（Allow once / Allow / 允许 / 批准）</span>
         </label>
       </div>
-      <p class="note" data-i18n="autoApproveNote">开启后，每个 Muse 账号窗口会自动点击页面中出现的「Allow once / 允许」类按钮，立即对已打开的账号窗口生效，新打开的窗口也会继承。请自行确认账号内的定时任务允许被自动授权（包括共享信息、上传文件、读取网页等请求）。「A task needs review / Needs review」两段式任务交付卡片不由此开关直接批准：它们会先打开详情，只有下方按账号 + 计划任务名记住的 ZIP 公开链接规则才会自动点对应卡片的 Allow；未匹配或敏感请求留待你核对。</p>
+      <div class="row">
+        <label class="row" style="gap:8px;cursor:pointer;">
+          <input id="background-auto-approve-toggle" type="checkbox" />
+          <span data-i18n="backgroundAutoApproveLabel">后台自动授权（保持隐藏 Muse 窗口，可自动批准符合条件的公开视频/ZIP 交付，占用更多内存）</span>
+        </label>
+      </div>
+      <p class="note" data-i18n="autoApproveNote">开启后，每个 Muse 账号窗口会自动点击页面中出现的「Allow once / 允许」类按钮，立即对已打开的账号窗口生效，新打开的窗口也会继承。请自行确认账号内的定时任务允许被自动授权（包括共享信息、上传文件、读取网页等请求）。同时开启「后台自动授权」后，隐藏后台窗口会打开「A task needs review / Needs review」两段式任务交付卡片，并只自动批准同时满足以下条件的公开视频/ZIP 交付：与上传问题中的计划任务名一致、恰一个受支持文件（MP4/MOV/WEBM/MKV/M4V 或 ZIP）、公开范围为「Anyone with the link can access this file」、可核实的有效期大于 0 且不超过 48 小时。财务/密码/登录/权限/账号/删除等敏感请求、未知或混合文件、模糊范围与不匹配的任务一律只展开并留待你核对；可见窗口仍按下方按账号 + 计划任务名记住的 ZIP 规则处理。</p>
+    </section>
+    <section class="card">
+      <h2 data-i18n="cardDownload">下载保存</h2>
+      <div class="row"><span class="label" data-i18n="downloadDirLabel">默认下载位置</span><code id="download-dir" class="path">—</code></div>
+      <div class="row">
+        <button id="choose-download-dir" type="button" data-i18n="chooseDownloadDir">选择文件夹</button>
+        <button id="open-download-dir" type="button" data-i18n="openDownloadDir">打开下载文件夹</button>
+      </div>
+      <p class="note" data-i18n="downloadNote">所有 Muse 账号窗口的下载都会保存到该目录；同名文件自动编号，不会覆盖。下载完成后会校验大小，MP4 校验文件头、ZIP 校验压缩包签名，异常文件会被删除。</p>
+    </section>
+    <section class="card">
+      <h2 data-i18n="cardGroup">群发 Muse 云端对话</h2>
+      <div class="group-picker">
+        <div class="group-toolbar">
+          <input id="group-search" class="text-input" type="search" placeholder="搜索账号名称" aria-label="搜索账号名称" data-i18n-attr="placeholder=groupSearchPlaceholder;aria-label=groupSearchAria" autocomplete="off" />
+          <button id="group-select-visible" type="button" data-i18n="groupSelectVisible">全选当前</button>
+          <button id="group-clear" type="button" data-i18n="groupClear">清空</button>
+          <span id="group-selected-count" class="group-count">已选 0 个账号</span>
+        </div>
+        <div id="group-accounts" class="group-grid" role="group" aria-label="选择要群发的账号"></div>
+      </div>
+      <textarea id="group-message" rows="3" style="width:100%;resize:vertical;" placeholder="输入要提交给所选账号的内容" data-i18n-attr="placeholder=groupMessagePlaceholder"></textarea>
+      <div class="row"><button id="send-group-message" class="primary" type="button" data-i18n="sendGroup">尝试发送到所选账号</button></div>
+      <p class="note" id="group-status" role="status" aria-live="polite">—</p>
+      <p class="note" data-i18n="groupNote">可按名称搜索并多选账号；一次向所选账号的 Muse 云端对话提交同一条消息，账号窗口可在后台打开。只有观察到可关联的页面回执才计为「已确认」；仅观察到键入与提交时记为「已尝试待确认」，不会显示为已发送，也不会自动重试，请在对应 Muse 对话中人工核对。</p>
+    </section>
+    <section class="card" id="telegram-card">
+      <h2 data-i18n="cardTelegram">Telegram 待处理推送</h2>
+      <p class="note" data-i18n="telegramNote">当 Muse 账号窗口出现「等待你选择」或「等待你授权」的事项时，通过 Telegram 机器人推送提醒。桌面端须保持运行并已打开对应账号窗口；仅数字私聊 Chat ID 会附带真实选项按钮，群/频道只收通知。点击后需等待 Muse 页面确认，事项从页面消失后才会更新消息并移除按钮。同一机器人已设置 Webhook 或另有轮询者时，getUpdates 会报冲突，按钮回传不可用。Bot Token 与代理认证信息通过系统安全存储加密保存；设置文件只保存不含用户名和密码的代理端点。</p>
+      <div class="row">
+        <label class="row" style="gap:8px;cursor:pointer;">
+          <input id="telegram-enabled" type="checkbox" />
+          <span data-i18n="telegramEnabledLabel">启用 Telegram 待处理推送</span>
+        </label>
+      </div>
+      <div class="row">
+        <span class="label" data-i18n="telegramTokenLabel">Bot Token</span>
+        <input id="telegram-token" class="text-input" type="password" autocomplete="off" data-i18n-attr="placeholder=telegramTokenPlaceholder" placeholder="留空则使用已保存的 Token" />
+      </div>
+      <div class="row">
+        <span class="label" data-i18n="telegramChatIdsLabel">Chat ID</span>
+        <input id="telegram-chat-ids" class="text-input" type="text" placeholder="123456789, -1001234567890" />
+      </div>
+      <div class="row">
+        <span class="label" data-i18n="telegramApiBaseLabel">API 地址</span>
+        <input id="telegram-api-base" class="text-input" type="text" placeholder="https://api.telegram.org" />
+      </div>
+      <div class="row">
+        <span class="label" data-i18n="telegramProxyLabel">HTTP 代理</span>
+        <input id="telegram-proxy" class="text-input" type="text" placeholder="http://127.0.0.1:7890" />
+      </div>
+      <p class="note" id="telegram-proxy-auth-note" role="status" aria-live="polite" hidden></p>
+      <div class="row">
+        <label class="row" style="gap:8px;cursor:pointer;">
+          <input id="telegram-preview" type="checkbox" checked />
+          <span data-i18n="telegramPreviewLabel">推送中包含待决策事项的标题（私聊附带真实选项按钮）</span>
+        </label>
+      </div>
+      <div class="row">
+        <button id="telegram-save" class="primary" type="button" data-i18n="telegramSave">保存推送设置</button>
+        <button id="telegram-test" type="button" data-i18n="telegramTest">发送测试消息</button>
+      </div>
+      <p class="note" id="telegram-status" role="status" aria-live="polite">—</p>
     </section>
     <section class="card" id="task-approval-card">
       <h2 data-i18n="cardTaskApproval">任务交付自动审批（ZIP 公开链接 · 最长 48 小时）</h2>

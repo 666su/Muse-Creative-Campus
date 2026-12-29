@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { OfficeScheduler } from '../src/office-scheduler.js';
@@ -19,7 +20,7 @@ function fixture(fn) {
  const reopen=()=>{db.close();db=new DatabaseSync(file);db.exec('PRAGMA foreign_keys=ON');office=new OfficeScheduler(db,{clock:()=>clock});return office;};
  const department=(name,maxOpenTasks=20)=>office.addDepartment({name,maxOpenTasks});
  const member=(departmentId,name,role='employee')=>office.addMember({departmentId,name,role,museUuid:randomUUID()});
- try{return fn({get office(){return office},get db(){return db},advance,reopen,department,member});}
+ try{return fn({get office(){return office},get db(){return db},get now(){return clock},advance,reopen,department,member});}
  finally{db.close();fs.rmSync(base,{recursive:true,force:true});}
 }
 const instance='node-a';
@@ -286,7 +287,11 @@ test('Muse cloud connector completes an authorized meeting without a desktop wor
   assert.ok(job.leaseUntil-Date.now()>9*60*1000);
   const duplicate=await call(claim,{},chair.workerToken);
   assert.equal(duplicate.activeJobId,job.id);
-  assert.equal(duplicate.job,null);
+  assert.equal(duplicate.resumed,true);
+  assert.equal(duplicate.job.id,job.id);
+  assert.equal(duplicate.job.leaseId,job.leaseId);
+  assert.equal(duplicate.job.leaseVersion,job.leaseVersion);
+  assert.equal(duplicate.job.planning.department.id,d.id);
   await finish(job,{result:'Unrelated result'},employee.workerToken,404);
   const proposal={result:JSON.stringify({meetings:[{title:'Rollout review',agenda:'Confirm readiness',participantIds:[employee.id]}]})};
   assert.equal((await finish(job,proposal,chair.workerToken)).planStatus,'applied');
@@ -310,10 +315,15 @@ test('Muse cloud connector completes an authorized meeting without a desktop wor
   const operations=(await spec.json()).paths;
   assert.equal(operations['/api/office/worker/connector/claim'].post.operationId,'claimOfficeTask');
   assert.equal(operations['/api/office/worker/self'].get.operationId,'checkOfficeConnectorIdentity');
+  assert.equal(operations['/api/office/worker/manager'].get.operationId,'getManagerOfficeScope');
+  assert.equal(operations['/api/office/worker/manager/jobs'].post.operationId,'createManagedOfficeTask');
+  assert.deepEqual(operations['/api/office/worker/manager/jobs'].post.requestBody.content['application/json'].schema.properties.mode.enum,['task']);
+  assert.equal(operations['/api/office/worker/manager/jobs/{id}/cancel'].post.operationId,'cancelManagedOfficeTask');
+  assert.equal(operations['/api/office/worker/manager/members/{id}/dismiss'].post.operationId,'dismissManagedMember');
  }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}
 });
 
-test('Muse cloud connector honors native device fencing and quarantines expired work',()=>fixture(f=>{
+test('Muse cloud connector honors native device fencing and auto-renews while the member remains employed',()=>fixture(f=>{
  const o=f.office,d=f.department('Connector leasing'),employee=f.member(d.id,'Employee');
  ready(o,employee);
  const task=o.submit('owner',request(d));
@@ -321,13 +331,119 @@ test('Muse cloud connector honors native device fencing and quarantines expired 
  f.advance(46000);
  const {job}=claimConnectorTask(o,employee.id);
  assert.equal(job.id,task.id);
+ assert.equal(job.leaseUntil,f.now+30*60*1000);
  f.advance(91000);
  assert.equal(o.snapshot().jobs.find(j=>j.id===task.id).state,'running');
- f.advance(510000);
- assert.equal(claimConnectorTask(o,employee.id).state,'uncertain');
+ f.advance(job.leaseUntil-f.now+1);
+  const still=claimConnectorTask(o,employee.id);
+  assert.equal(still.state,'running');
+  assert.equal(still.activeJobId,task.id);
+  assert.equal(still.resumed,true);
+  assert.equal(still.job.id,task.id);
+  assert.equal(still.job.prompt,'private task instructions');
+  assert.equal(still.job.leaseId,job.leaseId);
+ let stored=f.db.prepare('SELECT state,lease_until FROM office_jobs WHERE id=?').get(task.id);
+ assert.equal(stored.state,'running');
+ assert.ok(stored.lease_until>f.now);
+ f.advance(2*60*60*1000);
+ assert.equal(o.snapshot().jobs.find(j=>j.id===task.id).state,'running');
+ const done=completeConnectorTask(o,employee.id,job.id,{
+  leaseId:job.leaseId,leaseVersion:job.leaseVersion,state:'succeeded',result:'Long result',
+ });
+ assert.equal(done.state,'succeeded');
+ assert.equal(o.snapshot().jobs.find(j=>j.id===task.id).result,'Long result');
+ const member=o.snapshot().members.find(m=>m.id===employee.id);
+ assert.equal(member.status,'ready');
+ assert.equal(member.available,true);
+}));
+
+test('an already uncertain cloud connector task resumes automatically while the member remains employed',()=>fixture(f=>{
+ const o=f.office,d=f.department('Connector resume'),employee=f.member(d.id,'Employee');
+ ready(o,employee);
+ const task=o.submit('owner',request(d));
+ f.advance(46000);
+ const {job}=claimConnectorTask(o,employee.id);
+ const device='mcc-muse-connector:'+employee.id;
+ f.advance(1000);
+ o.transition(employee.id,job.id,{instanceId:device,leaseId:job.leaseId,leaseVersion:job.leaseVersion},'uncertain');
+ assert.equal(f.db.prepare('SELECT state FROM office_jobs WHERE id=?').get(task.id).state,'uncertain');
+ assert.equal(o.snapshot().jobs.find(j=>j.id===task.id).state,'running');
+ const stored=f.db.prepare('SELECT state,lease_until FROM office_jobs WHERE id=?').get(task.id);
+ assert.equal(stored.state,'running');
+ assert.ok(stored.lease_until>f.now);
+ assert.ok(o.snapshot().events.some(e=>e.kind==='job.resumed'&&e.target===task.id));
+ const done=completeConnectorTask(o,employee.id,job.id,{
+  leaseId:job.leaseId,leaseVersion:job.leaseVersion,state:'succeeded',result:'Resumed result',
+ });
+ assert.equal(done.state,'succeeded');
+ assert.equal(o.snapshot().jobs.find(j=>j.id===task.id).result,'Resumed result');
+}));
+
+test('disabling or returning a member cancels their active cloud connector task and stops renewal',()=>fixture(f=>{
+ const o=f.office,d=f.department('Connector dismissal'),employee=f.member(d.id,'Employee');
+ ready(o,employee);
+ const first=o.submit('owner',request(d,'First'));
+ f.advance(46000);
+ const {job}=claimConnectorTask(o,employee.id);
+ assert.equal(job.id,first.id);
+ f.advance(31*60*1000);
+ assert.equal(o.snapshot().jobs.find(j=>j.id===first.id).state,'running');
+ o.setMemberEnabled(employee.id,false);
+ assert.equal(o.snapshot().jobs.find(j=>j.id===first.id).state,'cancelled');
+ assert.equal(o.snapshot().members.find(m=>m.id===employee.id).status,'disabled');
  assert.throws(()=>completeConnectorTask(o,employee.id,job.id,{
   leaseId:job.leaseId,leaseVersion:job.leaseVersion,state:'succeeded',result:'Late result',
- }),/expired/);
+ }),/disabled/);
+ o.setMemberEnabled(employee.id,true);
+ assert.throws(()=>completeConnectorTask(o,employee.id,job.id,{
+  leaseId:job.leaseId,leaseVersion:job.leaseVersion,state:'succeeded',result:'Late result',
+ }),/lease mismatch/);
+ assert.equal(claimConnectorTask(o,employee.id).state,'idle');
+ const second=o.submit('owner',request(d,'Second'));
+ f.advance(1000);
+ const next=claimConnectorTask(o,employee.id).job;
+ assert.equal(next.id,second.id);
+ const returned=o.returnMemberToTalentPool('owner',employee.id);
+ assert.equal(returned.inTalentPool,true);
+ assert.equal(o.snapshot().jobs.find(j=>j.id===second.id).state,'cancelled');
+ assert.throws(()=>completeConnectorTask(o,employee.id,next.id,{
+  leaseId:next.leaseId,leaseVersion:next.leaseVersion,state:'succeeded',result:'Late result',
+ }),/lease mismatch/);
+ assert.equal(claimConnectorTask(o,employee.id).state,'idle');
+}));
+
+test('manager dismisses an employee in their managed department, cancels live tasks and closes transfers',()=>fixture(f=>{
+ const o=f.office,a=f.department('Dismiss A'),b=f.department('Dismiss B');
+ const ma=f.member(a.id,'MA','manager'),mb=f.member(b.id,'MB','manager');
+ const e=f.member(a.id,'E'),outsider=f.member(b.id,'Outsider');
+ ready(o,e);
+ const live=o.submit(ma.id,request(a,'Live task',{targetMemberId:e.id}));
+ f.advance(1); // keep the two same-priority targeted jobs ordered by creation time
+ const queued=o.submit(ma.id,request(a,'Queued task',{targetMemberId:e.id}));
+ f.advance(1);
+ const untargeted=o.submit(ma.id,request(a,'Untargeted task'));
+ f.advance(46000);
+ const claimed=claimConnectorTask(o,e.id).job;
+ assert.equal(claimed.id,live.id);
+ const transfer=o.requestTransfer(mb.id,{memberId:e.id,destinationId:b.id,durationMinutes:60,requestId:'loan-dismiss'});
+ assert.throws(()=>o.dismissMember(e.id,outsider.id),/manager role required/);
+ assert.throws(()=>o.dismissMember(mb.id,e.id),/permission/);
+ assert.throws(()=>o.dismissMember(ma.id,ma.id),/only employees/);
+ const dismissed=o.dismissMember(ma.id,e.id);
+ assert.equal(dismissed.inTalentPool,true);
+ assert.equal(dismissed.cancelledJobs,2);
+ const snap=o.snapshot();
+ assert.equal(snap.jobs.find(j=>j.id===live.id).state,'cancelled');
+ assert.equal(snap.jobs.find(j=>j.id===queued.id).state,'cancelled');
+ assert.equal(snap.jobs.find(j=>j.id===untargeted.id).state,'queued');
+ assert.equal(snap.transfers.find(t=>t.id===transfer.id).state,'returned');
+ assert.equal(snap.talentPool.some(m=>m.id===e.id),true);
+ assert.equal(snap.members.some(m=>m.id===e.id),false);
+ assert.throws(()=>completeConnectorTask(o,e.id,claimed.id,{
+  leaseId:claimed.leaseId,leaseVersion:claimed.leaseVersion,state:'succeeded',result:'Late result',
+ }),/lease mismatch/);
+ assert.equal(claimConnectorTask(o,e.id).state,'idle');
+ assert.equal(o.dismissMember(ma.id,e.id).repeated,true);
 }));
 
 test('Muse connector success records only its first receipt for the 10-minute window, then the next task is claimable',async()=>{
@@ -466,22 +582,23 @@ test('Muse connector success records only its first receipt for the 10-minute wi
   const stalled=await claim(rotated.workerToken);
   assert.equal(stalled.job.id,fourth.id);
   const lastActivity=now;
-  now+=10*60*1000+1;
-  await finish(stalled.job,'succeeded',{token:rotated.workerToken,status:409});
+  now+=30*60*1000+1;
   row=await member();
-  assert.equal(row.status,'uncertain');
+  assert.equal(row.status,'running');
   assert.equal(row.lastSeen,lastActivity);
   assert.equal(row.available,false);
-  await call('jobs/'+stalled.job.id+'/reconcile',{state:'cancelled',confirmStopped:true},owner);
+  assert.equal((await call('snapshot')).jobs.find(job=>job.id===fourth.id).state,'running');
   await call('members/'+worker.id+'/enabled',{enabled:false},owner);
   row=await member();
   assert.equal(row.status,'disabled');
   assert.equal(row.lastSeen,null);
-  await finish(claimed.job,'succeeded',{token:rotated.workerToken,status:401,result:'first result'});
+  assert.equal((await call('snapshot')).jobs.find(job=>job.id===fourth.id).state,'cancelled');
+  await finish(stalled.job,'succeeded',{token:rotated.workerToken,status:401});
   await call('members/'+worker.id+'/enabled',{enabled:true},owner);
   row=await member();
   assert.equal(row.status,'offline');
   assert.equal(row.lastSeen,null);
+  await finish(stalled.job,'succeeded',{token:rotated.workerToken,status:409});
   assert.equal((await finish(claimed.job,'succeeded',{token:rotated.workerToken,result:'first result'})).repeated,true);
   row=await member();
   assert.equal(row.status,'offline');
@@ -676,6 +793,67 @@ test('native worker may immediately quarantine only its own exact lease',()=>fix
  assert.equal(o.snapshot().jobs.find(j=>j.id===t.id).state,'uncertain');
  assert.throws(()=>o.transition(m.id,t.id,{...lease(job),state:'succeeded',result:'late'},'complete'),/expired/);
 }));
+
+test('manager connector surface exposes scope-limited dispatch and rejects employees',async()=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'mcc-manager-connector-'));
+ const owner='isolated-owner-token';
+ const app=await createApp({dataDir:path.join(base,'data'),workspaceRoot:path.join(base,'work'),token:owner});
+ try{
+  const {port}=await app.listen(0,'127.0.0.1');
+  const call=async(method,pathname,{token=owner,body}={})=>{
+   const response=await fetch('http://127.0.0.1:'+port+pathname,{
+    method,headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},
+    body:body?JSON.stringify(body):undefined,
+   });
+   return {status:response.status,data:await response.json()};
+  };
+  const department=(await call('POST','/api/office/departments',{body:{name:'Manager dispatch fixture'}})).data;
+  const manager=(await call('POST','/api/office/members',{body:{departmentId:department.id,name:'Manager',role:'manager',museUuid:randomUUID()}})).data;
+  const employee=(await call('POST','/api/office/members',{body:{departmentId:department.id,name:'Employee',museUuid:randomUUID()}})).data;
+  const scope=await call('GET','/api/office/worker/manager',{token:manager.workerToken});
+  assert.equal(scope.status,200,scope.data.error);
+  assert.equal(scope.data.department.id,department.id);
+  assert.ok(scope.data.managedDepartmentIds.includes(department.id));
+  assert.ok(scope.data.members.some(m=>m.id===employee.id));
+  const task={departmentId:department.id,requestId:randomUUID(),title:'Manager-created task',prompt:'Synthetic manager dispatch',priority:1,targetMemberId:employee.id,mode:'task'};
+  const created=await call('POST','/api/office/worker/manager/jobs',{token:manager.workerToken,body:task});
+  assert.equal(created.status,200,created.data.error);
+  assert.equal(created.data.state,'queued');
+  const repeated=await call('POST','/api/office/worker/manager/jobs',{token:manager.workerToken,body:task});
+  assert.equal(repeated.status,200,repeated.data.error);
+  assert.equal(repeated.data.repeated,true);
+  const employeeScope=await call('GET','/api/office/worker/manager',{token:employee.workerToken});
+  assert.equal(employeeScope.status,403);
+  const employeeCreate=await call('POST','/api/office/worker/manager/jobs',{token:employee.workerToken,body:{...task,requestId:randomUUID(),title:'Employee attempt'}});
+  assert.equal(employeeCreate.status,403);
+  const employeeCancel=await call('POST','/api/office/worker/manager/jobs/'+created.data.id+'/cancel',{token:employee.workerToken});
+  assert.equal(employeeCancel.status,403);
+  const otherDepartment=(await call('POST','/api/office/departments',{body:{name:'Other manager dispatch fixture'}})).data;
+  const otherTask=await call('POST','/api/office/jobs',{body:{departmentId:otherDepartment.id,requestId:randomUUID(),title:'Other department task',prompt:'Synthetic other department task',priority:1}});
+  assert.equal(otherTask.status,200,otherTask.data.error);
+  const crossDepartmentCancel=await call('POST','/api/office/worker/manager/jobs/'+otherTask.data.id+'/cancel',{token:manager.workerToken});
+  assert.equal(crossDepartmentCancel.status,403);
+  const cancelled=await call('POST','/api/office/worker/manager/jobs/'+created.data.id+'/cancel',{token:manager.workerToken});
+  assert.equal(cancelled.status,200,cancelled.data.error);
+  assert.equal(cancelled.data.state,'cancelled');
+  const cancelAgain=await call('POST','/api/office/worker/manager/jobs/'+created.data.id+'/cancel',{token:manager.workerToken});
+  assert.equal(cancelAgain.status,409);
+  const employeeDismiss=await call('POST','/api/office/worker/manager/members/'+employee.id+'/dismiss',{token:employee.workerToken});
+  assert.equal(employeeDismiss.status,403);
+  const dismissed=await call('POST','/api/office/worker/manager/members/'+employee.id+'/dismiss',{token:manager.workerToken});
+  assert.equal(dismissed.status,200,dismissed.data.error);
+  assert.equal(dismissed.data.inTalentPool,true);
+  assert.equal(dismissed.data.cancelledJobs,0);
+  const afterDismiss=await call('GET','/api/office/worker/manager',{token:manager.workerToken});
+  assert.ok(!afterDismiss.data.members.some(m=>m.id===employee.id));
+  assert.ok(afterDismiss.data.talentPool.some(m=>m.id===employee.id));
+  const repeatedDismiss=await call('POST','/api/office/worker/manager/members/'+employee.id+'/dismiss',{token:manager.workerToken});
+  assert.equal(repeatedDismiss.status,200,repeatedDismiss.data.error);
+  assert.equal(repeatedDismiss.data.repeated,true);
+  const ownerOnlyPlan=await call('POST','/api/office/worker/manager/jobs',{token:manager.workerToken,body:{departmentId:department.id,requestId:randomUUID(),title:'Owner-only plan',prompt:'Not available via manager token',targetMemberId:manager.id,mode:'manager_plan'}});
+  assert.equal(ownerOnlyPlan.status,403);
+ }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}
+});
 
 test('member messages: scoped manager/employee contacts, read receipts, idempotency, loan rule, and running task untouched',()=>fixture(f=>{
  const o=f.office;
@@ -939,3 +1117,55 @@ test('unreadOnly drains oldest unread beyond the newest 100 inbox messages',()=>
  assert.equal(pending.unreadCount,2);
  assert.throws(()=>o.listMessages(e.id,{unreadOnly:'maybe'}),/invalid unreadOnly/);
 }));
+
+test('connector OpenAPI 0.7.0 preserves all 7 contract 0.6.0 operations and adds inbox and artifact actions',()=>{
+ const testDir=path.dirname(fileURLToPath(import.meta.url));
+ const contract=JSON.parse(fs.readFileSync(path.join(testDir,'fixtures','office-connector-contract-v0.6.0.json'),'utf8'));
+ const candidate=JSON.parse(fs.readFileSync(path.join(testDir,'..','public','mcc-office-connector.openapi.json'),'utf8'));
+ assert.equal(contract.info.version,'0.6.0');
+  assert.equal(candidate.info.version,'0.7.0');
+ const expectedContract={
+  '/api/office/worker/self':{get:'checkOfficeConnectorIdentity'},
+  '/api/office/worker/connector/claim':{post:'claimOfficeTask'},
+  '/api/office/worker/connector/jobs/{id}/complete':{post:'completeOfficeTask'},
+  '/api/office/worker/manager':{get:'getManagerOfficeScope'},
+  '/api/office/worker/manager/jobs':{post:'createManagedOfficeTask'},
+  '/api/office/worker/manager/jobs/{id}/cancel':{post:'cancelManagedOfficeTask'},
+  '/api/office/worker/manager/members/{id}/dismiss':{post:'dismissManagedMember'},
+ };
+ const contractOps=Object.fromEntries(Object.entries(contract.paths).map(([p,item])=>[p,Object.fromEntries(Object.entries(item).map(([m,op])=>[m,op.operationId]))]));
+ assert.deepEqual(contractOps,expectedContract);
+ for(const [p,methods] of Object.entries(expectedContract)){
+  for(const [m,operationId] of Object.entries(methods)){
+   const contractOp=contract.paths[p][m];
+   const candidateOp=candidate.paths[p]?.[m];
+   assert.ok(candidateOp,`${m.toUpperCase()} ${p} must be preserved`);
+   assert.equal(candidateOp.operationId,operationId);
+   const normalized=JSON.parse(JSON.stringify(candidateOp));
+   if(p==='/api/office/worker/connector/claim'&&m==='post'){
+    assert.deepEqual(normalized.responses['200'].content['application/json'].schema.properties.messaging,{$ref:'#/components/schemas/MessagingHint'});
+    delete normalized.responses['200'].content['application/json'].schema.properties.messaging;
+    assert.ok(normalized.responses['200'].content['application/json'].schema.properties.resumed);
+    delete normalized.responses['200'].content['application/json'].schema.properties.resumed;
+    normalized.description=contractOp.description;
+   }
+   assert.deepEqual(normalized,contractOp,`${m.toUpperCase()} ${p} changed beyond the allowlisted additive claim messaging property`);
+  }
+ }
+ const newOps={
+  '/api/office/worker/connector/messages':{get:'readOfficeMessages',post:'sendOfficeMessage'},
+  '/api/office/worker/connector/messages/{id}/read':{post:'markOfficeMessageRead'},
+  '/api/office/worker/connector/artifacts':{get:'listOfficeArtifacts',post:'uploadOfficeArtifact'},
+  '/api/office/worker/connector/artifacts/{id}':{get:'downloadOfficeArtifact'},
+ };
+ for(const [p,methods] of Object.entries(newOps)){
+  for(const [m,operationId] of Object.entries(methods)){
+   assert.equal(candidate.paths[p]?.[m]?.operationId,operationId);
+  }
+ }
+ assert.equal(Object.keys(candidate.paths).length,11);
+ assert.equal(Object.values(candidate.paths).reduce((n,item)=>n+Object.keys(item).length,0),13);
+ for(const p of Object.keys(contract.paths))assert.ok(candidate.paths[p],`missing contract path ${p}`);
+ assert.match(candidate.info.description,/queued task and is not an inbox message/i);
+ assert.match(candidate.info.description,/not migrated or cancelled/i);
+});

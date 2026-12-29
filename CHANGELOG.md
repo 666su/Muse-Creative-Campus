@@ -1,5 +1,36 @@
 # Changelog · 更新日志
 
+## 0.3.0 · Connector inbox, file relay, and desktop workflow
+
+### Windows desktop
+
+- **Download saving:** Settings can choose one default download directory for all Muse account windows, and same-name files receive numeric suffixes instead of overwriting. Each download is written to a separate temporary file and appears under its final name only after the transfer completes and passes its format check; when the server provides a total byte count, it must match. MP4/M4V and similar containers are checked using container structure boundaries, ZIP using its file header and end marker, and WebM/MKV using the EBML header; if a download fails, is cancelled or fails its format check, that temporary file is removed.
+- **Background auto-approval:** Off by default, this option works with web auto-approval to keep hidden Muse windows for all accounts and handle ordinary allow-type prompts while running in the background; opening an existing background window continues the current conversation. In that mode, a delivery card may be approved in a truly background Muse window only if the same scheduled task explicitly requests a single supported video or ZIP, access is limited to explicit holders of the link, and the expiry is positive and no more than 48 hours. Unknown, sensitive, mixed or ambiguously dated cards remain for manual review; ordinary visible windows keep the existing remembered-task ZIP rules. Memory use grows with the number of hidden windows.
+- **Group send and compact account picker.** Settings can submit the same message to several selected Muse cloud chats. Results distinguish **confirmed** (a real, correlatable page receipt was observed), **attempted, awaiting confirmation** (typing and submission were observed without reliable confirmation), and **failed**. Unconfirmed results are not shown as successful delivery and are not retried automatically; verify them in the corresponding Muse chat. The picker is a searchable, fixed-height, scrollable multi-column grid with select-all-matching, clear and selected-count controls; selection is kept while filtering, and only selected accounts are submitted.
+- **Shared account station starts with the desktop app.** The desktop app starts the shared account-station control plane and manages station runners in-app, making the account-station page and its local administration and borrowing bridge available while the app is running without starting a separate service first. Privileged station tokens and runner secrets remain in the desktop main process and OS secure storage.
+- **Optional Telegram pending items with private-chat option buttons (off by default):** When enabled, Telegram reminds you about waiting choices or approvals only while the desktop app is running and the matching account window is open; private chats can act on the real options shown in Muse, while groups receive reminders only. Buttons are tied to the original item and expire when it is handled or replaced, so old messages do not gain buttons and repeat clicks do not re-run a handled item. The Telegram message confirms only after the Muse page no longer shows the item; a click acknowledgement alone is not completion, and a definite failure leaves the buttons in place without claiming success. Bot Token and proxy credentials are encrypted with OS secure storage; if the bot already uses a webhook or another polling client, Telegram may reject callback polling.
+- **Proxy credential protection.** Saved account proxy usernames and passwords are encrypted in OS secure storage. Account views do not echo them and ordinary account files do not store them; credential-bearing pasted addresses are masked when they cannot be parsed, and user-facing errors scrub embedded proxy credentials.
+
+### Organization, connector and files
+
+- **Manager connector controls.** Authorized managers can read their managed scope, create tasks, cancel queued tasks and return an employee to the talent pool. Connector jobs renew their lease while the member remains employed; disabling or dismissing a member stops renewal and cancels active connector jobs.
+- **Pull-based inbox (connector 0.6.1).** Managers and employees can exchange messages with unread counts and `unreadOnly`, explicit read receipts, and idempotent sends. Reading or sending a message does not heartbeat, claim a task or change a lease. Running workers must call the inbox tools themselves; there is no server push or insertion into an existing cloud chat, and existing connectors need a tool refresh.
+- **Resume the same active job (connector 0.6.2).** When the same connector instance still owns an active job, claiming work again returns the original prompt, lease and resume flag instead of an empty job. A worker that lost local context can continue the same job without creating a duplicate; other connector instances still receive no job details.
+- **TTL file relay (connector 0.7.0).** Files can be uploaded, listed and downloaded for handoff between Muse accounts. Uploads are isolated per file, default to a 200 MiB limit, and carry size and SHA-256 metadata. Access is scoped to the relevant task participants or manager. An interrupted download by an authorized manager can be retried while the upload remains available and is not treated as delivered. A completed download by an authorized manager other than the uploader consumes and deletes the file, while the uploader's own download does not consume it. Unclaimed files expire after a default 24-hour TTL.
+
+### 中文概览
+
+- **统一下载保存：** 设置中可为全部 Muse 账号窗口选择一个默认下载目录，同名文件使用数字后缀而不覆盖。每个下载先写入独立临时文件，仅在接收完成并通过格式检查后才以最终文件名出现；若服务器提供总字节数，还须与其匹配。MP4/M4V 等按容器结构边界检查，ZIP 使用文件头与结束标记，WebM/MKV 使用 EBML 头；下载失败、取消或校验不通过时，会清理这次临时文件。
+- **后台自动授权：** 默认关闭；与网页自动授权同时开启后，为全部账号保持隐藏的 Muse 窗口并处理普通允许类提示，打开已有后台窗口会继续当前对话。在该模式下，真正后台的 Muse 窗口只有同时满足以下条件才复核并点击 `Allow`：同一计划任务明确包含单个已支持的视频或 ZIP、仅明确持链者可访问、期限为正数且不超过 48 小时。未知、敏感、混合或期限含糊的卡片仍留人工复核；普通可见窗口沿用已记忆任务的 ZIP 规则。隐藏窗口越多占用内存越高。
+- **群发与紧凑选择器。** 可将同一条消息提交到多个选中的 Muse 云端对话。结果区分「已确认」（观察到可关联的真实页面回执）、「已尝试待确认」（观察到键入与提交，但未获得可靠确认）和「失败」。未确认的结果不会显示为成功交付，也不会自动重发，请在对应 Muse 对话中人工核对。账号选择器为可搜索、固定高度、可滚动的多列网格，支持全选当前筛选结果、清空和显示已选数量；筛选时保留选择，只有已选账号会被提交。
+- **共享账号站随桌面应用启动。** 桌面应用内置启动共享账号站控制面并托管号机运行器，使账号站页面、管理入口和本地借用桥接在应用运行期间可用，无需先单独启动服务。号机管理员令牌与运行器凭据仅保留在桌面主进程和系统安全存储中。
+- **可选 Telegram 待处理事项与私聊操作按钮（默认关闭）：** 开启后，仅当桌面应用正在运行且对应账号窗口已打开时，Telegram 才会提醒等待选择或等待授权的事项；私聊可操作 Muse 页面上的真实选项，群组只收提醒。按钮绑定原事项，事项处理或替换后旧按钮失效，因此升级前的旧通知不会补按钮，重复点击也不会再次执行已处理事项。只有 Muse 页面不再显示该事项后，Telegram 消息才确认处理完成；仅收到点击确认不算完成，明确失败时会保留按钮且不宣称成功。Bot Token 与代理凭据经系统安全存储加密保存；若同一机器人已设置 Webhook 或另有轮询进程，Telegram 可能拒绝回调轮询。
+- **代理信息保护。** 已保存的账号代理用户名和密码在系统安全存储中加密保存；账号界面不回显这些凭据，普通账号文件也不保存它们；无法解析的含认证粘贴地址会被遮盖，面向用户的报错信息会清理其中嵌入的代理凭据。
+- **经理连接器工具。** 有权限的经理可读取管理范围、创建任务、撤回排队任务并把员工退回人才市场。连接器任务在成员仍在岗时自动续租；成员停用或解聘时停止续租并撤销活跃连接器任务。
+- **拉取式收件箱（连接器 0.6.1）。** 经理与员工可双向收发消息，支持未读数与 `unreadOnly`、显式已读回执和幂等发送。读发消息不会心跳、领取任务或改变租约；运行中的员工须主动调用工具，服务端不推送、不强插既有云对话，旧连接器需刷新工具列表。
+- **恢复同一活动任务（连接器 0.6.2）。** 同一连接器实例仍持有活动任务时，再次领取会返回原任务的提示词、租约与恢复标记，不再只给空任务。丢失本地上下文的员工可继续原任务而不重复建单；其他连接器实例仍看不到任务详情。
+- **带 TTL 的文件中继（连接器 0.7.0）。** 支持跨 Muse 账号上传、列出和下载文件。每次上传独立隔离，默认单文件上限 200 MiB，并带大小与 SHA-256 元数据；访问按相关任务参与者或经理范围限制。有权限的经理下载中途断开不会被当作已交付，上传仍有效期间可以重试；非上传者的有权限经理完成下载后，文件会被消费并删除，上传者自取不消耗文件。未被领取的文件默认 24 小时后过期清理。
+
 ## 0.2.0 · Windows desktop and five-floor campus
 
 ### Windows desktop

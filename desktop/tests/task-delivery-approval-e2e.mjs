@@ -12,7 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { connect } from '../../campus/frontend/test/cdp-client.mjs';
 
@@ -72,6 +73,7 @@ function copyAppToLocal() {
     });
   };
   copyFiltered('desktop', ['tests']);
+  copyFiltered('account-station', ['test', 'runner/test', 'runner/test-support', 'runner/config.json', 'data']);
   copyFiltered('campus/backend');
   copyFiltered('campus/host');
   copyFiltered('campus/frontend', ['screenshots', 'test']);
@@ -79,6 +81,37 @@ function copyAppToLocal() {
   copyFiltered('scripts');
   copyFiltered('public');
   fs.copyFileSync(path.join(PROJECT_ROOT, 'package.json'), path.join(APP_DIR, 'package.json'));
+  // Copy the runtime dependency closure (electron-updater + deps) into the
+  // candidate tree, mirroring telegram-push-e2e.mjs. Root package overrides
+  // (semver in this tree) win over nested semver, so resolve them from the
+  // candidate tree's own node_modules before launching Electron.
+  const rootPkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
+  const copied = new Set();
+  const copyPackage = (name) => {
+    if (!name || copied.has(name)) return;
+    copied.add(name);
+    const src = path.join(PROJECT_ROOT, 'node_modules', name);
+    if (!fs.existsSync(src)) return;
+    fs.cpSync(src, path.join(APP_DIR, 'node_modules', name), { recursive: true });
+    const pkgFile = path.join(src, 'package.json');
+    if (!fs.existsSync(pkgFile)) return;
+    const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
+    for (const dep of Object.keys(pkg.dependencies || {})) copyPackage(dep);
+  };
+  for (const dep of Object.keys(rootPkg.dependencies || {})) copyPackage(dep);
+  for (const name of Object.keys(rootPkg.overrides || {})) copyPackage(name);
+  const candidateRequire = createRequire(path.join(APP_DIR, 'package.json'));
+  for (const name of new Set([
+    ...Object.keys(rootPkg.dependencies || {}),
+    ...Object.keys(rootPkg.overrides || {}),
+  ])) {
+    const resolved = candidateRequire.resolve(name);
+    requireCheck(
+      `candidate tree resolves runtime dependency ${name}`,
+      path.resolve(resolved).startsWith(path.resolve(APP_DIR, 'node_modules') + path.sep),
+      resolved,
+    );
+  }
 }
 
 function ensureElectronRuntime() {
@@ -116,22 +149,41 @@ class CdpPage {
   }
 }
 
+async function minimizeWindow(cdp) {
+  try {
+    const info = await cdp.send('Browser.getWindowForTarget');
+    if (info && info.windowId != null) {
+      await cdp.send('Browser.setWindowBounds', {
+        windowId: info.windowId,
+        bounds: { windowState: 'minimized' },
+      });
+    }
+  } catch { /* best-effort test-window hiding */ }
+}
+
 async function connectPage(target) {
   const cdp = await connect(target.webSocketDebuggerUrl);
   await cdp.send('Runtime.enable');
   await cdp.send('Page.enable');
+  await minimizeWindow(cdp);
   return new CdpPage(cdp);
 }
 
 async function listPages(port) {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+    const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1500) });
     if (!res.ok) return [];
     const raw = await res.json();
     return raw.filter((t) => t.type === 'page');
   } catch {
     return [];
   }
+}
+
+async function closeTarget(port, id) {
+  try {
+    await fetch(`http://127.0.0.1:${port}/json/close/${id}`, { signal: AbortSignal.timeout(1500) });
+  } catch { /* ignore */ }
 }
 
 async function waitUntil(fn, timeout = 15000, interval = 120) {
@@ -223,7 +275,30 @@ window.__mock = {
         question: 'Allow Jason to upload this file and create a public link for Another Task?',
         detail: 'This is for the scheduled task “Another Task”.',
       }),
+      'safe-video': () => enCard({ file: 'runway10-full.mp4' }),
+      'safe-zip': () => enCard({ file: 'archive-${RUN_ID}.zip' }),
+      'sensitive-underscore': () => enCard({ file: 'account_password.zip' }),
+      'sensitive-finance': () => enCard({ detail: enDetail + ' Pay the finance invoice.' }),
+      'mixed-files': () => enCard({ file: 'clip.mp4 report.pdf' }),
+      'question-detail-mismatch': () => enCard({
+        question: 'Allow Jason to upload this file and create a public link for Another Task?',
+      }),
+      'no-task-detail': () => enCard({ detail: '' }),
+      expired: () => enCard({ expiry: 'Expires In 48 hr (Expired)' }),
+      'over-48-fraction': () => enCard({ expiry: 'Expires In 48.004 hr' }),
+      restricted: () => enCard({ visibility: 'Anyone with the link can access this file (Only you can access)' }),
     };
+    if (name === 'ancestor-combine') {
+      stage.innerHTML = banner('A task needs review', 'Review') + '<div id="panel"></div>';
+      window.__mock.pendingPanel = () => '<div class="wrapper"><p id="external-question">Allow Jason to upload this file and create a public link for ${TASK}?</p>'
+        + '<section class="needs-review" role="dialog"><h2>Needs review</h2>'
+        + '<p>This is for the scheduled task “${TASK}”.</p>'
+        + '<p>File runway10-full.mp4</p><p>Size 12.4 MB</p>'
+        + '<p>Visibility Anyone with the link can access this file</p><p>Expires In 48 hr</p>'
+        + '<div class="actions"><button id="allow-btn" type="button">Allow</button><button id="deny-btn" type="button">Deny</button></div>'
+        + '</section></div>';
+      return true;
+    }
     if (name === 'generic') {
       stage.innerHTML = '<div class="generic-allow"><p>Allow this site to read your files?</p>'
         + '<button id="generic-allow-btn" type="button">Allow</button>'
@@ -240,37 +315,72 @@ window.__mock = {
 };
 document.addEventListener('click', (event) => {
   const id = event.target && event.target.id;
+  const report = (kind) => {
+    try {
+      fetch('/event', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          event: kind,
+          scenario: window.__mock.scenario,
+          path: location.pathname + location.search,
+        }),
+      }).catch(() => {});
+    } catch { /* ignore */ }
+  };
   if (id === 'review-btn') {
     window.__mock.counts.review += 1;
+    report('review');
     const panel = document.getElementById('panel');
     if (panel && window.__mock.pendingPanel) panel.innerHTML = window.__mock.pendingPanel();
   } else if (id === 'allow-btn') {
     window.__mock.counts.allow += 1;
+    report('allow');
     const card = event.target.closest('.needs-review');
     if (card) card.remove();
   } else if (id === 'deny-btn') {
     window.__mock.counts.deny += 1;
+    report('deny');
     const card = event.target.closest('.needs-review');
     if (card) card.remove();
   } else if (id === 'generic-allow-btn') {
     window.__mock.counts.genericAllow += 1;
+    report('genericAllow');
     const box = event.target.closest('.generic-allow');
     if (box) box.remove();
   } else if (id === 'generic-deny-btn') {
     window.__mock.counts.genericDeny += 1;
+    report('genericDeny');
     const box = event.target.closest('.generic-allow');
     if (box) box.remove();
   }
 });
+const initialScenario = new URLSearchParams(location.search).get('scenario');
+if (initialScenario) {
+  setTimeout(() => {
+    try { window.__mock.renderScenario(initialScenario); } catch { /* ignore */ }
+  }, 60);
+}
 </script></body></html>`;
 }
 
 function makeMockServer() {
+  const events = [];
   const server = http.createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/event') {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk.toString('utf8'); if (body.length > 4096) body = body.slice(0, 4096); });
+      req.on('end', () => {
+        try { events.push(JSON.parse(body)); } catch { /* ignore malformed mock event */ }
+        res.writeHead(204, { 'cache-control': 'no-store' });
+        res.end();
+      });
+      return;
+    }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     res.end(mockPageHtml());
   });
-  return { server };
+  return { server, events };
 }
 
 async function launchElectron({ userData, targetUrl }) {
@@ -280,10 +390,12 @@ async function launchElectron({ userData, targetUrl }) {
   env.MUSE_CAMPUS_DESKTOP_USERDATA = userData;
   env.MUSE_CAMPUS_CLOUD_URL = targetUrl;
   env.MUSE_CAMPUS_E2E_RUN = RUN_ID;
+  env.NODE_PATH = path.join(APP_DIR, 'node_modules');
   const child = spawn(
     ELECTRON_EXE,
-    [APP_DIR, `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', '--disable-gpu'],
-    { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false },
+    [APP_DIR, `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', '--disable-gpu',
+      '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'],
+    { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
   );
   let log = '';
   const capture = (chunk) => {
@@ -305,21 +417,19 @@ async function launchElectron({ userData, targetUrl }) {
     main,
     getLog: () => log,
     async stop() {
+      // Bounded teardown: never await a CDP evaluation that closes its own
+      // page (the WebSocket can disappear before the response arrives).
       try { main.close(); } catch { /* ignore */ }
-      try {
-        const pages = await listPages(port);
-        for (const target of pages) {
-          try {
-            const cdp = await connect(target.webSocketDebuggerUrl);
-            await cdp.send('Runtime.evaluate', { expression: 'window.close()' });
-            cdp.close();
-          } catch { /* ignore */ }
-        }
-      } catch { /* ignore */ }
-      await waitUntil(() => child.exitCode !== null, 5000, 100);
+      await waitUntil(() => child.exitCode !== null, 150, 50);
       if (child.exitCode === null) {
-        child.kill();
-        await waitUntil(() => child.exitCode !== null, 5000, 100);
+        try { child.kill(); } catch { /* ignore */ }
+        await waitUntil(() => child.exitCode !== null, 1500, 60);
+      }
+      if (child.exitCode === null) {
+        try {
+          spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        } catch { /* ignore */ }
+        await waitUntil(() => child.exitCode !== null, 1500, 60);
       }
     },
   };
@@ -358,6 +468,189 @@ async function waitCloudTarget(app, exclude = new Set()) {
 
 async function openAccount(accounts, id) {
   return accounts.evaluate(`window.campusAccounts.open(${JSON.stringify(id)})`);
+}
+
+async function runBackgroundPhase({ mock, targetUrl, envModule }) {
+  console.log('\n-- Background task delivery phase (synthetic account C) --');
+  const ID_C = 'c3333333-3333-4333-8333-333333333333';
+  const BG_USER_DATA = path.join(BASE_DIR, `userdata-task-approval-bg-${RUN_ID}`);
+  const OBS_USER_DATA = path.join(BASE_DIR, `userdata-task-approval-observer-${RUN_ID}`);
+  const baseOrigin = new URL(targetUrl).origin;
+  const seed = (userData, settings) => {
+    fs.rmSync(userData, { recursive: true, force: true });
+    fs.mkdirSync(userData, { recursive: true });
+    const envSettings = envModule.resolveEffectiveSettings({
+      network: { mode: 'direct' },
+      timezone: 'Asia/Shanghai',
+      browser: { locale: 'auto', screen: 'auto' },
+    }, null, { accountId: ID_C }).settings;
+    fs.writeFileSync(path.join(userData, 'accounts.json'), JSON.stringify({
+      version: 1,
+      accounts: [{
+        id: ID_C,
+        providerId: 'muse',
+        alias: '合成账号 C（后台任务审批 E2E）',
+        createdAt: 1700000003000,
+        ...envSettings,
+        settingsRevision: 1,
+      }],
+    }, null, 2), { mode: 0o600 });
+    fs.writeFileSync(path.join(userData, 'desktop-settings.json'), JSON.stringify(settings, null, 2), { mode: 0o600 });
+  };
+
+  const clients = [];
+  let app = null;
+  try {
+    seed(BG_USER_DATA, { museAutoApprove: true, backgroundAutoApprove: true });
+    requireCheck('background isolation: test userData is under the OS temp directory', path.resolve(BG_USER_DATA).startsWith(path.resolve(os.tmpdir())), BG_USER_DATA);
+    app = await launchElectron({ userData: BG_USER_DATA, targetUrl });
+    const targetC = await waitCloudTarget(app);
+    requireCheck('global + background auto-approval ON: hidden background window opens automatically', Boolean(targetC), targetC?.url || 'missing');
+    const pageC = await connectPage(targetC);
+    clients.push(pageC);
+    await pageC.waitFor('Boolean(window.__mock)', 10000);
+    const topLevel = await pageC.evaluate('window.top === window && !window.opener');
+    check('background-safe approval only runs in the top-level account window', topLevel === true, String(topLevel));
+
+    await pageC.evaluate("window.__mock.renderScenario('safe-video')");
+    let ok = await pageC.waitFor("window.__mock.counts.review === 1 && window.__mock.counts.allow === 1", 8000);
+    let countsC = await pageC.evaluate('window.__mock.counts');
+    requireCheck('background safe public video <=48h: Review then Allow', ok && countsC.review === 1 && countsC.allow === 1, JSON.stringify(countsC));
+
+    await pageC.evaluate("window.__mock.renderScenario('safe-zip')");
+    ok = await pageC.waitFor("window.__mock.counts.review === 2 && window.__mock.counts.allow === 2", 8000);
+    countsC = await pageC.evaluate('window.__mock.counts');
+    requireCheck('background safe public ZIP <=48h: Review then Allow', ok && countsC.allow === 2, JSON.stringify(countsC));
+
+    const blockedScenarios = [
+      ['sensitive-underscore', 'background sensitive account_password.zip stays pending'],
+      ['sensitive-finance', 'background finance text stays pending'],
+      ['mixed-files', 'background mixed/unknown file card stays pending'],
+      ['unknown-file', 'background unknown file type stays pending'],
+      ['question-detail-mismatch', 'background question/detail task mismatch stays pending'],
+      ['no-task-detail', 'background missing scheduled-task detail stays pending'],
+      ['expired', 'background expired card stays pending'],
+      ['over-48-fraction', 'background 48.004h unrounded over-limit stays pending'],
+      ['restricted', 'background restricted/ambiguous visibility stays pending'],
+      ['ancestor-combine', 'background ancestor/sibling text assembly is rejected'],
+    ];
+    for (const [scenario, label] of blockedScenarios) {
+      const before = await pageC.evaluate('window.__mock.counts');
+      await pageC.evaluate(`window.__mock.renderScenario(${JSON.stringify(scenario)})`);
+      const opened = await pageC.waitFor(`window.__mock.counts.review === ${before.review + 1}`, 8000);
+      await sleep(900);
+      const after = await pageC.evaluate('window.__mock.counts');
+      requireCheck(label, opened && after.allow === before.allow && after.deny === before.deny, `${scenario} opened=${opened} before=${JSON.stringify(before)} after=${JSON.stringify(after)}`);
+    }
+
+    // Popup must not inherit background window approval.
+    const beforePopup = new Set((await listPages(app.port)).map((t) => t.id));
+    await pageC.evaluate("(() => { window.open('/cloud?popup=1', '_blank'); return true; })()");
+    const popupTarget = await waitCloudTarget(app, beforePopup);
+    if (popupTarget) {
+      const popup = await connectPage(popupTarget);
+      clients.push(popup);
+      await popup.waitFor('Boolean(window.__mock)', 10000);
+      const opener = await popup.evaluate('Boolean(window.opener)');
+      await popup.evaluate("window.__mock.renderScenario('safe-video')");
+      await sleep(1400);
+      const popupCounts = await popup.evaluate('window.__mock.counts');
+      requireCheck('popup of background window does not inherit background approval', opener && popupCounts.review === 0 && popupCounts.allow === 0, JSON.stringify(popupCounts));
+      popup.close();
+      await closeTarget(app.port, popupTarget.id);
+      await sleep(300);
+    } else {
+      requireCheck('popup of background window opens on local mock', false, 'missing');
+    }
+
+    // Promote the SAME hidden window in place; page state/target must remain.
+    const marker = `promotion-${RUN_ID}`;
+    await pageC.evaluate(`window.__promotionMarker = ${JSON.stringify(marker)}`);
+    const accounts = await openAccountsWindow(app);
+    clients.push(accounts);
+    await openAccount(accounts, ID_C);
+    await minimizeWindow(pageC.cdp);
+    await sleep(500);
+    const pagesAfterPromote = await listPages(app.port);
+    const sameTarget = pagesAfterPromote.some((t) => t.id === targetC.id);
+    check('promotion keeps the original cloud target/window (no reload)', sameTarget, `ids=${pagesAfterPromote.map((t) => t.id).join(',')}`);
+    const markerAfter = await pageC.evaluate('window.__promotionMarker');
+    requireCheck('promotion preserves running page state/tasks', markerAfter === marker, String(markerAfter));
+    await sleep(300);
+    const beforePromoted = await pageC.evaluate('window.__mock.counts');
+    await pageC.evaluate("window.__mock.renderScenario('safe-video')");
+    await sleep(1400);
+    const afterPromoted = await pageC.evaluate('window.__mock.counts');
+    requireCheck('promoted foreground window no longer auto-approves background-safe video', afterPromoted.review === beforePromoted.review && afterPromoted.allow === beforePromoted.allow, JSON.stringify({ before: beforePromoted, after: afterPromoted }));
+
+    // Close promoted window: closing a background-created window with both
+    // switches still on schedules a fresh hidden background window.
+    pageC.close();
+    await closeTarget(app.port, targetC.id);
+    const reopened = await waitUntil(async () => {
+      const pages = await listPages(app.port);
+      return pages.find((t) => t.id !== targetC.id && t.url.includes('/cloud') && !t.url.includes('popup=1'));
+    }, 12000, 150);
+    requireCheck('closing the promoted window returns to a background window while both switches stay on', Boolean(reopened), reopened?.url || 'missing');
+
+    const settingsPage = await openSettingsWindow(app);
+    clients.push(settingsPage);
+    await settingsPage.waitFor('Boolean(window.campusSettings)', 10000);
+    const noteText = await settingsPage.evaluate('document.querySelector(\'[data-i18n="autoApproveNote"]\').textContent');
+    check('settings next to the switch explains qualifying public video/ZIP approval', /视频\/ZIP/.test(noteText) && /48 小时/.test(noteText), noteText.slice(0, 120));
+
+    // Background switch OFF destroys the background window and revokes approval.
+    await settingsPage.evaluate('window.campusSettings.setBackgroundAutoApprove(false)');
+    const destroyedByBackgroundOff = await waitUntil(async () => !(await listPages(app.port)).some((t) => t.id === reopened?.id), 6000, 120);
+    requireCheck('background switch OFF destroys the hidden background window', destroyedByBackgroundOff, '');
+
+    // Re-enable background, then global OFF must also destroy it and revoke.
+    await settingsPage.evaluate('window.campusSettings.setBackgroundAutoApprove(true)');
+    const reopened2 = await waitUntil(async () => {
+      const pages = await listPages(app.port);
+      return pages.find((t) => t.url.includes('/cloud') && !t.url.includes('popup=1'));
+    }, 12000, 150);
+    requireCheck('background switch ON reopens a background window when global is still ON', Boolean(reopened2), reopened2?.url || 'missing');
+    await settingsPage.evaluate('window.campusSettings.setAutoApprove(false)');
+    const destroyedByGlobalOff = await waitUntil(async () => !(await listPages(app.port)).some((t) => t.id === reopened2?.id), 6000, 120);
+    requireCheck('global switch OFF also destroys the hidden background window', destroyedByGlobalOff, '');
+    await sleep(500);
+
+    // Opening foreground after switches are off uses the normal visible-mode
+    // remembered-ZIP flow; a video with no remembered rule must stay pending.
+    const beforeVisible = new Set((await listPages(app.port)).map((t) => t.id));
+    await openAccount(accounts, ID_C);
+    const visibleTarget = await waitCloudTarget(app, beforeVisible);
+    requireCheck('account opens as a normal visible window after config is off', Boolean(visibleTarget), visibleTarget?.url || 'missing');
+    if (visibleTarget) {
+      const visiblePage = await connectPage(visibleTarget);
+      clients.push(visiblePage);
+      await visiblePage.waitFor('Boolean(window.__mock)', 10000);
+      await visiblePage.evaluate("window.__mock.renderScenario('safe-video')");
+      const reviewOpened = await visiblePage.waitFor("window.__mock.counts.review === 1", 8000);
+      await sleep(1200);
+      const visibleCounts = await visiblePage.evaluate('window.__mock.counts');
+      requireCheck('visible window keeps strict remembered-ZIP mode and does not auto-approve video', reviewOpened && visibleCounts.allow === 0, JSON.stringify(visibleCounts));
+    }
+  } finally {
+    for (const client of clients) client.close();
+    if (app) await app.stop();
+  }
+
+  // Ordinary hidden read-only observer (explicit sync) must not approve cards
+  // even while global auto-approval is ON and background approval is OFF.
+  seed(OBS_USER_DATA, { museAutoApprove: true, backgroundAutoApprove: false });
+  let observerApp = null;
+  try {
+    mock.events.length = 0;
+    observerApp = await launchElectron({ userData: OBS_USER_DATA, targetUrl: `${baseOrigin}/cloud-observer?scenario=safe-video` });
+    await observerApp.main.evaluate(`window.campusDesktop.syncCloudAssistant({ accountUuid: ${JSON.stringify(ID_C)} })`);
+    await sleep(700);
+    const observerEvents = mock.events.filter((e) => typeof e.path === 'string' && e.path.startsWith('/cloud-observer'));
+    check('ordinary hidden read-only observer does not inherit approval', observerEvents.length === 0, JSON.stringify(observerEvents).slice(0, 200));
+  } finally {
+    if (observerApp) await observerApp.stop();
+  }
 }
 
 async function main() {
@@ -531,6 +824,13 @@ async function main() {
     const accA = seeded.accounts.find((a) => a.id === ID_A);
     const accB = seeded.accounts.find((a) => a.id === ID_B);
     check('synthetic accounts keep direct network and original timezones', accA?.network?.mode === 'direct' && accA?.timezone === 'Asia/Shanghai' && accB?.network?.mode === 'direct' && accB?.timezone === 'America/New_York', `${accA?.network?.mode}/${accA?.timezone} ${accB?.network?.mode}/${accB?.timezone}`);
+
+    // Stop the visible-flow app before starting the isolated background phase.
+    for (const client of clients) client.close();
+    clients.length = 0;
+    await app.stop();
+    app = null;
+    await runBackgroundPhase({ mock, targetUrl, envModule });
   } finally {
     for (const client of clients) client.close();
     if (app) await app.stop();

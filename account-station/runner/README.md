@@ -15,7 +15,7 @@ The runner pins *all* browser traffic to a single upstream static HTTP proxy thr
 ## Quick start
 
 ```powershell
-cd "D:\save_files\aDrive\DeepSeek Harness\Muse-Creative-Campus\account-station\runner"
+cd .\account-station\runner   # from the repository root
 
 # 1. Create a private config (ignored by .gitignore) from the example.
 Copy-Item .\config.example.json .\config.json
@@ -304,7 +304,7 @@ The runner does **not** call admin/member endpoints and does not read `accountSe
 ## Tests
 
 ```powershell
-cd "D:\save_files\aDrive\DeepSeek Harness\Muse-Creative-Campus\account-station\runner"
+cd .\account-station\runner   # from the repository root
 D:\app\nodejs\node.exe --test
 ```
 

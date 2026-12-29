@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { openDb, seedDefaults, getSetting, setSetting, DEFAULT_DSH_PATH } from './db.js';
@@ -9,6 +10,11 @@ import { claimVaultKeyFile, releaseVaultKeyFile } from './vault.js';
 import { TaskEngine } from './task-engine.js';
 import { OfficeScheduler } from './office-scheduler.js';
 import { createOfficeRoutes } from './office-routes.js';
+import {
+  ensureArtifactSchema, artifactRoot, sweepExpiredArtifacts,
+  receiveArtifact, openArtifactForDownload, completeArtifactDownload,
+  releaseArtifactDownload, listAccessibleArtifacts,
+} from './office-artifacts.js';
 import { createOfficeAdapter } from '../campus/backend/src/office.js';
 import { createOfficeOrgRoutes } from './office-org-routes.js';
 import { PLATFORMS } from './platforms.js';
@@ -118,6 +124,14 @@ export async function createApp(options = {}) {
   engine.start();
   office = new OfficeScheduler(db, options.officeOptions);
   office.start();
+  ensureArtifactSchema(db);
+  const artifactsDir = artifactRoot(dataDir);
+  const artifactSweep = () => {
+    try { sweepExpiredArtifacts(db, artifactsDir, Date.now()); } catch { /* ignore maintenance errors */ }
+  };
+  artifactSweep();
+  const artifactTimer = setInterval(artifactSweep, 60000);
+  artifactTimer.unref?.();
 
   const officeRoutes = createOfficeRoutes(office);
   const officeSource = options.officeSource || process.env.CAMPUS_ORG_SOURCE || 'unconfigured';
@@ -398,6 +412,73 @@ export async function createApp(options = {}) {
         // Worker bearer tokens are independently scoped. They never authorize legacy or owner APIs.
         const workerRoute = pathname.startsWith('/api/office/worker/');
         if (pathname.startsWith('/api/office/') && !token) return sendJson(res, 503, { error: 'office requires MCC_TOKEN configuration' });
+        if (pathname === '/api/office/worker/connector/artifacts' || pathname.startsWith('/api/office/worker/connector/artifacts/')) {
+          const actor = office.authenticate(req.headers.authorization);
+          if (pathname === '/api/office/worker/connector/artifacts' && method === 'POST') {
+            const query = Object.fromEntries(url.searchParams.entries());
+            const meta = await receiveArtifact({ req, office, dataDir, actor, query });
+            return sendJson(res, 201, meta);
+          }
+          if (pathname === '/api/office/worker/connector/artifacts' && method === 'GET') {
+            const query = Object.fromEntries(url.searchParams.entries());
+            return sendJson(res, 200, { artifacts: listAccessibleArtifacts(office, actor, query) });
+          }
+          if (pathname.startsWith('/api/office/worker/connector/artifacts/') && method === 'GET') {
+            const id = decodeURIComponent(pathname.slice('/api/office/worker/connector/artifacts/'.length));
+            const artifact = openArtifactForDownload({ office, dataDir, actor, id });
+            let fd;
+            try {
+              fd = fs.openSync(artifact.absPath, 'r');
+              const stat = fs.fstatSync(fd);
+              if (!stat.isFile() || stat.size !== artifact.size) {
+                throw Object.assign(new Error('artifact file invalid'), { status: 500 });
+              }
+            } catch (error) {
+              if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* ignore */ } }
+              try { releaseArtifactDownload({ office, row: artifact.row, actor, claimId: artifact.claimId }); } catch { /* ignore */ }
+              if (error?.status) throw error;
+              throw Object.assign(new Error('artifact file unavailable'), { status: 404 });
+            }
+            let stream;
+            try {
+              stream = fs.createReadStream(artifact.absPath, { fd, autoClose: true });
+              res.writeHead(200, {
+                'Content-Type': 'application/octet-stream',
+                'Content-Length': artifact.size,
+                'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(artifact.filename)}`,
+                'X-Artifact-Id': artifact.row.id,
+                'X-Artifact-Sha256': artifact.row.sha256,
+                ...(artifact.row.task_id ? { 'X-Artifact-Task-Id': artifact.row.task_id } : {}),
+                'X-Content-Type-Options': 'nosniff',
+                'Cache-Control': 'no-store',
+              });
+            } catch (error) {
+              if (stream) stream.destroy();
+              else { try { fs.closeSync(fd); } catch { /* ignore */ } }
+              try { releaseArtifactDownload({ office, row: artifact.row, actor, claimId: artifact.claimId }); } catch { /* ignore */ }
+              if (error?.status) throw error;
+              throw Object.assign(new Error('artifact file unavailable'), { status: 500 });
+            }
+            let settled = false;
+            pipeline(stream, res, (error) => {
+              if (settled) return;
+              settled = true;
+              if (error) {
+                try { releaseArtifactDownload({ office, row: artifact.row, actor, claimId: artifact.claimId }); } catch { /* ignore */ }
+                return;
+              }
+              try {
+                completeArtifactDownload({
+                  office, dataDir, row: artifact.row, actor,
+                  deleteAfterSend: artifact.deleteAfterSend, claimId: artifact.claimId,
+                });
+              } catch {
+                try { releaseArtifactDownload({ office, row: artifact.row, actor, claimId: artifact.claimId }); } catch { /* ignore */ }
+              }
+            });
+            return;
+          }
+        }
         if (pathname.startsWith('/api/campus/org/')) {
           if (!token) return sendJson(res, 503, { error: 'office requires MCC_TOKEN configuration' });
           const route = matchRoute(method, pathname);
@@ -455,7 +536,7 @@ export async function createApp(options = {}) {
       if (method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
       return serveStatic(req, res, pathname);
     } catch (err) {
-      const status = [400,401,403,404,409].includes(err?.status) ? err.status : /not found/i.test(String(err?.message)) ? 404 : 400;
+      const status = [400,401,403,404,409,411,413,415,500].includes(err?.status) ? err.status : /not found/i.test(String(err?.message)) ? 404 : 400;
       return sendJson(res, status, { error: String(err?.message || err) });
     }
   });
@@ -474,6 +555,7 @@ export async function createApp(options = {}) {
       try {
         await step(() => office.stop());
         await step(() => clearInterval(heartbeat));
+        await step(() => clearInterval(artifactTimer));
         for (const res of sseClients) { try { res.end(); } catch { /* ignore */ } }
         sseClients.clear();
         await step(() => engine.shutdown());

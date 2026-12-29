@@ -48,6 +48,7 @@ export function createOfficeRoutes(office) {
     'GET /api/office/worker/manager': ctx => office.managerSnapshot(ctx.actor),
     'POST /api/office/worker/manager/jobs': ctx => office.submit(ctx.actor, ctx.body),
     'POST /api/office/worker/manager/jobs/:id/cancel': ctx => office.cancelQueued(ctx.actor, ctx.params.id),
+    'POST /api/office/worker/manager/members/:id/dismiss': ctx => office.dismissMember(ctx.actor, ctx.params.id),
     'POST /api/office/worker/manager/transfers': ctx => office.requestTransfer(ctx.actor, ctx.body),
     'POST /api/office/worker/manager/transfers/:id/decision': ctx => office.decideTransfer(ctx.actor, ctx.params.id, ctx.body),
     'POST /api/office/worker/manager/messages': ctx => office.sendManagerMessage(ctx.actor, ctx.body),

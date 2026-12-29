@@ -16,7 +16,7 @@ One station = one account ↔ one isolated browser profile/station ↔ one fixed
 ## Quick start
 
 ```powershell
-cd "D:\save_files\aDrive\DeepSeek Harness\Muse-Creative-Campus\account-station"
+cd .\account-station   # from the repository root
 
 # Generate a long random admin token (keep it out of source control and shell history):
 D:\app\nodejs\node.exe -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
@@ -54,7 +54,7 @@ Do not weaken the TTL/freshness env values in production; defaults encode the re
 ### Run tests
 
 ```powershell
-cd "D:\save_files\aDrive\DeepSeek Harness\Muse-Creative-Campus\account-station"
+cd .\account-station   # from the repository root
 D:\app\nodejs\node.exe --test
 ```
 
