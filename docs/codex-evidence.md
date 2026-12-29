@@ -778,3 +778,10 @@
 - **怎么验证**　工作树部署脚本测试 **5/5** 通过；`node --check` 与 OpenAPI JSON 校验通过。线上 HTTPS 规格返回 0.6.1 / 9 路径 / 10 动作，原 7 动作全保留；无凭据 GET/POST 消息路径均返回 401（已由 Nginx 放行到后端）。DB `office_manager_messages` 已含 `read_at` 与 `office_manager_messages_recipient_read`、`office_manager_messages_sender_created` 索引，`integrity_check=ok`；成员 20、任务 32、状态仍为 5 running / 0 leased / 0 uncertain / 9 queued，无任务丢失；新增消息 4 条为本轮联调测试，未读 2 条（含 `douyin` 收到的「收到」回复）。服务与 Nginx 均 `active`。真实令牌 API 验证：`douyin`→Muse 15 发送 inboxed、Muse 15 未读 1、回复 inboxed、`douyin` 看到回复、双方标记已读均 200；`douyin`→Muse 16 消息由 Muse 16 官方窗口实际读取并调用 `sendOfficeMessage` 回复成功。临时 Electron 已退出（剩余进程 0），自动审批配置已恢复。
 - **备份与回退**　成功部署备份目录 `/var/backups/mcc-connector-0.6.1-20261229-171709`（0.6.0 四文件、`command-center.before-0.6.1.sqlite3` 与 `deployment.json`）；失败尝试备份目录 `/var/backups/mcc-connector-0.6.1-20261229-171539` 保留。回退默认使用列名兼容 0.6.0 版本，保留 `read_at` 与 0.6.1 已接受的新消息；`restore-backup` 仅允许在确认无新写入时使用。
 - **尚未验收**　仅刷新了 `douyin`、Muse 15、Muse 16 的连接器；Muse 17–20、Muse 12、X、blog、rednote、toutiao 等其他员工尚未刷新，其计划任务提示词也仍只有 claim/complete，不会自动读 inbox。Muse 15 本机代理隧道超时未解决；运行中上下文不会自动被推送消息。Codex 独立验收与主分支合并待执行。
+
+## 2026-12-29 · 员工连接器与计划任务补充刷新
+
+- **分工**　DSH 继续按作者要求处理遗留接入；Codex 未参与。DSH 模型 deepseek-v4-1-flash-261214，推理档位未记录。
+- **已完成**　`douyin` 的「MCC Office 任务领取」计划任务提示词已更新为 claim/complete 后调用 `readOfficeMessages(unreadOnly=true)`、回复并标记已读；只读核对未读 1 条。Muse 16 计划任务提示词已更新并只读 `readOfficeMessages` HTTP 200、未读 1 条。Muse 17 与 Muse 18 已完成连接器 0.6.1 刷新、计划任务提示词更新和只读 `readOfficeMessages` HTTP 200（未读 0）。Muse 15 连接器已刷新为 10 个工具，但本机 `readOfficeMessages` 仍在代理隧道阶段 30 秒超时，计划任务提示词未更新。
+- **尚未完成**　Muse 19 的刷新尝试被其正在进行的任务/审批阻塞，未确认完成；Muse 12、Muse 20、X、blog、rednote、toutiao 的连接器和计划任务提示词尚未刷新。运行中的云对话不会自动被推送消息；需等各自计划任务下一轮或手动触发才会读取 inbox。Muse 15 的代理隧道超时属于其本机连接环境问题，服务端真实令牌直连正常。
+- **现场收尾**　临时 Electron 已退出（剩余进程 0），自动审批配置已恢复；未修改生产任务、成员或连接器凭据。上述新增刷新仅通过真实 Muse 窗口与连接器操作完成，未新增代码改动。
