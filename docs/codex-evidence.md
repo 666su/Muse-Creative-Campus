@@ -806,3 +806,4 @@
 - **修复**　`claimOfficeTask` 在 activeJobId 属于同一云连接器实例时返回同一个 job（含 prompt、leaseId、leaseVersion、leaseUntil；manager_plan 附 planning）并标记 `resumed:true`；其他情况仍返回 `job:null`。OpenAPI 升至 0.6.2 并更新说明。调度器新增 `activeJobWork`。
 - **验证**　调度测试 33/33、相关根套件 19/19、部署脚本测试 5/5 通过。生产部署 0.6.2（备份后缀 `.bak-20261229-195116`），公开规格返回 0.6.2 / 9 路径；真实 token 调 `claimOfficeTask` 对 Muse 15/16/17 均返回 `state=running`、`resumed=true` 和对应任务的 prompt/leaseId/leaseVersion。
 - **现场结果**　Muse 15/16/17 已刷新连接器到 0.6.2 并恢复同一任务（未新建第二份）。Muse 16 的 10 号任务已 `succeeded` 并回传实际 MP4 下载链接；Muse 15 的 09 号、Muse 17 的 08 号仍在生成/回执中。临时 Electron 已退出、自动审批配置已恢复，真实桌面保持运行。
+- **更新记录**　用户可见变更汇总见 [更新记录-Muse连接器0.6.1-0.6.2-2026-12-29.md](更新记录-Muse连接器0.6.1-0.6.2-2026-12-29.md)。
