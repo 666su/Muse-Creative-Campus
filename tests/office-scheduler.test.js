@@ -152,6 +152,9 @@ test('only confirmed fresh ready employees claim, priority and identity fencing 
  assert.equal(o.transition(e.id,job.id,completion,'complete').repeated,true);
  assert.throws(()=>o.transition(e.id,job.id,{...completion,result:'different'},'complete'),/conflicts/);
   assert.equal(o.snapshot().members.find(m=>m.id===e.id).available,false);
+  const desktop=f.db.prepare('SELECT presence,last_seen FROM office_members WHERE id=?').get(e.id);
+  assert.equal(desktop.presence,'offline');
+  assert.equal(desktop.last_seen,null);
 }));
 
 test('connector presence stays online between five-minute polls and expires on silence',()=>fixture(f=>{
@@ -326,6 +329,204 @@ test('Muse cloud connector honors native device fencing and quarantines expired 
   leaseId:job.leaseId,leaseVersion:job.leaseVersion,state:'succeeded',result:'Late result',
  }),/expired/);
 }));
+
+test('Muse connector success records only its first receipt for the 10-minute window, then the next task is claimable',async()=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'mcc-cloud-connector-receipt-'));
+ const owner='isolated-owner-token';
+ let now=1000000;
+ const app=await createApp({dataDir:path.join(base,'data'),workspaceRoot:path.join(base,'work'),token:owner,
+  officeOptions:{clock:()=>now,tickMs:60000}});
+ try{
+  const {port}=await app.listen(0,'127.0.0.1'),url='http://127.0.0.1:'+port;
+  const call=async(route,body,token=owner,status=200)=>{
+   const target=route.startsWith('/api/')?route:'/api/office/'+route;
+   const response=await fetch(url+target,{method:body===undefined?'GET':'POST',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:body===undefined?undefined:JSON.stringify(body)});
+   const data=await response.json();
+   assert.equal(response.status,status,data.error);
+   return data;
+  };
+  const d=await call('departments',{name:'Connector receipt fixture'});
+  const worker=await call('members',{departmentId:d.id,name:'Worker',museUuid:randomUUID()});
+  const other=await call('members',{departmentId:d.id,name:'Other',museUuid:randomUUID()});
+  const first=await call('jobs',request(d,'First'));
+  now+=1;
+  const second=await call('jobs',request(d,'Second'));
+  const identity=await call('worker/self',undefined,worker.workerToken);
+  const claim=(token=worker.workerToken)=>call('worker/connector/claim',{},token);
+  const finish=(job,state,{token=worker.workerToken,status=200,result='synthetic result'}={})=>call(
+   'worker/connector/jobs/'+job.id+'/complete',
+   {leaseId:job.leaseId,leaseVersion:job.leaseVersion,state,result},token,status);
+  const member=async()=> (await call('snapshot')).members.find(row=>row.id===worker.id);
+  const listed=async()=> (await call('/api/campus/org/departments/'+d.id+'/members'))
+   .items.find(row=>row.memberId===worker.id);
+  const claimed=await claim();
+  assert.equal(claimed.state,'running');
+  assert.equal(claimed.job.id,first.id);
+  now+=120000;
+  const receivedAt=now;
+  assert.equal((await finish(claimed.job,'succeeded',{result:'first result'})).state,'succeeded');
+  let view=await call('snapshot'),row=view.members.find(entry=>entry.id===worker.id);
+  assert.equal(row.status,'ready');
+  assert.equal(row.lastSeen,receivedAt);
+  assert.equal(row.available,true);
+  assert.equal(row.cloudConnector,true);
+  let item=await listed();
+  assert.equal(item.status,'ready');
+  assert.equal(item.statusUpdatedAt,receivedAt);
+  assert.equal(item.available,true);
+  let office=await call('/api/campus/org/offices/'+identity.officeKey);
+  assert.equal(office.status,'ready');
+  assert.equal(office.available,true);
+  let overview=await call('/api/campus/org/overview');
+  let stats=overview.direct.departments.find(entry=>entry.id===d.id).stats;
+  assert.equal(stats.online,1);
+  assert.equal(stats.connector,1);
+
+  now+=1;
+  assert.equal((await finish(claimed.job,'succeeded',{result:'first result'})).repeated,true);
+  row=await member();
+  assert.equal(row.status,'ready');
+  assert.equal(row.lastSeen,receivedAt);
+  now=receivedAt+4*60*1000;
+  item=await listed();
+  assert.equal(item.status,'ready');
+  assert.equal(item.available,true);
+  assert.equal(item.statusUpdatedAt,receivedAt);
+  now=receivedAt+10*60*1000+1;
+  item=await listed();
+  assert.equal(item.status,'offline');
+  assert.equal(item.available,false);
+  office=await call('/api/campus/org/offices/'+identity.officeKey);
+  assert.equal(office.status,'offline');
+  assert.equal(office.available,false);
+  overview=await call('/api/campus/org/overview');
+  stats=overview.direct.departments.find(entry=>entry.id===d.id).stats;
+  assert.equal(stats.online,0);
+  assert.equal((await finish(claimed.job,'succeeded',{result:'first result'})).repeated,true);
+  row=await member();
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,receivedAt);
+
+  const claimAt=now;
+  const next=await claim();
+  assert.equal(next.state,'running');
+  assert.equal(next.job.id,second.id);
+  row=await member();
+  assert.equal(row.status,'running');
+  assert.equal(row.lastSeen,claimAt);
+  let stored=app.office.db.prepare('SELECT presence,last_seen FROM office_members WHERE id=?').get(worker.id);
+  assert.equal(stored.presence,'busy');
+  assert.equal(stored.last_seen,claimAt);
+  await finish(next.job,'succeeded',{token:other.workerToken,status:404});
+  row=await member();
+  assert.equal(row.lastSeen,claimAt);
+  assert.equal((await call('snapshot')).jobs.find(job=>job.id===second.id).state,'running');
+  now+=1000;
+  assert.equal((await finish(claimed.job,'succeeded',{result:'first result'})).repeated,true);
+  row=await member();
+  assert.equal(row.status,'running');
+  assert.equal(row.lastSeen,claimAt);
+  stored=app.office.db.prepare('SELECT presence,last_seen FROM office_members WHERE id=?').get(worker.id);
+  assert.equal(stored.presence,'busy');
+  assert.equal(stored.last_seen,claimAt);
+  assert.equal((await call('snapshot')).jobs.find(job=>job.id===second.id).state,'running');
+  now+=30000;
+  const secondReceipt=now;
+  assert.equal((await finish(next.job,'succeeded',{result:'second result'})).state,'succeeded');
+  row=await member();
+  assert.equal(row.status,'ready');
+  assert.equal(row.lastSeen,secondReceipt);
+
+  const third=await call('jobs',request(d,'Third'));
+  now+=1000;
+  const failedClaim=await claim();
+  assert.equal(failedClaim.job.id,third.id);
+  now+=2000;
+  assert.equal((await finish(failedClaim.job,'failed',{result:'synthetic failure'})).state,'failed');
+  row=await member();
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,null);
+  assert.equal(row.available,false);
+
+  const rotated=await call('members/'+worker.id+'/token',{},owner);
+  assert.ok(rotated.workerToken&&rotated.workerToken!==worker.workerToken);
+  row=await member();
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,null);
+  await finish(claimed.job,'succeeded',{token:worker.workerToken,status:401,result:'first result'});
+  assert.equal((await finish(claimed.job,'succeeded',{token:rotated.workerToken,result:'first result'})).repeated,true);
+  row=await member();
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,null);
+
+  const fourth=await call('jobs',request(d,'Fourth'));
+  now+=1000;
+  const stalled=await claim(rotated.workerToken);
+  assert.equal(stalled.job.id,fourth.id);
+  const lastActivity=now;
+  now+=10*60*1000+1;
+  await finish(stalled.job,'succeeded',{token:rotated.workerToken,status:409});
+  row=await member();
+  assert.equal(row.status,'uncertain');
+  assert.equal(row.lastSeen,lastActivity);
+  assert.equal(row.available,false);
+  await call('jobs/'+stalled.job.id+'/reconcile',{state:'cancelled',confirmStopped:true},owner);
+  await call('members/'+worker.id+'/enabled',{enabled:false},owner);
+  row=await member();
+  assert.equal(row.status,'disabled');
+  assert.equal(row.lastSeen,null);
+  await finish(claimed.job,'succeeded',{token:rotated.workerToken,status:401,result:'first result'});
+  await call('members/'+worker.id+'/enabled',{enabled:true},owner);
+  row=await member();
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,null);
+  assert.equal((await finish(claimed.job,'succeeded',{token:rotated.workerToken,result:'first result'})).repeated,true);
+  row=await member();
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,null);
+ }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}
+});
+
+test('native worker cannot enter connector receipt semantics with a connector-shaped instanceId',async()=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'mcc-native-connector-shaped-'));
+ const owner='isolated-owner-token';
+ let now=2000000;
+ const app=await createApp({dataDir:path.join(base,'data'),workspaceRoot:path.join(base,'work'),token:owner,
+  officeOptions:{clock:()=>now,tickMs:60000}});
+ try{
+  const {port}=await app.listen(0,'127.0.0.1'),url='http://127.0.0.1:'+port;
+  const call=async(route,body,token=owner)=>{
+   const response=await fetch(url+'/api/office/'+route,{method:body===undefined?'GET':'POST',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:body===undefined?undefined:JSON.stringify(body)});
+   const text=await response.text();
+   assert.equal(response.status,200,text);
+   return JSON.parse(text);
+  };
+  const d=await call('departments',{name:'Native collision fixture'});
+  const worker=await call('members',{departmentId:d.id,name:'Worker',museUuid:randomUUID()});
+  const task=await call('jobs',request(d,'Native task'));
+  const device='mcc-muse-connector:'+worker.id;
+  await call('worker/heartbeat',{instanceId:device,presence:'ready'},worker.workerToken);
+  const {job}=await call('worker/claim',{instanceId:device},worker.workerToken);
+  assert.equal(job.id,task.id);
+  const lease={leaseId:job.leaseId,leaseVersion:job.leaseVersion,instanceId:device};
+  await call('worker/jobs/'+task.id+'/start',lease,worker.workerToken);
+  now+=1000;
+  const finished=await call('worker/jobs/'+task.id+'/complete',
+   {...lease,state:'succeeded',result:'native result',connectorReceipt:true},worker.workerToken);
+  assert.equal(finished.state,'succeeded');
+  const row=(await call('snapshot')).members.find(entry=>entry.id===worker.id);
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,null);
+  assert.equal(row.available,false);
+  const stored=app.office.db.prepare('SELECT presence,last_seen FROM office_members WHERE id=?').get(worker.id);
+  assert.equal(stored.presence,'offline');
+  assert.equal(stored.last_seen,null);
+ }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}
+});
 
 test('worker never executes twice on lost completion acknowledgement or ambiguous adapter error',async()=>{
  let executions=0,completions=0;

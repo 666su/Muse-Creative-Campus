@@ -524,8 +524,8 @@ export class OfficeScheduler {
    if(job.lease_id!==body.leaseId||job.lease_version!==body.leaseVersion||job.lease_instance!==body.instanceId)fail('lease mismatch',409);
    return job;
  }
- transition(actor,jobId,body,action,{leaseMs=this.leaseMs}={}) {return this.tx(()=>{
-   this.sweepLocked();this.member(actor);const job=this.checkLease(actor,jobId,body);const now=this.clock();
+ transition(actor,jobId,body,action,{leaseMs=this.leaseMs,connectorReceipt=false}={}) {return this.tx(()=>{
+   this.sweepLocked();const member=this.member(actor);const job=this.checkLease(actor,jobId,body);const now=this.clock();
    // Identical completion acknowledgement is safe to retry; it cannot change a final result.
    if(action==='complete'&&['succeeded','failed'].includes(job.state)){
      if(body.state!==job.state||String(body.result??'')!==String(unprotectField(job.result)??''))fail('completion conflicts with previous result',409);
@@ -561,7 +561,12 @@ export class OfficeScheduler {
        this.event(actor,'plan.'+planStatus,jobId);
      }
      this.db.prepare('UPDATE office_jobs SET state=?,result=?,plan_status=?,updated_at=? WHERE id=?').run(body.state,result ? protectField(result) : null,planStatus,now,jobId);
-     this.db.prepare("UPDATE office_members SET presence='offline',last_seen=NULL WHERE id=?").run(actor);
+     // Only completeConnectorTask marks a first successful delivery as real activity.
+     // It opens one normal presence window; it is not a heartbeat.
+     const connectorSuccess=connectorReceipt===true&&body.state==='succeeded'&&memberProviderId(member)==='muse'
+       &&member.instance_id===job.lease_instance&&isCloudConnectorInstance(actor,job.lease_instance);
+     if(connectorSuccess)this.db.prepare("UPDATE office_members SET presence='ready',last_seen=? WHERE id=?").run(now,actor);
+     else this.db.prepare("UPDATE office_members SET presence='offline',last_seen=NULL WHERE id=?").run(actor);
      this.event(actor,'job.'+body.state,jobId);return {id:jobId,state:body.state,planStatus};
    }
    fail('unsupported transition');

@@ -52,5 +52,5 @@ export function completeConnectorTask(office, actor, jobId, body) {
     leaseVersion: body.leaseVersion,
     result: body.result,
     state: body.state,
-  }, 'complete');
+  }, 'complete', { connectorReceipt: true });
 }
