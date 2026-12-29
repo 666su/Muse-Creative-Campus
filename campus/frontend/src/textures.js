@@ -4,21 +4,62 @@
  */
 import { makeCanvasTexture, makeRng, roundRectPath } from './three-extra.js';
 
+/* Optional shared UI preferences: canvas copy follows the app language. */
+function uiT(zh, en) {
+  try {
+    return typeof window !== 'undefined' && window.CampusUi && window.CampusUi.isEnglish ? en : zh;
+  } catch {
+    return zh;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Colour helpers (accept 0xRRGGBB numbers or CSS hex strings)
+   -------------------------------------------------------------------------- */
+
+function cssHex(value, fallback = '#000000') {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return `#${(value & 0xffffff).toString(16).padStart(6, '0')}`;
+  }
+  if (typeof value === 'string' && /^#[0-9a-f]{3,8}$/i.test(value.trim())) return value.trim();
+  return fallback;
+}
+
+function hexToRgb(value) {
+  const hex = cssHex(value, '#000000').slice(1);
+  const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex.slice(0, 6);
+  return [
+    parseInt(full.slice(0, 2), 16),
+    parseInt(full.slice(2, 4), 16),
+    parseInt(full.slice(4, 6), 16),
+  ];
+}
+
+function rgba(value, alpha) {
+  const [r, g, b] = hexToRgb(value);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
 /* --------------------------------------------------------------------------
    Floorboards
    -------------------------------------------------------------------------- */
 
-export function makeFloorTexture() {
+export function makeFloorTexture(options = {}) {
+  const opts = typeof options === 'object' && options ? options : {};
+  const baseColor = cssHex(opts.base, '#c69b6e');
+  const tones = Array.isArray(opts.tones) && opts.tones.length
+    ? opts.tones.map((tone) => cssHex(tone, '#c79c6e'))
+    : ['#c79c6e', '#bd9163', '#cfa476', '#b98c5f', '#cba071', '#c29769', '#b68a5d'];
+  const seed = Number.isFinite(opts.seed) ? opts.seed : 23;
   return makeCanvasTexture(
     1024,
     1024,
     (ctx, w, h) => {
-      const rng = makeRng(23);
-      ctx.fillStyle = '#c69b6e';
+      const rng = makeRng(seed);
+      ctx.fillStyle = baseColor;
       ctx.fillRect(0, 0, w, h);
       const planks = 7;
       const pw = w / planks;
-      const tones = ['#c79c6e', '#bd9163', '#cfa476', '#b98c5f', '#cba071', '#c29769', '#b68a5d'];
       for (let i = 0; i < planks; i++) {
         ctx.fillStyle = tones[i % tones.length];
         ctx.fillRect(i * pw, 0, pw + 1, h);
@@ -90,11 +131,129 @@ export function makeFloorTexture() {
    Rug
    -------------------------------------------------------------------------- */
 
-export function makeRugTexture() {
+function drawStyledRug(ctx, w, h, { style, base, border, accentA, accentB, rng }) {
+  // shared inner frame
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 16;
+  roundRectPath(ctx, 52, 48, w - 104, h - 96, 30);
+  ctx.stroke();
+  ctx.strokeStyle = rgba(accentA, 0.85);
+  ctx.lineWidth = 4;
+  roundRectPath(ctx, 76, 72, w - 152, h - 144, 22);
+  ctx.stroke();
+
+  if (style === 'stripes') {
+    const colors = [accentA, border, accentB];
+    const bandH = 74;
+    let idx = 0;
+    for (let y = 130; y < h - 130; y += bandH + 22) {
+      ctx.fillStyle = rgba(colors[idx % colors.length], 0.5);
+      ctx.fillRect(120, y, w - 240, bandH);
+      idx += 1;
+    }
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = border;
+    ctx.fillRect(-70, -70, 140, 140);
+    ctx.fillStyle = base;
+    ctx.fillRect(-46, -46, 92, 92);
+    ctx.fillStyle = accentA;
+    ctx.fillRect(-22, -22, 44, 44);
+    ctx.restore();
+  } else if (style === 'geo') {
+    const step = 108;
+    let row = 0;
+    for (let y = 150; y < h - 140; y += step * 0.72, row += 1) {
+      let col = 0;
+      for (let x = 140 + (row % 2 ? step / 2 : 0); x < w - 120; x += step, col += 1) {
+        const c = (row + col) % 3;
+        ctx.fillStyle = c === 0 ? border : c === 1 ? accentA : accentB;
+        ctx.globalAlpha = 0.78;
+        ctx.beginPath();
+        ctx.moveTo(x, y - 34);
+        ctx.lineTo(x + 44, y);
+        ctx.lineTo(x, y + 34);
+        ctx.lineTo(x - 44, y);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  } else if (style === 'retro') {
+    const cx = w / 2;
+    const cy = h - 150;
+    const colors = [border, accentA, accentB, accentA, border];
+    colors.forEach((color, i) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 300 - i * 52, Math.PI, 0);
+      ctx.lineTo(cx + 300 - i * 52 - 52, cy);
+      ctx.arc(cx, cy, 300 - (i + 1) * 52, 0, Math.PI, true);
+      ctx.closePath();
+      ctx.fill();
+    });
+    ctx.fillStyle = accentA;
+    ctx.beginPath();
+    ctx.arc(w * 0.24, h * 0.26, 52, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 6;
+    for (let i = 0; i < 3; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(w * 0.72, h * 0.2 + i * 34);
+      ctx.lineTo(w * 0.86, h * 0.2 + i * 34);
+      ctx.stroke();
+    }
+  } else if (style === 'terrazzo') {
+    const palette = [border, accentA, accentB, base];
+    for (let i = 0; i < 220; i += 1) {
+      const x = 100 + rng() * (w - 200);
+      const y = 100 + rng() * (h - 200);
+      const s = 8 + rng() * 20;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rng() * Math.PI);
+      ctx.fillStyle = rgba(palette[Math.floor(rng() * palette.length)], 0.55 + rng() * 0.35);
+      ctx.beginPath();
+      ctx.moveTo(-s, -s * 0.4);
+      ctx.lineTo(s * 0.3, -s);
+      ctx.lineTo(s, s * 0.2);
+      ctx.lineTo(-s * 0.2, s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  } else if (style === 'checker') {
+    const size = 96;
+    let row = 0;
+    for (let y = 96; y < h - 96; y += size, row += 1) {
+      let col = 0;
+      for (let x = 96; x < w - 96; x += size, col += 1) {
+        if ((row + col) % 2 === 0) {
+          ctx.fillStyle = rgba(border, 0.18);
+          ctx.fillRect(x, y, size, size);
+        } else if ((row * col) % 3 === 0) {
+          ctx.fillStyle = rgba(accentA, 0.28);
+          ctx.fillRect(x + size * 0.28, y + size * 0.28, size * 0.44, size * 0.44);
+        }
+      }
+    }
+  }
+}
+
+export function makeRugTexture(options = {}) {
+  const opts = typeof options === 'object' && options ? options : {};
+  const style = opts.style || 'arch';
+  const base = cssHex(opts.base, '#efe2cc');
+  const border = cssHex(opts.border, '#b96a4f');
+  const accentA = cssHex(opts.accentA, '#d8a64e');
+  const accentB = cssHex(opts.accentB, '#8c9b7f');
+  const fringe = cssHex(opts.fringe, '#d8c3a4');
   return makeCanvasTexture(1024, 896, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
     const rng = makeRng(41);
-    ctx.strokeStyle = '#d8c3a4';
+    ctx.strokeStyle = fringe;
     ctx.lineWidth = 4;
     for (let y = 62; y < h - 52; y += 11) {
       ctx.beginPath();
@@ -107,21 +266,26 @@ export function makeRugTexture() {
     ctx.save();
     roundRectPath(ctx, 26, 22, w - 52, h - 44, 42);
     ctx.clip();
-    ctx.fillStyle = '#efe2cc';
+    ctx.fillStyle = base;
     ctx.fillRect(0, 0, w, h);
     for (let i = 0; i < 1600; i++) {
       ctx.fillStyle = `rgba(${rng() > 0.5 ? '255,248,234' : '140,112,82'},${0.025 + rng() * 0.04})`;
       ctx.fillRect(rng() * w, rng() * h, 2 + rng() * 5, 1 + rng() * 2);
     }
-    ctx.strokeStyle = '#b96a4f';
+    if (style !== 'arch') {
+      drawStyledRug(ctx, w, h, { style, base, border, accentA, accentB, rng });
+      ctx.restore();
+      return;
+    }
+    ctx.strokeStyle = border;
     ctx.lineWidth = 18;
     roundRectPath(ctx, 52, 48, w - 104, h - 96, 30);
     ctx.stroke();
-    ctx.strokeStyle = '#d2ad74';
+    ctx.strokeStyle = accentA;
     ctx.lineWidth = 5;
     roundRectPath(ctx, 76, 72, w - 152, h - 144, 22);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(125,145,117,0.85)';
+    ctx.strokeStyle = rgba(accentB, 0.85);
     ctx.lineWidth = 3;
     roundRectPath(ctx, 90, 86, w - 180, h - 172, 16);
     ctx.stroke();
@@ -134,12 +298,12 @@ export function makeRugTexture() {
       ctx.restore();
     };
     for (let x = 120; x <= w - 120; x += 56) {
-      drawDiamond(x, 109, 12, x % 112 === 8 ? '#7f9173' : '#bd7257');
-      drawDiamond(x, h - 109, 12, x % 112 === 8 ? '#d8a64e' : '#7f9173');
+      drawDiamond(x, 109, 12, x % 112 === 8 ? accentB : border);
+      drawDiamond(x, h - 109, 12, x % 112 === 8 ? accentA : accentB);
     }
     for (let y = 160; y <= h - 160; y += 56) {
-      drawDiamond(109, y, 12, y % 112 === 48 ? '#d8a64e' : '#bd7257');
-      drawDiamond(w - 109, y, 12, y % 112 === 48 ? '#7f9173' : '#bd7257');
+      drawDiamond(109, y, 12, y % 112 === 48 ? accentA : border);
+      drawDiamond(w - 109, y, 12, y % 112 === 48 ? accentB : border);
     }
     const cx = w / 2;
     const baseY = h - 210;
@@ -150,7 +314,7 @@ export function makeRugTexture() {
     ctx.arc(cx, baseY - 170, 150, Math.PI, 0);
     ctx.lineTo(cx + 150, baseY);
     ctx.closePath();
-    ctx.fillStyle = '#bd7257';
+    ctx.fillStyle = border;
     ctx.fill();
     ctx.clip();
     ctx.fillStyle = '#f3e7d3';
@@ -161,11 +325,11 @@ export function makeRugTexture() {
     ctx.lineTo(cx + 112, baseY);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#d8a64e';
+    ctx.fillStyle = accentA;
     ctx.beginPath();
     ctx.arc(cx + 20, baseY - 178, 56, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#8c9b7f';
+    ctx.fillStyle = accentB;
     ctx.beginPath();
     ctx.moveTo(cx - 150, baseY);
     ctx.quadraticCurveTo(cx - 70, baseY - 110, cx + 4, baseY - 38);
@@ -174,7 +338,7 @@ export function makeRugTexture() {
     ctx.lineTo(cx - 150, baseY + 30);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#6d8167';
+    ctx.fillStyle = accentB;
     ctx.beginPath();
     ctx.moveTo(cx - 150, baseY + 14);
     ctx.quadraticCurveTo(cx - 40, baseY - 48, cx + 42, baseY + 2);
@@ -184,14 +348,14 @@ export function makeRugTexture() {
     ctx.closePath();
     ctx.fill();
     ctx.restore();
-    ctx.strokeStyle = '#bd7257';
+    ctx.strokeStyle = border;
     ctx.lineWidth = 8;
     ctx.beginPath();
     ctx.moveTo(cx - 190, baseY + 14);
     ctx.lineTo(cx + 190, baseY + 14);
     ctx.stroke();
     for (const sx of [cx - 280, cx + 280]) {
-      ctx.strokeStyle = '#8c9b7f';
+      ctx.strokeStyle = accentB;
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(sx, baseY - 40);
@@ -200,7 +364,7 @@ export function makeRugTexture() {
       for (let k = 0; k < 4; k++) {
         const ly = baseY - 64 - k * 24;
         const dir = k % 2 === 0 ? 1 : -1;
-        ctx.fillStyle = k % 2 === 0 ? '#8c9b7f' : '#d8a64e';
+        ctx.fillStyle = k % 2 === 0 ? accentB : accentA;
         ctx.beginPath();
         ctx.ellipse(sx + dir * 17, ly, 17, 8, dir * -0.6, 0, Math.PI * 2);
         ctx.fill();
@@ -211,7 +375,7 @@ export function makeRugTexture() {
       [cx + 280, baseY + 60],
       [cx, baseY - 330],
     ]) {
-      ctx.strokeStyle = '#bd7257';
+      ctx.strokeStyle = border;
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(px - 10, py);
@@ -222,7 +386,7 @@ export function makeRugTexture() {
     }
     for (let i = 0; i < 6; i++) {
       for (let j = 0; j < 2; j++) {
-        ctx.fillStyle = 'rgba(189,114,87,0.55)';
+        ctx.fillStyle = rgba(border, 0.55);
         ctx.beginPath();
         ctx.arc(cx - 220 + i * 88, 150 + j * 26, 4, 0, Math.PI * 2);
         ctx.fill();
@@ -236,24 +400,44 @@ export function makeRugTexture() {
    Fabrics & small patterns
    -------------------------------------------------------------------------- */
 
-export function makeCurtainTexture() {
+export function makeCurtainTexture(options = {}) {
+  const opts = typeof options === 'object' && options ? options : { color: options };
+  const color = cssHex(opts.color, '#f1e6d5');
+  const pattern = opts.pattern || 'linen';
   return makeCanvasTexture(
     256,
     256,
     (ctx, w, h) => {
       const rng = makeRng(7);
-      ctx.fillStyle = '#f1e6d5';
+      ctx.fillStyle = color;
       ctx.fillRect(0, 0, w, h);
+      if (pattern === 'stripe') {
+        for (let x = 0; x < w; x += 64) {
+          ctx.fillStyle = 'rgba(255,255,255,0.12)';
+          ctx.fillRect(x, 0, 20, h);
+          ctx.fillStyle = 'rgba(40,30,20,0.05)';
+          ctx.fillRect(x + 20, 0, 4, h);
+        }
+      } else if (pattern === 'dot') {
+        for (let y = 12; y < h; y += 28) {
+          for (let x = (Math.floor(y / 28) % 2 ? 12 : 0); x < w; x += 28) {
+            ctx.fillStyle = 'rgba(255,255,255,0.18)';
+            ctx.beginPath();
+            ctx.arc(x + 6, y, 2.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
       for (let x = 0; x < w; x += 5) {
-        ctx.fillStyle = `rgba(${x % 10 === 0 ? '255,250,240' : '125,99,72'},${0.045 + rng() * 0.035})`;
+        ctx.fillStyle = `rgba(${x % 10 === 0 ? '255,255,255' : '60,45,30'},${0.045 + rng() * 0.035})`;
         ctx.fillRect(x, 0, 1.5, h);
       }
       for (let y = 0; y < h; y += 7) {
-        ctx.fillStyle = `rgba(120,95,68,${0.02 + rng() * 0.03})`;
+        ctx.fillStyle = `rgba(60,45,30,${0.02 + rng() * 0.03})`;
         ctx.fillRect(0, y, w, 1.2);
       }
       for (let i = 0; i < 130; i++) {
-        ctx.fillStyle = `rgba(255,250,240,${0.04 + rng() * 0.05})`;
+        ctx.fillStyle = `rgba(255,255,255,${0.04 + rng() * 0.05})`;
         ctx.fillRect(rng() * w, rng() * h, 6 + rng() * 16, 1);
       }
     },
@@ -261,12 +445,14 @@ export function makeCurtainTexture() {
   );
 }
 
-export function makeRattanTexture() {
+export function makeRattanTexture(options = {}) {
+  const opts = typeof options === 'object' && options ? options : { color: options };
+  const color = cssHex(opts.color, '#d7b98d');
   return makeCanvasTexture(
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = '#d7b98d';
+      ctx.fillStyle = color;
       ctx.fillRect(0, 0, w, h);
       for (let i = -h; i < w + h; i += 22) {
         ctx.strokeStyle = 'rgba(122,84,49,0.52)';
@@ -400,7 +586,7 @@ export function makeScreenTexture(studioName = 'Muse 10') {
     ctx.fill();
     ctx.fillStyle = '#f2e4d2';
     ctx.font = '600 21px "Segoe UI", "Microsoft YaHei", Arial, sans-serif';
-    ctx.fillText('正在创作 · ' + studioName, 196, 68);
+    ctx.fillText(uiT('正在创作 · ', 'Creating · ') + studioName, 196, 68);
     ctx.fillStyle = '#fbf1e2';
     ctx.font = '600 62px Georgia, "Times New Roman", serif';
     ctx.fillText('Make something', 156, 172);
@@ -408,7 +594,7 @@ export function makeScreenTexture(studioName = 'Muse 10') {
     ctx.fillText('lovely.', 156, 242);
     ctx.fillStyle = 'rgba(248,236,220,0.62)';
     ctx.font = '500 23px "Segoe UI", "Microsoft YaHei", Arial, sans-serif';
-    ctx.fillText('Afternoon Light · 灵感整理中', 160, 288);
+    ctx.fillText(uiT('Afternoon Light · 灵感整理中', 'Afternoon Light · Organizing ideas'), 160, 288);
     roundRectPath(ctx, 156, 328, 520, 176, 26);
     ctx.fillStyle = 'rgba(255,246,232,0.075)';
     ctx.fill();
@@ -465,14 +651,18 @@ export function makeScreenTexture(studioName = 'Muse 10') {
     ctx.fillText('Afternoon Light', 732, 342);
     ctx.fillStyle = 'rgba(248,236,220,0.58)';
     ctx.font = '500 18px "Segoe UI", "Microsoft YaHei", Arial, sans-serif';
-    ctx.fillText(studioName + ' · 小拾歌单', 732, 372);
+    ctx.fillText(studioName + uiT(' · 小拾歌单', " · Xiaoshi's Playlist"), 732, 372);
     ctx.fillStyle = 'rgba(248,236,220,0.16)';
     roundRectPath(ctx, 732, 388, 208, 5, 3);
     ctx.fill();
     ctx.fillStyle = '#e8b77d';
     roundRectPath(ctx, 732, 388, 84, 5, 3);
     ctx.fill();
-    ['整理今日灵感', '回复合作邮件', '排版本周内容'].forEach((t, i) => {
+    [
+      uiT('整理今日灵感', "Sort today's ideas"),
+      uiT('回复合作邮件', 'Reply to collaboration emails'),
+      uiT('排版本周内容', "Plan this week's content"),
+    ].forEach((t, i) => {
       const x = 156 + i * 276;
       roundRectPath(ctx, x, 524, 252, 32, 12);
       ctx.fillStyle = 'rgba(255,246,232,0.06)';
@@ -775,12 +965,141 @@ function drawArtWaves(ctx, w, h) {
   ctx.fillText('breathe in, breathe out', w / 2, h * 0.955);
 }
 
+function drawArtArches(ctx, w, h) {
+  paperBase(ctx, w, h, '#f2e7d6', 71);
+  const cx = w / 2;
+  const baseY = h * 0.84;
+  const bands = [
+    ['#c2785c', 0.42],
+    ['#f3e7d3', 0.34],
+    ['#d8a64e', 0.26],
+    ['#8c9b7f', 0.18],
+    ['#3a302a', 0.1],
+  ];
+  bands.forEach(([color, radius]) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(cx - w * radius, baseY);
+    ctx.lineTo(cx - w * radius, baseY - h * radius * 0.9);
+    ctx.arc(cx, baseY - h * radius * 0.9, w * radius, Math.PI, 0);
+    ctx.lineTo(cx + w * radius, baseY);
+    ctx.closePath();
+    ctx.fill();
+  });
+  ctx.strokeStyle = '#b27a52';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.16, h * 0.12);
+  ctx.lineTo(w * 0.3, h * 0.12);
+  ctx.stroke();
+  ctx.fillStyle = '#8b7869';
+  ctx.font = '500 17px Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('stillness in layers', w * 0.16, h * 0.955);
+}
+
+function drawArtBlocks(ctx, w, h) {
+  paperBase(ctx, w, h, '#f1e7d7', 83);
+  ctx.fillStyle = '#c2785c';
+  ctx.fillRect(w * 0.14, h * 0.16, w * 0.34, h * 0.28);
+  ctx.fillStyle = '#d9a750';
+  ctx.beginPath();
+  ctx.arc(w * 0.68, h * 0.3, w * 0.16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#8c9b7f';
+  ctx.fillRect(w * 0.5, h * 0.5, w * 0.36, h * 0.32);
+  ctx.fillStyle = '#3a302a';
+  ctx.beginPath();
+  ctx.moveTo(w * 0.16, h * 0.86);
+  ctx.lineTo(w * 0.16, h * 0.54);
+  ctx.arc(w * 0.3, h * 0.54, w * 0.14, Math.PI, 0);
+  ctx.lineTo(w * 0.44, h * 0.86);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#3a302a';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.16, h * 0.9);
+  ctx.lineTo(w * 0.84, h * 0.9);
+  ctx.stroke();
+  ctx.fillStyle = '#8b7869';
+  ctx.font = '500 17px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('form follows joy', w / 2, h * 0.955);
+}
+
+function drawArtTerrazzo(ctx, w, h) {
+  paperBase(ctx, w, h, '#f4ebde', 97);
+  const rng = makeRng(113);
+  const colors = ['#c2785c', '#d9a750', '#8c9b7f', '#3a302a', '#e6c9b0', '#6f7d9b'];
+  for (let i = 0; i < 150; i += 1) {
+    const x = w * 0.08 + rng() * w * 0.84;
+    const y = h * 0.08 + rng() * h * 0.78;
+    const s = 7 + rng() * 22;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rng() * Math.PI);
+    ctx.fillStyle = colors[Math.floor(rng() * colors.length)];
+    ctx.globalAlpha = 0.55 + rng() * 0.4;
+    ctx.beginPath();
+    ctx.moveTo(-s, -s * 0.4);
+    ctx.lineTo(s * 0.3, -s);
+    ctx.lineTo(s, s * 0.2);
+    ctx.lineTo(-s * 0.2, s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#8b7869';
+  ctx.font = '500 17px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('little pieces, whole', w / 2, h * 0.955);
+}
+
+function drawArtInk(ctx, w, h) {
+  paperBase(ctx, w, h, '#f5efe2', 127);
+  ctx.save();
+  ctx.translate(w * 0.52, h * 0.42);
+  ctx.strokeStyle = '#2f2a26';
+  ctx.lineWidth = 22;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(0, 0, w * 0.2, -0.4, Math.PI * 1.55);
+  ctx.stroke();
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.28, h * 0.18);
+  ctx.bezierCurveTo(-w * 0.1, h * 0.06, w * 0.1, h * 0.28, w * 0.3, h * 0.14);
+  ctx.stroke();
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.2, h * 0.27);
+  ctx.bezierCurveTo(-w * 0.04, h * 0.2, w * 0.12, h * 0.34, w * 0.22, h * 0.26);
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = '#b95f45';
+  ctx.fillRect(w * 0.72, h * 0.74, w * 0.09, w * 0.09);
+  ctx.fillStyle = '#f5efe2';
+  ctx.font = '600 22px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('墨', w * 0.765, h * 0.74 + w * 0.062);
+  ctx.fillStyle = '#8b7869';
+  ctx.font = '500 16px Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('less, but slower', w * 0.12, h * 0.92);
+}
+
 export function makeArtTexture(kind) {
   return makeCanvasTexture(512, 640, (ctx, w, h) => {
     if (kind === 'sunrise') drawArtSunrise(ctx, w, h);
     else if (kind === 'botanical') drawArtBotanical(ctx, w, h);
     else if (kind === 'balance') drawArtBalance(ctx, w, h);
     else if (kind === 'moon') drawArtMoon(ctx, w, h);
+    else if (kind === 'arches') drawArtArches(ctx, w, h);
+    else if (kind === 'blocks') drawArtBlocks(ctx, w, h);
+    else if (kind === 'terrazzo') drawArtTerrazzo(ctx, w, h);
+    else if (kind === 'ink') drawArtInk(ctx, w, h);
     else drawArtWaves(ctx, w, h);
   });
 }

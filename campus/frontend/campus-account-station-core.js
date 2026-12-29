@@ -15,6 +15,15 @@
  *   interface_missing / invalid_status / unavailable  status could not be verified
  */
 
+// Language helper: window.CampusUi is provided by /ui-shell.js in the browser.
+// Pure Node tests import this module without a window, so they keep the Chinese
+// default (identical to the pre-i18n output).
+const T = (zh, en) => (
+  typeof window !== 'undefined' && window.CampusUi && typeof window.CampusUi.t === 'function'
+    ? window.CampusUi.t(zh, en)
+    : zh
+);
+
 export const ACCOUNT_STATION_ENDPOINTS = Object.freeze({
   summary: '/api/campus/account-station',
   hostStatus: '/api/account-station/status',
@@ -28,14 +37,14 @@ export const KNOWN_SERVICES = Object.freeze({
 const KNOWN_SERVICE_ORDER = Object.freeze(['google', 'microsoft', 'github']);
 
 export const STATION_STATE_LABELS = Object.freeze({
-  free: '空闲可用',
-  in_use: '使用中',
-  queued: '空闲（有排队）',
-  waiting: '等待校验',
-  blocked: '已阻断（IP 不匹配）',
-  offline: '离线',
-  unconfigured: '待配置',
-  disabled: '已停用',
+  free: T('空闲可用', 'Free'),
+  in_use: T('使用中', 'In use'),
+  queued: T('空闲（有排队）', 'Free (queue waiting)'),
+  waiting: T('等待校验', 'Awaiting verification'),
+  blocked: T('已阻断（IP 不匹配）', 'Blocked (IP mismatch)'),
+  offline: T('离线', 'Offline'),
+  unconfigured: T('待配置', 'Not configured'),
+  disabled: T('已停用', 'Disabled'),
 });
 
 const STATION_STATE_TONES = Object.freeze({
@@ -126,12 +135,29 @@ export function parseServicesPayload(payload, { requireAvailable = false } = {})
 }
 
 export function describeEndpointResult(result) {
-  if (!result) return '未请求';
-  if (result.status === 0) return `请求失败（${result.error || 'network_error'}）`;
-  const detail = result.json && typeof result.json.detail === 'string' ? `，${clip(result.json.detail, 80)}` : '';
+  if (!result) return T('未请求', 'Not requested');
+  if (result.status === 0) {
+    return T(
+      `请求失败（${result.error || 'network_error'}）`,
+      `Request failed (${result.error || 'network_error'})`,
+    );
+  }
+  const detail = result.json && typeof result.json.detail === 'string'
+    ? `${T('，', ', ')}${clip(result.json.detail, 80)}`
+    : '';
   if (result.ok) {
-    if (result.error === 'invalid_json') return `HTTP ${result.status}（返回不是 JSON）`;
-    if (isPlainObject(result.json) && result.json.available === false) return `HTTP ${result.status}（available:false）`;
+    if (result.error === 'invalid_json') {
+      return T(
+        `HTTP ${result.status}（返回不是 JSON）`,
+        `HTTP ${result.status} (response is not JSON)`,
+      );
+    }
+    if (isPlainObject(result.json) && result.json.available === false) {
+      return T(
+        `HTTP ${result.status}（available:false）`,
+        `HTTP ${result.status} (available:false)`,
+      );
+    }
     return `HTTP ${result.status}`;
   }
   return `HTTP ${result.status}${detail}`;
@@ -146,12 +172,12 @@ export function buildAccountStationView({ summary = null, hostStatus = null, pha
     return {
       state: 'loading',
       loading: true,
-      badgeText: '读取中…',
+      badgeText: T('读取中…', 'Loading…'),
       badgeTone: 'muted',
-      connectionText: '正在读取共享账号站只读状态…',
-      stateTitle: '正在读取共享账号站状态…',
+      connectionText: T('正在读取共享账号站只读状态…', 'Reading shared account station read-only status…'),
+      stateTitle: T('正在读取共享账号站状态…', 'Reading shared account station status…'),
       stateDetail: '',
-      sourceLabel: '读取中…',
+      sourceLabel: T('读取中…', 'Loading…'),
       generatedAt: null,
       showServices: false,
       serviceCards: [],
@@ -182,20 +208,29 @@ export function buildAccountStationView({ summary = null, hostStatus = null, pha
       if (summary && summary.ok && isPlainObject(summary.json) && summary.json.available === false) {
         wiringWarning = {
           code: 'summary_unwired',
-          title: '园区汇总接口未接线',
-          detail: '园区汇总摘要返回 available:false，当前状态来自 Host 只读代理。请核对园区后端与 Host 使用同一授权本机回环账号站地址。',
+          title: T('园区汇总接口未接线', 'Campus summary endpoint not wired'),
+          detail: T(
+            '园区汇总摘要返回 available:false，当前状态来自 Host 只读代理。请核对园区后端与 Host 使用同一授权本机回环账号站地址。',
+            'The campus summary returned available:false; the current status comes from the Host read-only proxy. Check that the campus backend and the Host use the same authorized loopback account-station address.',
+          ),
         };
       } else if (summary && summary.ok) {
         wiringWarning = {
           code: 'summary_invalid',
-          title: '园区汇总接口返回无法识别',
-          detail: '园区汇总接口返回了 200，但不是可识别的号机状态摘要；当前状态来自 Host 只读代理。',
+          title: T('园区汇总接口返回无法识别', 'Campus summary endpoint returned an unrecognized response'),
+          detail: T(
+            '园区汇总接口返回了 200，但不是可识别的号机状态摘要；当前状态来自 Host 只读代理。',
+            'The campus summary endpoint returned 200 but not a recognizable station status summary; the current status comes from the Host read-only proxy.',
+          ),
         };
       } else if (summary) {
         wiringWarning = {
           code: 'summary_unavailable',
-          title: '园区汇总接口不可用',
-          detail: '园区汇总接口读取失败，当前状态来自 Host 只读代理。',
+          title: T('园区汇总接口不可用', 'Campus summary endpoint unavailable'),
+          detail: T(
+            '园区汇总接口读取失败，当前状态来自 Host 只读代理。',
+            'Reading the campus summary endpoint failed; the current status comes from the Host read-only proxy.',
+          ),
         };
       }
     }
@@ -237,23 +272,25 @@ export function buildAccountStationView({ summary = null, hostStatus = null, pha
       let statusTone;
       if (counts.free > 0) {
         statusCode = 'available';
-        statusLabel = service.queueLength > 0 ? '有可用 · 有排队' : '有可用';
+        statusLabel = service.queueLength > 0
+          ? T('有可用 · 有排队', 'Available · Queue waiting')
+          : T('有可用', 'Available');
         statusTone = 'ok';
       } else if (service.queueLength > 0) {
         statusCode = 'queue';
-        statusLabel = '排队中';
+        statusLabel = T('排队中', 'Queue waiting');
         statusTone = 'warn';
       } else if (stationCount === 0) {
         statusCode = 'unconfigured';
-        statusLabel = '未配置号机';
+        statusLabel = T('未配置号机', 'No stations configured');
         statusTone = 'muted';
       } else if (counts.in_use > 0) {
         statusCode = 'in_use';
-        statusLabel = '使用中';
+        statusLabel = T('使用中', 'In use');
         statusTone = 'info';
       } else {
         statusCode = 'no_available';
-        statusLabel = '暂无可用';
+        statusLabel = T('暂无可用', 'None available');
         statusTone = 'muted';
       }
 
@@ -269,9 +306,10 @@ export function buildAccountStationView({ summary = null, hostStatus = null, pha
         statusTone,
         stations: service.stations.map((station, index) => ({
           key: `${service.key}-${index}`,
-          label: station.label || station.id || '号机',
+          label: station.label || station.id || T('号机', 'Station'),
           state: station.state,
-          stateLabel: STATION_STATE_LABELS[station.state] || `未知状态（${station.state}）`,
+          stateLabel: STATION_STATE_LABELS[station.state]
+            || T(`未知状态（${station.state}）`, `Unknown state (${station.state})`),
           stateTone: STATION_STATE_TONES[station.state] || 'muted',
         })),
       });
@@ -286,39 +324,64 @@ export function buildAccountStationView({ summary = null, hostStatus = null, pha
 
     if (totalStations === 0 && totalQueue === 0) {
       state = 'unconfigured';
-      stateTitle = '未配置任何号机';
+      stateTitle = T('未配置任何号机', 'No stations configured');
       stateDetail = '';
-      badgeText = '站点已连接 · 未配置号机';
+      badgeText = T('站点已连接 · 未配置号机', 'Station connected · No stations configured');
       badgeTone = 'muted';
-      connectionText = '站点已连接，尚未配置任何号机';
+      connectionText = T('站点已连接，尚未配置任何号机', 'Station connected; no stations configured yet');
     } else if (availableCount > 0) {
       state = 'available';
-      stateTitle = totalQueue > 0 ? '有可用号机 · 另有排队' : '有可用号机';
-      stateDetail = `${availableCount} 台空闲可用号机${totalQueue > 0 ? `，${totalQueue} 个排队请求` : '，当前没有排队'}。本页只读展示。`;
-      badgeText = '站点已连接 · 有可用';
+      stateTitle = totalQueue > 0
+        ? T('有可用号机 · 另有排队', 'Stations available · Queue waiting')
+        : T('有可用号机', 'Stations available');
+      const availableDetailZh = `${availableCount} 台空闲可用号机${totalQueue > 0 ? `，${totalQueue} 个排队请求` : '，当前没有排队'}。本页只读展示。`;
+      const availableDetailEn = `${availableCount} free station${availableCount === 1 ? '' : 's'}${totalQueue > 0 ? `, ${totalQueue} queued request${totalQueue === 1 ? '' : 's'}` : ', no queue waiting'}. Read-only view.`;
+      stateDetail = T(availableDetailZh, availableDetailEn);
+      badgeText = T('站点已连接 · 有可用', 'Station connected · Available');
       badgeTone = 'ok';
-      connectionText = `站点已连接，${availableCount} 台空闲可用号机${totalQueue > 0 ? `，${totalQueue} 个排队` : ''}`;
+      connectionText = T(
+        `站点已连接，${availableCount} 台空闲可用号机${totalQueue > 0 ? `，${totalQueue} 个排队` : ''}`,
+        `Station connected, ${availableCount} free station${availableCount === 1 ? '' : 's'}${totalQueue > 0 ? `, ${totalQueue} queued` : ''}`,
+      );
     } else if (totalQueue > 0) {
       state = 'queue';
-      stateTitle = '排队中 · 暂无可用号机';
-      stateDetail = `${totalQueue} 个排队请求，当前没有空闲可用号机。本页只读展示。`;
-      badgeText = '站点已连接 · 排队中';
+      stateTitle = T('排队中 · 暂无可用号机', 'Queue waiting · No stations available');
+      stateDetail = T(
+        `${totalQueue} 个排队请求，当前没有空闲可用号机。本页只读展示。`,
+        `${totalQueue} queued request${totalQueue === 1 ? '' : 's'}; no free station available right now. Read-only view.`,
+      );
+      badgeText = T('站点已连接 · 排队中', 'Station connected · Queue waiting');
       badgeTone = 'warn';
-      connectionText = `站点已连接，${totalQueue} 个排队请求，暂无可用号机`;
+      connectionText = T(
+        `站点已连接，${totalQueue} 个排队请求，暂无可用号机`,
+        `Station connected, ${totalQueue} queued request${totalQueue === 1 ? '' : 's'}, no station available`,
+      );
     } else if (inUseCount > 0) {
       state = 'in_use';
-      stateTitle = '号机使用中 · 暂无可用';
-      stateDetail = `已配置 ${totalStations} 台号机，${inUseCount} 台使用中，暂无空闲可用号机。`;
-      badgeText = '站点已连接 · 使用中';
+      stateTitle = T('号机使用中 · 暂无可用', 'Stations in use · None available');
+      stateDetail = T(
+        `已配置 ${totalStations} 台号机，${inUseCount} 台使用中，暂无空闲可用号机。`,
+        `${totalStations} station${totalStations === 1 ? '' : 's'} configured, ${inUseCount} in use; no free station available right now.`,
+      );
+      badgeText = T('站点已连接 · 使用中', 'Station connected · In use');
       badgeTone = 'info';
-      connectionText = `站点已连接，${inUseCount} 台使用中，暂无可用号机`;
+      connectionText = T(
+        `站点已连接，${inUseCount} 台使用中，暂无可用号机`,
+        `Station connected, ${inUseCount} in use, no station available`,
+      );
     } else {
       state = 'no_available';
-      stateTitle = '已配置号机 · 暂无可用';
-      stateDetail = `已配置 ${totalStations} 台号机，当前没有空闲可用号机。`;
-      badgeText = '站点已连接 · 暂无可用';
+      stateTitle = T('已配置号机 · 暂无可用', 'Stations configured · None available');
+      stateDetail = T(
+        `已配置 ${totalStations} 台号机，当前没有空闲可用号机。`,
+        `${totalStations} station${totalStations === 1 ? '' : 's'} configured; no free station available right now.`,
+      );
+      badgeText = T('站点已连接 · 暂无可用', 'Station connected · None available');
       badgeTone = 'info';
-      connectionText = `站点已连接，已配置 ${totalStations} 台号机，暂无可用`;
+      connectionText = T(
+        `站点已连接，已配置 ${totalStations} 台号机，暂无可用`,
+        `Station connected, ${totalStations} station${totalStations === 1 ? '' : 's'} configured, none available`,
+      );
     }
 
     return {
@@ -329,7 +392,9 @@ export function buildAccountStationView({ summary = null, hostStatus = null, pha
       connectionText,
       stateTitle,
       stateDetail,
-      sourceLabel: source === 'summary' ? '园区汇总摘要' : 'Host 只读代理',
+      sourceLabel: source === 'summary'
+        ? T('园区汇总摘要', 'Campus summary')
+        : T('Host 只读代理', 'Host read-only proxy'),
       generatedAt: parsed.generatedAt,
       showServices: serviceCards.length > 0,
       serviceCards,
@@ -341,8 +406,14 @@ export function buildAccountStationView({ summary = null, hostStatus = null, pha
   }
 
   const diagnosticLines = [
-    `园区汇总接口 ${ACCOUNT_STATION_ENDPOINTS.summary}：${describeEndpointResult(summary)}`,
-    `Host 只读代理 ${ACCOUNT_STATION_ENDPOINTS.hostStatus}：${describeEndpointResult(hostStatus)}`,
+    T(
+      `园区汇总接口 ${ACCOUNT_STATION_ENDPOINTS.summary}：${describeEndpointResult(summary)}`,
+      `Campus summary endpoint ${ACCOUNT_STATION_ENDPOINTS.summary}: ${describeEndpointResult(summary)}`,
+    ),
+    T(
+      `Host 只读代理 ${ACCOUNT_STATION_ENDPOINTS.hostStatus}：${describeEndpointResult(hostStatus)}`,
+      `Host read-only proxy ${ACCOUNT_STATION_ENDPOINTS.hostStatus}: ${describeEndpointResult(hostStatus)}`,
+    ),
   ];
   const hostFailed502 = Boolean(hostStatus && !hostStatus.ok && hostStatus.status === 502);
   const endpoint404 = Boolean((hostStatus && hostStatus.status === 404) || (summary && summary.status === 404));
@@ -360,39 +431,54 @@ export function buildAccountStationView({ summary = null, hostStatus = null, pha
 
   if (hostFailed502) {
     state = 'unconnected';
-    stateTitle = '站点未连接';
-    stateDetail = '账号站控制面未启动或不可达。未显示任何号机或排队。';
-    badgeText = '站点未连接';
+    stateTitle = T('站点未连接', 'Station not connected');
+    stateDetail = T(
+      '账号站控制面未启动或不可达。未显示任何号机或排队。',
+      'The account-station control plane is not running or is unreachable. No stations or queue are shown.',
+    );
+    badgeText = T('站点未连接', 'Station not connected');
     badgeTone = 'danger';
-    connectionText = '无法读取账号站只读状态';
+    connectionText = T('无法读取账号站只读状态', 'Cannot read account-station read-only status');
   } else if (endpoint404) {
     state = 'interface_missing';
-    stateTitle = '状态接口不可用';
-    stateDetail = '当前未提供共享账号站只读状态接口，无法确认号机状态。';
-    badgeText = '状态接口不可用';
+    stateTitle = T('状态接口不可用', 'Status endpoint unavailable');
+    stateDetail = T(
+      '当前未提供共享账号站只读状态接口，无法确认号机状态。',
+      'The shared account-station read-only status endpoint is not provided, so station status cannot be verified.',
+    );
+    badgeText = T('状态接口不可用', 'Status endpoint unavailable');
     badgeTone = 'danger';
-    connectionText = '共享账号站状态接口不可用';
+    connectionText = T('共享账号站状态接口不可用', 'Shared account-station status endpoint unavailable');
   } else if (hostOkButInvalid) {
     state = 'invalid_status';
-    stateTitle = '站点状态无法识别';
-    stateDetail = 'Host 只读代理返回了无法识别的状态摘要；未显示任何号机或排队。';
-    badgeText = '站点状态无法识别';
+    stateTitle = T('站点状态无法识别', 'Unrecognized station status');
+    stateDetail = T(
+      'Host 只读代理返回了无法识别的状态摘要；未显示任何号机或排队。',
+      'The Host read-only proxy returned an unrecognized status summary; no stations or queue are shown.',
+    );
+    badgeText = T('站点状态无法识别', 'Unrecognized station status');
     badgeTone = 'warn';
-    connectionText = '账号站返回了无法识别的状态';
+    connectionText = T('账号站返回了无法识别的状态', 'The account station returned an unrecognized status');
   } else if (bothNetworkFail) {
     state = 'unconnected';
-    stateTitle = '站点未连接';
-    stateDetail = '无法读取共享账号站只读状态。未显示任何号机或排队。';
-    badgeText = '站点未连接';
+    stateTitle = T('站点未连接', 'Station not connected');
+    stateDetail = T(
+      '无法读取共享账号站只读状态。未显示任何号机或排队。',
+      'Cannot read the shared account-station read-only status. No stations or queue are shown.',
+    );
+    badgeText = T('站点未连接', 'Station not connected');
     badgeTone = 'danger';
-    connectionText = '无法读取共享账号站状态';
+    connectionText = T('无法读取共享账号站状态', 'Cannot read shared account-station status');
   } else {
     state = 'unavailable';
-    stateTitle = '状态读取失败';
-    stateDetail = '只读接口返回异常，无法确认号机状态；未显示任何号机或排队。';
-    badgeText = '状态读取失败';
+    stateTitle = T('状态读取失败', 'Failed to read status');
+    stateDetail = T(
+      '只读接口返回异常，无法确认号机状态；未显示任何号机或排队。',
+      'The read-only endpoint returned an error, so station status cannot be verified; no stations or queue are shown.',
+    );
+    badgeText = T('状态读取失败', 'Failed to read status');
     badgeTone = 'danger';
-    connectionText = '共享账号站状态读取失败';
+    connectionText = T('共享账号站状态读取失败', 'Failed to read shared account-station status');
   }
 
   return {
@@ -403,7 +489,7 @@ export function buildAccountStationView({ summary = null, hostStatus = null, pha
     connectionText,
     stateTitle,
     stateDetail,
-    sourceLabel: '无（未读取到有效状态）',
+    sourceLabel: T('无（未读取到有效状态）', 'None (no valid status read)'),
     generatedAt: null,
     showServices: false,
     serviceCards: [],
@@ -423,7 +509,7 @@ export function renderServiceCardsHtml(view) {
             <span class="cas-station-name">${escapeHtml(station.label)}</span>
             <span class="cas-state cas-state--${escapeHtml(station.stateTone)}">${escapeHtml(station.stateLabel)}</span>
           </li>`).join('')}</ul>`
-      : '<p class="cas-service-note">该服务有排队记录，但尚未配置号机。</p>';
+      : `<p class="cas-service-note">${T('该服务有排队记录，但尚未配置号机。', 'This service has queued requests but no stations configured yet.')}</p>`;
     return `
       <article class="cas-service" data-service="${escapeHtml(card.key)}" data-status="${escapeHtml(card.statusCode)}">
         <header class="cas-service-head">
@@ -434,10 +520,10 @@ export function renderServiceCardsHtml(view) {
           <span class="cas-chip cas-chip--${escapeHtml(card.statusTone)}">${escapeHtml(card.statusLabel)}</span>
         </header>
         <dl class="cas-metrics">
-          <div><dt>可用</dt><dd>${Number(card.availableCount) || 0}</dd></div>
-          <div><dt>排队</dt><dd>${Number(card.queueLength) || 0}</dd></div>
-          <div><dt>使用中</dt><dd>${Number(card.inUseCount) || 0}</dd></div>
-          <div><dt>号机</dt><dd>${Number(card.totalCount) || 0}</dd></div>
+          <div><dt>${T('可用', 'Available')}</dt><dd>${Number(card.availableCount) || 0}</dd></div>
+          <div><dt>${T('排队', 'Queue')}</dt><dd>${Number(card.queueLength) || 0}</dd></div>
+          <div><dt>${T('使用中', 'In use')}</dt><dd>${Number(card.inUseCount) || 0}</dd></div>
+          <div><dt>${T('号机', 'Stations')}</dt><dd>${Number(card.totalCount) || 0}</dd></div>
         </dl>
         ${stationsHtml}
       </article>`;
@@ -456,7 +542,7 @@ export function renderWiringWarningHtml(view) {
 }
 
 export function formatTimestamp(value) {
-  if (!value) return '未提供';
+  if (!value) return T('未提供', 'Not provided');
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
   const pad = (n) => String(n).padStart(2, '0');

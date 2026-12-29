@@ -17,8 +17,10 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from '../campus/backend/src/app.js';
 import { createCampusHost } from '../campus/host/server.mjs';
 import { inspectDemoDatabase, seedDemoDatabase } from '../scripts/seed-campus-org-demo.mjs';
+import { resolveRemoteCampusConfig } from './remote-campus.mjs';
 import { AccountStore, normalizeAccountId } from './accounts-store.mjs';
 import { DESKTOP_ACCOUNT_STATION_URL } from './station-endpoint.mjs';
+import { attachMinimizeToTray, createTrayController } from './tray.mjs';
 import {
   AUTO_PROXY_PROTOCOL,
   CLOUD_URL_DEFAULT,
@@ -52,10 +54,15 @@ import {
   resolveProxyTestDraft,
   resolveProxyTestEchoUrl,
 } from './proxy-test.mjs';
+import { registerCloudAssistantIpc } from './cloud-assistant.mjs';
+import { createHiddenReadOnlyCloudWindow } from './cloud-assistant-window.mjs';
+import { createTaskDeliveryApproval } from './task-delivery-approval.mjs';
+import { createUpdateService, registerUpdateIpc } from './updater.mjs';
 
 const require = createRequire(import.meta.url);
 const electron = require('electron');
-const { app, BrowserWindow, Menu, dialog, ipcMain, net, session, shell, safeStorage, webContents } = electron;
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeTheme, net, session, shell, safeStorage, webContents } = electron;
+const { autoUpdater } = require('electron-updater');
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..');
 const CLOUD_URL = resolveCloudUrl(process.env.MUSE_CAMPUS_CLOUD_URL || CLOUD_URL_DEFAULT);
@@ -132,6 +139,7 @@ if (process.env.MUSE_CAMPUS_DESKTOP_USERDATA) {
 let mainWindow = null;
 let accountsWindow = null;
 let settingsWindow = null;
+let trayController = null;
 const cloudWindows = new Map(); // accountId -> BrowserWindow
 const cloudWindowSignatures = new Map(); // accountId -> applied env signature
 const webContentsAccount = new Map(); // webContents.id -> accountId (cloud windows + popups)
@@ -140,6 +148,7 @@ const accountErrors = new Map(); // accountId -> last actionable load/setup erro
 const proxyAuthBySession = new WeakMap(); // Session -> fixed-node credentials
 const sessionEnvBySession = new WeakMap(); // Session -> non-secret applied env
 const managedSessions = new WeakSet(); // sessions with webRequest UA/Accept-Language guard
+const taskApprovalAllowedWebContents = new WeakSet(); // visible user windows allowed to ask for task rules
 const openQueues = new Map(); // accountId -> promise chain (serializes opens)
 let accountsStore = null;
 let secretStore = null;
@@ -149,16 +158,70 @@ let adminToken = '';
 let campusHostOrigin = '';
 let backendServer = null;
 let hostServer = null;
-let appSettings = { museAutoApprove: false };
+let updaterService = null;
+const UI_LANGUAGES = Object.freeze(['zh-CN', 'en']);
+const UI_THEMES = Object.freeze(['dark', 'light']);
+const UI_DEFAULTS = Object.freeze({ language: 'zh-CN', theme: 'dark' });
+const UI_WINDOW_BACKGROUND = Object.freeze({ dark: '#0f1720', light: '#eef3f6' });
+const UI_MENU_LABELS = Object.freeze({
+  'zh-CN': Object.freeze({
+    file: '文件', openCampus: '打开 3D 园区', accounts: '账号管理', settings: '设置', quit: '退出',
+    view: '视图', reload: '重新加载园区', devtools: '切换开发者工具', fullscreen: '全屏',
+  }),
+  en: Object.freeze({
+    file: 'File', openCampus: 'Open 3D Campus', accounts: 'Account Manager', settings: 'Settings', quit: 'Quit',
+    view: 'View', reload: 'Reload Campus', devtools: 'Toggle Developer Tools', fullscreen: 'Fullscreen',
+  }),
+});
+let appSettings = { museAutoApprove: false, language: UI_DEFAULTS.language, theme: UI_DEFAULTS.theme };
 let appSettingsFile = '';
+
+function normalizeUiLanguage(value) {
+  return value === 'en' ? 'en' : 'zh-CN';
+}
+
+function normalizeUiTheme(value) {
+  return value === 'light' ? 'light' : 'dark';
+}
+
+function uiPrefsPayload() {
+  return {
+    language: normalizeUiLanguage(appSettings.language),
+    theme: normalizeUiTheme(appSettings.theme),
+  };
+}
+
+function uiWindowBackground() {
+  return UI_WINDOW_BACKGROUND[appSettings.theme === 'light' ? 'light' : 'dark'];
+}
+
+function uiMenuLabels() {
+  return UI_MENU_LABELS[appSettings.language === 'en' ? 'en' : 'zh-CN'];
+}
+
+function applyNativeUiTheme() {
+  try {
+    nativeTheme.themeSource = appSettings.theme === 'light' ? 'light' : 'dark';
+  } catch { /* ignore */ }
+  const background = uiWindowBackground();
+  for (const win of [mainWindow, accountsWindow, settingsWindow]) {
+    try {
+      if (win && !win.isDestroyed()) win.setBackgroundColor(background);
+    } catch { /* ignore */ }
+  }
+}
 
 function loadAppSettings() {
   appSettingsFile = path.join(app.getPath('userData'), 'desktop-settings.json');
   try {
     const raw = JSON.parse(fs.readFileSync(appSettingsFile, 'utf8'));
-    appSettings = { museAutoApprove: raw?.museAutoApprove === true };
+    appSettings = {
+      museAutoApprove: raw?.museAutoApprove === true,
+      language: normalizeUiLanguage(raw?.language),
+      theme: normalizeUiTheme(raw?.theme),
+    };
   } catch {
-    appSettings = { museAutoApprove: false };
+    appSettings = { museAutoApprove: false, language: UI_DEFAULTS.language, theme: UI_DEFAULTS.theme };
   }
 }
 
@@ -174,6 +237,17 @@ function broadcastAutoApproveSetting() {
   for (const win of cloudWindows.values()) {
     try {
       if (win && !win.isDestroyed()) win.webContents.send('muse:auto-approve', appSettings.museAutoApprove === true);
+    } catch { /* ignore */ }
+  }
+}
+
+function broadcastUiPrefs(exceptWebContentsId = null) {
+  const prefs = uiPrefsPayload();
+  for (const win of [mainWindow, accountsWindow, settingsWindow]) {
+    try {
+      if (!win || win.isDestroyed()) continue;
+      if (exceptWebContentsId != null && win.webContents.id === exceptWebContentsId) continue;
+      win.webContents.send('ui:prefs-changed', prefs);
     } catch { /* ignore */ }
   }
 }
@@ -226,6 +300,22 @@ function notifyPromptsChanged() {
     try {
       if (target && !target.isDestroyed()) target.webContents.send('prompts:changed', list);
     } catch { /* ignore */ }
+  }
+}
+
+function sendToAccountWebContents(accountId, channel, payload) {
+  let all = [];
+  try {
+    all = webContents.getAllWebContents();
+  } catch {
+    all = [];
+  }
+  for (const wc of all) {
+    try {
+      if (webContentsAccount.get(wc.id) !== accountId) continue;
+      if (wc.isDestroyed && wc.isDestroyed()) continue;
+      wc.send(channel, payload);
+    } catch { /* ignore one window's failure */ }
   }
 }
 
@@ -304,6 +394,27 @@ async function startCampusChain() {
   accountsStore = new AccountStore(path.join(userData, 'accounts.json'));
   secretStore = new ProxySecretStore(path.join(userData, 'account-proxy-secrets.json'), safeStorage);
   baseCloudUserAgent = stripElectronUserAgent(session.defaultSession.getUserAgent());
+  adminToken = readOrCreateAdminToken(userData);
+  const remoteConfig = resolveRemoteCampusConfig(process.env);
+  if (remoteConfig) {
+    // Remote authority mode: no local campus backend, no local OfficeScheduler
+    // and no second office.sqlite3 writer. The VPS owner token stays in the
+    // main process; the renderer only sees the local desktop operator token,
+    // which the loopback host swaps server-side when proxying.
+    hostServer = createCampusHost({
+      frontendDir: path.join(APP_ROOT, 'campus', 'frontend'),
+      publicDir: path.join(APP_ROOT, 'public'),
+      backendUrl: remoteConfig.backendUrl,
+      backendToken: remoteConfig.ownerToken,
+      localOperatorToken: adminToken,
+      stationUrl: DESKTOP_ACCOUNT_STATION_URL,
+      remoteAuthority: true,
+    });
+    const remoteHostPort = await listenFirstFree(hostServer, 47962);
+    campusHostOrigin = `http://127.0.0.1:${remoteHostPort}`;
+    console.log(`[desktop] campus host: ${campusHostOrigin} (remote authority: ${remoteConfig.backendOrigin})`);
+    return;
+  }
   const dataRoot = path.join(userData, 'campus-data');
   fs.mkdirSync(dataRoot, { recursive: true });
   const officeDb = path.join(dataRoot, 'campus', 'office.sqlite3');
@@ -323,7 +434,6 @@ async function startCampusChain() {
       officeSource = 'unconfigured';
     }
   }
-  adminToken = readOrCreateAdminToken(userData);
   backendServer = createServer({
     adminToken,
     dataDir: dataRoot,
@@ -366,7 +476,7 @@ function createMainWindow() {
     minWidth: 1024,
     minHeight: 680,
     title: 'Muse Creative Campus',
-    backgroundColor: '#0f1720',
+    backgroundColor: uiWindowBackground(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload-campus.cjs'),
@@ -387,7 +497,25 @@ function createMainWindow() {
     }
   });
   mainWindow.on('closed', () => { mainWindow = null; });
+  attachMinimizeToTray(mainWindow, trayController);
   void mainWindow.loadURL(`${campusHostOrigin}/campus-overview.html`);
+  return mainWindow;
+}
+
+function restoreMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    return mainWindow;
+  }
+  if (app.isReady() && campusHostOrigin) {
+    const win = createMainWindow();
+    win.show();
+    win.focus();
+    return win;
+  }
+  return null;
 }
 
 function openAccountsWindow() {
@@ -402,7 +530,7 @@ function openAccountsWindow() {
     minWidth: 680,
     minHeight: 520,
     title: '账号管理 · Muse Creative Campus',
-    backgroundColor: '#0f1720',
+    backgroundColor: uiWindowBackground(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload-accounts.cjs'),
@@ -440,7 +568,7 @@ function openSettingsWindow() {
     minWidth: 560,
     minHeight: 440,
     title: '设置 · Muse Creative Campus',
-    backgroundColor: '#0f1720',
+    backgroundColor: uiWindowBackground(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload-settings.cjs'),
@@ -466,6 +594,8 @@ function settingsInfo() {
     campusUrl: campusHostOrigin ? `${campusHostOrigin}/campus-overview.html` : '',
     accounts: accountsStore ? accountsStore.list().length : 0,
     museAutoApprove: appSettings.museAutoApprove === true,
+    language: uiPrefsPayload().language,
+    theme: uiPrefsPayload().theme,
   };
 }
 
@@ -504,11 +634,32 @@ function environmentPreloadArg(env) {
   return `--muse-env=${encodeURIComponent(JSON.stringify(payload))}`;
 }
 
-function cloudPreloadArgs(env) {
-  return [
+function cloudPreloadArgs(env, accountId, options = {}) {
+  const autoApproveArg = options.autoApprove === false
+    ? '--muse-auto-approve=0'
+    : `--muse-auto-approve=${appSettings.museAutoApprove === true ? '1' : '0'}`;
+  const args = [
     environmentPreloadArg(env),
-    `--muse-auto-approve=${appSettings.museAutoApprove === true ? '1' : '0'}`,
+    autoApproveArg,
+    `--muse-account-id=${accountId}`,
+    // Visible user account windows opt into the independent task-review
+    // approval module; read-only observer / hidden background callers must
+    // pass false or the explicit observer flag so it never auto-approves.
+    `--muse-task-approval=${options.taskApproval === false ? '0' : '1'}`,
   ];
+  if (options.readonlyObserver === true) args.push('--muse-readonly-observer');
+  if (options.hiddenBackground === true) args.push('--muse-hidden-background');
+  // A local mock cloud target is only used by isolated preview/E2E runs.
+  // Real https://muse.ai pages never receive this test-scan flag.
+  if (/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(CLOUD_URL)) args.push('--muse-test-scan');
+  return args;
+}
+
+function preloadArgsAllowTaskApproval(preloadArgs) {
+  return Array.isArray(preloadArgs)
+    && preloadArgs.includes('--muse-task-approval=1')
+    && !preloadArgs.includes('--muse-readonly-observer')
+    && !preloadArgs.includes('--muse-hidden-background');
 }
 
 function ensureSessionRequestHeaderGuard(ses) {
@@ -587,6 +738,40 @@ async function resolveAccountNetwork(account) {
   return { network: effectiveNetwork, credentials, autoProtocol };
 }
 
+const taskApprovalPreloadSessions = new WeakSet();
+
+function ensureTaskApprovalPreload(ses) {
+  if (!ses || taskApprovalPreloadSessions.has(ses)) return;
+  taskApprovalPreloadSessions.add(ses);
+  const filePath = path.join(__dirname, 'preload-task-approval.cjs');
+  try {
+    const matches = ['https://muse.ai/*', 'https://*.muse.ai/*'];
+    try {
+      const cloud = new URL(CLOUD_URL);
+      if (/^https?:$/.test(cloud.protocol)) {
+        const hostPattern = `${cloud.protocol}//${cloud.hostname}/*`;
+        if (!matches.includes(hostPattern)) matches.push(hostPattern);
+      }
+      if (/^(127\.0\.0\.1|localhost)$/i.test(cloud.hostname)) {
+        matches.push('http://127.0.0.1/*', 'http://localhost/*');
+      }
+    } catch { /* keep the Muse patterns */ }
+    ses.registerPreloadScript({
+      id: 'muse-task-delivery-approval',
+      type: 'frame',
+      filePath,
+      matches,
+    });
+  } catch {
+    // Older Electron builds only expose setPreloads. The preload still checks
+    // the per-window arguments + host before activating.
+    try {
+      const existing = typeof ses.getPreloads === 'function' ? ses.getPreloads() : [];
+      if (!existing.includes(filePath)) ses.setPreloads([...existing, filePath]);
+    } catch { /* ignore */ }
+  }
+}
+
 async function prepareAccountSession(account, ses) {
   const { network, credentials, autoProtocol } = await resolveAccountNetwork(account);
   let proxyConfig;
@@ -618,6 +803,7 @@ async function prepareAccountSession(account, ses) {
   ses.setUserAgent(env.userAgent, buildAcceptLanguages(env.locale));
   sessionEnvBySession.set(ses, env);
   ensureSessionRequestHeaderGuard(ses);
+  ensureTaskApprovalPreload(ses);
   return { env, network, node: network.node || null, autoProtocol };
 }
 
@@ -909,6 +1095,7 @@ function popupWebPreferences(partition, preloadArgs) {
 
 function configureAccountPopup(child, { account, env, network, node, partition, preloadArgs }) {
   trackCloudWebContents(child.webContents, account.id);
+  if (preloadArgsAllowTaskApproval(preloadArgs)) taskApprovalAllowedWebContents.add(child.webContents);
   try {
     child.webContents.setUserAgent(env.userAgent);
   } catch { /* session UA already applies */ }
@@ -961,7 +1148,7 @@ async function openAccountWindowLocked(account) {
     return { ok: false, reason: 'open_failed', error: message };
   }
   const { env, network, node } = prepared;
-  const preloadArgs = cloudPreloadArgs(env);
+  const preloadArgs = cloudPreloadArgs(env, account.id);
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -975,6 +1162,7 @@ async function openAccountWindowLocked(account) {
   cloudWindows.set(account.id, win);
   cloudWindowSignatures.set(account.id, signature);
   trackCloudWebContents(win.webContents, account.id);
+  if (preloadArgsAllowTaskApproval(preloadArgs)) taskApprovalAllowedWebContents.add(win.webContents);
   try {
     win.webContents.setUserAgent(env.userAgent);
   } catch { /* session UA already applies */ }
@@ -1148,7 +1336,56 @@ function isAccountsMainFrameSender(event) {
   }
 }
 
+function isTrustedSettingsSender(event) {
+  try {
+    if (!settingsWindow || settingsWindow.isDestroyed()) return false;
+    if (!event || event.sender !== settingsWindow.webContents) return false;
+    if (!event.senderFrame || event.senderFrame !== settingsWindow.webContents.mainFrame) return false;
+    const url = String(event.senderFrame.url || '');
+    return url.startsWith('file://') && /\/settings\.html(?:[?#].*)?$/.test(url);
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedUiPrefsSender(event) {
+  try {
+    if (!event || !event.sender) return false;
+    // The preload reads prefs synchronously at document start, before the
+    // frame URL may be available; the three shell windows are trusted by identity.
+    if (mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) return true;
+    if (accountsWindow && !accountsWindow.isDestroyed() && event.sender === accountsWindow.webContents) return true;
+    if (settingsWindow && !settingsWindow.isDestroyed() && event.sender === settingsWindow.webContents) return true;
+    return isTrustedCampusSender(event) || isAccountsMainFrameSender(event) || isTrustedSettingsSender(event);
+  } catch {
+    return false;
+  }
+}
+
+function updateUiPrefs(patch) {
+  const before = uiPrefsPayload();
+  const next = { ...before };
+  if (patch && typeof patch === 'object') {
+    if (Object.prototype.hasOwnProperty.call(patch, 'language')) next.language = normalizeUiLanguage(patch.language);
+    if (Object.prototype.hasOwnProperty.call(patch, 'theme')) next.theme = normalizeUiTheme(patch.theme);
+  }
+  appSettings = { ...appSettings, language: next.language, theme: next.theme };
+  saveAppSettings();
+  applyNativeUiTheme();
+  return { before, prefs: uiPrefsPayload() };
+}
+
 function registerIpc() {
+  const taskApproval = createTaskDeliveryApproval({
+    app,
+    accountsStore,
+    webContentsAccount,
+    broadcastToAccount: sendToAccountWebContents,
+    isTrustedSettingsSender,
+    isTaskApprovalAllowed: (wc) => Boolean(wc && taskApprovalAllowedWebContents.has(wc)),
+  });
+  taskApproval.register(ipcMain);
+
   // Campus window -> desktop
   ipcMain.handle('campus:operator-token', (event) => {
     if (!isTrustedCampusSender(event)) return null;
@@ -1279,6 +1516,7 @@ function registerIpc() {
     } catch { /* best effort */ }
     try { await secretStore?.remove(account.id); } catch { /* best effort */ }
     accountsStore.remove(account.id);
+    try { taskApproval.removeAccount(account.id); } catch { /* best effort */ }
     notifyAccountsChanged();
     return { ok: true };
   });
@@ -1300,15 +1538,33 @@ function registerIpc() {
     };
   }));
   ipcMain.handle('accounts:open-campus', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    restoreMainWindow();
     return true;
   });
 
   // Settings window
   ipcMain.handle('settings:info', () => settingsInfo());
+
+  // Shared UI preferences (language + day/night theme) for the campus window,
+  // account manager and settings window. Synchronous read lets preloads expose
+  // the saved values before the first paint (no theme/language flash).
+  ipcMain.on('ui:get-prefs-sync', (event) => {
+    event.returnValue = isTrustedUiPrefsSender(event) ? uiPrefsPayload() : { ...UI_DEFAULTS };
+  });
+  ipcMain.handle('ui:get-prefs', (event) => (
+    isTrustedUiPrefsSender(event) ? uiPrefsPayload() : { ...UI_DEFAULTS }
+  ));
+  ipcMain.handle('ui:set-prefs', (event, patch) => {
+    if (!isTrustedUiPrefsSender(event)) return { ok: false, error: 'untrusted_caller' };
+    try {
+      const { before, prefs } = updateUiPrefs(patch);
+      if (prefs.language !== before.language) applyUiLanguageToNativeMenus();
+      broadcastUiPrefs(event.sender?.id);
+      return { ok: true, prefs };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
   ipcMain.handle('settings:open-data-dir', async () => {
     const error = await shell.openPath(app.getPath('userData'));
     return { ok: !error, error: error || undefined };
@@ -1327,6 +1583,14 @@ function registerIpc() {
     } catch (error) {
       return { ok: false, error: sanitizeErrorText(error?.message || error) };
     }
+  });
+
+  // Application updates: settings main window only; the service never
+  // auto-checks, auto-downloads or auto-installs.
+  registerUpdateIpc({
+    ipcMain,
+    service: updaterService,
+    isTrustedSender: isTrustedSettingsSender,
   });
 
   // Pending Muse prompts (choices / approvals) reported by cloud-window preloads
@@ -1386,33 +1650,73 @@ function registerIpc() {
     const opened = await openAccountWindow(account);
     return opened.ok ? { ok: true } : { ok: false, error: opened.error || '无法打开账号窗口' };
   });
+  // Read-only workstation cloud sync. The IPC handler validates the trusted
+  // local campus page and account UUID; message text never goes over HTTP.
+  registerCloudAssistantIpc({
+    ipcMain,
+    accountsStore,
+    cloudWindows,
+    getMainWindow: () => mainWindow,
+    getCampusOrigin: () => campusHostOrigin,
+    createHiddenReadOnlyCloudWindow: (account) => createHiddenReadOnlyCloudWindow(account, {
+      BrowserWindow,
+      session,
+      prepareAccountSession,
+      popupWebPreferences,
+      cloudPreloadArgs,
+      accountPartition,
+      cloudUrl: CLOUD_URL,
+    }),
+  });
 }
 
 // ---- app lifecycle ---------------------------------------------------------
 
 function buildMenu() {
+  const labels = uiMenuLabels();
   const template = [
     {
-      label: '文件',
+      label: labels.file,
       submenu: [
-        { label: '打开 3D 园区', accelerator: 'CmdOrCtrl+1', click: () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); } } },
-        { label: '账号管理', accelerator: 'CmdOrCtrl+2', click: () => openAccountsWindow() },
-        { label: '设置', accelerator: 'CmdOrCtrl+,', click: () => openSettingsWindow() },
+        { label: labels.openCampus, accelerator: 'CmdOrCtrl+1', click: () => restoreMainWindow() },
+        { label: labels.accounts, accelerator: 'CmdOrCtrl+2', click: () => openAccountsWindow() },
+        { label: labels.settings, accelerator: 'CmdOrCtrl+,', click: () => openSettingsWindow() },
         { type: 'separator' },
-        { label: '退出', role: 'quit' },
+        { label: labels.quit, role: 'quit' },
       ],
     },
     {
-      label: '视图',
+      label: labels.view,
       submenu: [
-        { label: '重新加载园区', accelerator: 'CmdOrCtrl+R', click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload(); } },
+        { label: labels.reload, accelerator: 'CmdOrCtrl+R', click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload(); } },
         { type: 'separator' },
-        { label: '切换开发者工具', role: 'toggleDevTools' },
-        { label: '全屏', role: 'togglefullscreen' },
+        { label: labels.devtools, role: 'toggleDevTools' },
+        { label: labels.fullscreen, role: 'togglefullscreen' },
       ],
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function trayLabels() {
+  return appSettings.language === 'en'
+    ? {
+      restore: 'Open Campus',
+      accounts: 'Account Manager',
+      quit: 'Quit',
+      hint: 'Minimized to the system tray. Click the tray icon, or open the desktop shortcut again, to restore.',
+    }
+    : {
+      restore: '打开园区',
+      accounts: '账号管理',
+      quit: '退出',
+      hint: '已最小化到系统托盘。点击托盘图标，或再次打开桌面快捷方式即可恢复。',
+    };
+}
+
+function applyUiLanguageToNativeMenus() {
+  try { buildMenu(); } catch { /* ignore */ }
+  try { trayController?.updateLabels?.(trayLabels()); } catch { /* ignore */ }
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -1420,13 +1724,11 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    restoreMainWindow();
   });
   app.whenReady().then(async () => {
     loadAppSettings();
+    applyNativeUiTheme();
     try {
       await startCampusChain();
     } catch (error) {
@@ -1436,11 +1738,34 @@ if (!gotLock) {
       return;
     }
     installProxyLoginHandler();
+    updaterService = createUpdateService({
+      autoUpdater,
+      app,
+      platform: process.platform,
+      isPackaged: app.isPackaged,
+      env: process.env,
+      execPath: process.execPath,
+      productName: 'Muse Creative Campus',
+      onStateChange: (state) => {
+        if (settingsWindow && !settingsWindow.isDestroyed()) {
+          try { settingsWindow.webContents.send('updates:changed', state); } catch { /* ignore */ }
+        }
+      },
+    });
+    updaterService.initialize();
     registerIpc();
     buildMenu();
+    trayController = createTrayController({
+      Tray,
+      Menu,
+      labels: trayLabels(),
+      onRestore: () => restoreMainWindow(),
+      onOpenAccounts: () => openAccountsWindow(),
+      onQuit: () => app.quit(),
+    });
     createMainWindow();
     app.on('activate', () => {
-      if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+      restoreMainWindow();
     });
   });
   app.on('window-all-closed', () => {
@@ -1448,5 +1773,9 @@ if (!gotLock) {
   });
   app.on('before-quit', () => {
     stopCampusChain();
+  });
+  app.on('will-quit', () => {
+    trayController?.destroy();
+    trayController = null;
   });
 }

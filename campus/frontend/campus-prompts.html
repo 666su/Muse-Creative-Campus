@@ -16,6 +16,7 @@
       --muted: #9fb6c4;
       --accent: #a5e4d3;
       --amber: #f0b354;
+      --danger: #ffb8a6;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; min-height: 100%; }
@@ -24,6 +25,7 @@
     a { color: #9fe6ff; }
     header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 18px; background: rgba(15, 28, 38, .92); border-bottom: 1px solid var(--line); }
     header .left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    header .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     header h1 { margin: 0; font-size: 18px; }
     .back-btn, .refresh-btn { padding: 6px 11px; border: 1px solid #3c5d6d; border-radius: 8px; background: #162a38; color: #cdeff5; text-decoration: none; font-size: 13px; }
     .back-btn:hover, .refresh-btn:hover { background: #224455; }
@@ -52,19 +54,25 @@
     .note { color: var(--muted); font-size: 12px; }
     .error-box { border: 1px solid #a56552; background: #3a2420; color: #ffd2bd; border-radius: 10px; padding: 10px 12px; }
   </style>
+  <link rel="stylesheet" href="/campus-prompts-light.css" />
+  <script src="/ui-boot.js"></script>
+  <script src="/ui-shell.js"></script>
 </head>
 <body>
   <header>
     <div class="left">
-      <a class="back-btn" href="/campus-overview.html">← 返回 3D 员工总景</a>
-      <h1>待处理选择与授权</h1>
-      <span id="status" class="status" role="status" aria-live="polite">正在读取…</span>
+      <a class="back-btn" href="/campus-overview.html" data-i18n="backOverview">← 返回 3D 员工总景</a>
+      <h1 data-i18n="pageTitle">待处理选择与授权</h1>
+      <span id="status" class="status" role="status" aria-live="polite" data-i18n="statusLoading">正在读取…</span>
     </div>
-    <button id="refresh" class="refresh-btn" type="button">刷新</button>
+    <div class="header-actions">
+      <button id="refresh" class="refresh-btn" type="button" data-i18n="refresh">刷新</button>
+      <div data-ui-prefs></div>
+    </div>
   </header>
   <main>
-    <p class="note">这里汇总每个 Muse 账号窗口里等待你处理的「选择」和「授权」：点击选项会把你的选择送回对应账号的 Muse 页面；也可以点「打开该员工窗口」直接去 Muse 窗口处理。</p>
-    <div id="list" aria-live="polite"><div class="empty">正在读取待处理提示…</div></div>
+    <p class="note" data-i18n="note">这里汇总每个 Muse 账号窗口里等待你处理的「选择」和「授权」：点击选项会把你的选择送回对应账号的 Muse 页面；也可以点「打开该员工窗口」直接去 Muse 窗口处理。</p>
+    <div id="list" aria-live="polite"><div class="empty" data-i18n="emptyLoading">正在读取待处理提示…</div></div>
   </main>
   <script src="/campus-prompts.js"></script>
 </body>

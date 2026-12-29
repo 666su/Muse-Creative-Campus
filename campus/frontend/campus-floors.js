@@ -4,6 +4,8 @@
 // infers roles from company / person names. Manager rooms only link to the
 // actual designated company manager or existing direct-department heads.
 
+import { campusPick, normalizeCampusLang } from './campus-i18n.js';
+
 export const PUBLIC_ZONE = 'public';
 
 // Presentation-only preferred order for the current demo brands. Any new or
@@ -18,7 +20,7 @@ export const PREFERRED_COMPANY_FLOOR_ORDER = Object.freeze([
 const OFFICE_KEY_RE = /^muse_[0-9a-f]{24}$/;
 const isValidOfficeKey = value => typeof value === 'string' && OFFICE_KEY_RE.test(value);
 
-function personRef(person, department = null) {
+function personRef(person, department = null, lang = 'zh-CN') {
   if (!person || !isValidOfficeKey(person.officeKey)) return null;
   return {
     memberId: person.memberId ?? null,
@@ -26,38 +28,38 @@ function personRef(person, department = null) {
     officeRoute: typeof person.officeRoute === 'string' && person.officeRoute.startsWith('/office/')
       ? person.officeRoute
       : `/office/${person.officeKey}`,
-    displayName: person.displayName || '未命名成员',
+    displayName: person.displayName || campusPick(lang, '未命名成员', 'Unnamed Member'),
     providerId: person.providerId || 'muse',
     ...(department ? { departmentId: department.id, departmentName: department.name } : {}),
   };
 }
 
-function managerRoomForCompany(company) {
-  const manager = personRef(company.manager);
+function managerRoomForCompany(company, lang = 'zh-CN') {
+  const manager = personRef(company.manager, null, lang);
   if (!manager) {
     return {
       kind: 'company_manager',
-      title: '公司经理室',
+      title: campusPick(lang, '公司经理室', 'Company Manager Office'),
       vacant: true,
-      note: '未指定公司经理',
+      note: campusPick(lang, '未指定公司经理', 'No company manager assigned'),
       source: 'company.manager',
     };
   }
   return {
     kind: 'company_manager',
-    title: '公司经理室',
+    title: campusPick(lang, '公司经理室', 'Company Manager Office'),
     vacant: false,
     ...manager,
     source: 'company.manager',
   };
 }
 
-function managerRoomForDirect(directory, directDepartments) {
-  const directManager = personRef(directory?.overview?.direct?.manager);
+function managerRoomForDirect(directory, directDepartments, lang = 'zh-CN') {
+  const directManager = personRef(directory?.overview?.direct?.manager, null, lang);
   if (directManager) {
     return {
       kind: 'direct_manager',
-      title: '直属负责人办公室',
+      title: campusPick(lang, '直属负责人办公室', 'Direct Manager Office'),
       vacant: false,
       ...directManager,
       source: 'direct.manager',
@@ -70,7 +72,7 @@ function managerRoomForDirect(directory, directDepartments) {
       ? department.heads
       : (department.head ? [department.head] : []);
     for (const head of heads) {
-      const ref = personRef(head, department);
+      const ref = personRef(head, department, lang);
       if (!ref) continue;
       const key = ref.memberId || ref.officeKey;
       if (seen.has(key)) continue;
@@ -81,17 +83,17 @@ function managerRoomForDirect(directory, directDepartments) {
   if (!links.length) {
     return {
       kind: 'direct_coordination',
-      title: '直属统筹办公室',
+      title: campusPick(lang, '直属统筹办公室', 'Direct Coordination Office'),
       vacant: true,
-      note: '未指定直属负责人（空置）',
+      note: campusPick(lang, '未指定直属负责人（空置）', 'No direct lead assigned (vacant)'),
       links: [],
       source: 'direct.department-heads',
     };
   }
   return {
     kind: 'direct_coordination',
-    title: '直属统筹办公室',
-    subtitle: '现有直属部门负责人入口',
+    title: campusPick(lang, '直属统筹办公室', 'Direct Coordination Office'),
+    subtitle: campusPick(lang, '现有直属部门负责人入口', 'Entrances for existing direct-department leads'),
     vacant: false,
     links,
     source: 'direct.department-heads',
@@ -102,7 +104,8 @@ function managerRoomForDirect(directory, directDepartments) {
  * Build floor descriptors in display order:
  * 1F public floor -> each brand company floor -> direct floor.
  */
-export function buildCampusFloors(directory) {
+export function buildCampusFloors(directory, { lang = 'zh-CN' } = {}) {
+  const locale = normalizeCampusLang(lang);
   const companies = Array.isArray(directory?.companies) ? directory.companies : [];
   const directDepartments = Array.isArray(directory?.directDepartments) ? directory.directDepartments : [];
   const employees = Array.isArray(directory?.employees) ? directory.employees : [];
@@ -115,17 +118,22 @@ export function buildCampusFloors(directory) {
   floors.push({
     id: 'floor:public',
     kind: 'public',
-    name: '公共层',
-    subtitle: '人才市场 · 共享会议区 · 共享账号站',
+    name: campusPick(locale, '公共层', 'Public Floor'),
+    subtitle: campusPick(locale, '人才市场 · 共享会议区 · 共享账号站', 'Talent Market · Shared Meeting Area · Shared Account Station'),
     zoneKey: PUBLIC_ZONE,
     subZoneKeys: ['talent', 'meeting'],
     memberCount: talentCount,
     departments: [],
     managerRoom: null,
     features: [
-      { key: 'talent', label: '人才市场', detail: `${talentCount} 位待聘（非在岗）`, zoneKey: 'talent' },
-      { key: 'meeting', label: '共享会议区', detail: 'shared-a / shared-b', href: '/campus-meeting-room.html' },
-      { key: 'account_station', label: '共享账号站', detail: 'Google 等公共账号', href: '/campus-account-station.html' },
+      {
+        key: 'talent',
+        label: campusPick(locale, '人才市场', 'Talent Market'),
+        detail: campusPick(locale, `${talentCount} 位待聘（非在岗）`, `${talentCount} open candidates (not staffed)`),
+        zoneKey: 'talent',
+      },
+      { key: 'meeting', label: campusPick(locale, '共享会议区', 'Shared Meeting Area'), detail: 'shared-a / shared-b', href: '/campus-meeting-room.html' },
+      { key: 'account_station', label: campusPick(locale, '共享账号站', 'Shared Account Station'), detail: campusPick(locale, 'Google 等公共账号', 'Shared public accounts such as Google'), href: '/campus-account-station.html' },
     ],
   });
 
@@ -146,28 +154,28 @@ export function buildCampusFloors(directory) {
     floors.push({
       id: `floor:brand:${company.id}`,
       kind: 'brand',
-      name: String(company.name || '未命名公司'),
+      name: String(company.name || campusPick(locale, '未命名公司', 'Unnamed Company')),
       companyId: company.id,
-      companyName: String(company.name || '未命名公司'),
-      subtitle: departments.map(dept => dept.name).filter(Boolean).join(' · ') || '暂无部门',
+      companyName: String(company.name || campusPick(locale, '未命名公司', 'Unnamed Company')),
+      subtitle: departments.map(dept => dept.name).filter(Boolean).join(' · ') || campusPick(locale, '暂无部门', 'No departments yet'),
       zoneKey: `company:${company.id}`,
       subZoneKeys: departments.map(dept => `department:${dept.id}`),
       memberCount: employees.filter(person => !person.inTalentPool && person.companyId === company.id).length,
       departments,
-      managerRoom: managerRoomForCompany(company),
+      managerRoom: managerRoomForCompany(company, locale),
     });
   }
 
   floors.push({
     id: 'floor:direct',
     kind: 'direct',
-    name: '集团直属层',
-    subtitle: directDepartments.map(dept => dept.name).filter(Boolean).join(' · ') || '暂无直属部门',
+    name: campusPick(locale, '集团直属层', 'Group Direct Floor'),
+    subtitle: directDepartments.map(dept => dept.name).filter(Boolean).join(' · ') || campusPick(locale, '暂无直属部门', 'No direct departments yet'),
     zoneKey: 'direct',
     subZoneKeys: directDepartments.map(dept => `department:${dept.id}`),
     memberCount: employees.filter(person => !person.inTalentPool && !person.companyId).length,
     departments: directDepartments,
-    managerRoom: managerRoomForDirect(directory, directDepartments),
+    managerRoom: managerRoomForDirect(directory, directDepartments, locale),
   });
 
   floors.forEach((floor, index) => {

@@ -1,7 +1,29 @@
 // Preload for the account manager window.
 const { contextBridge, ipcRenderer } = require('electron');
 
+const readUiPrefsSync = () => {
+  try {
+    const prefs = ipcRenderer.sendSync('ui:get-prefs-sync');
+    return {
+      language: prefs?.language === 'en' ? 'en' : 'zh-CN',
+      theme: prefs?.theme === 'light' ? 'light' : 'dark',
+    };
+  } catch {
+    return { language: 'zh-CN', theme: 'dark' };
+  }
+};
+
 contextBridge.exposeInMainWorld('campusAccounts', {
+  uiPrefs: readUiPrefsSync(),
+  getUiPrefs: () => ipcRenderer.invoke('ui:get-prefs').catch(() => readUiPrefsSync()),
+  setUiPrefs: (patch) => ipcRenderer.invoke('ui:set-prefs', patch),
+  onUiPrefsChanged: (callback) => {
+    const listener = (_event, prefs) => {
+      try { callback(prefs); } catch { /* ignore */ }
+    };
+    ipcRenderer.on('ui:prefs-changed', listener);
+    return () => ipcRenderer.removeListener('ui:prefs-changed', listener);
+  },
   list: () => ipcRenderer.invoke('accounts:list'),
   create: (payload) => ipcRenderer.invoke('accounts:create', payload),
   add: (alias) => ipcRenderer.invoke('accounts:add', alias),

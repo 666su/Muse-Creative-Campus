@@ -21,6 +21,18 @@ const trusted = allowedOrigin
   ? currentOrigin === allowedOrigin
   : /^http:\/\/127\.0\.0\.1:\d+$/.test(currentOrigin);
 if (trusted) {
+  const readUiPrefsSync = () => {
+    try {
+      const prefs = ipcRenderer.sendSync('ui:get-prefs-sync');
+      return {
+        language: prefs?.language === 'en' ? 'en' : 'zh-CN',
+        theme: prefs?.theme === 'light' ? 'light' : 'dark',
+      };
+    } catch {
+      return { language: 'zh-CN', theme: 'dark' };
+    }
+  };
+  const uiPrefs = readUiPrefsSync();
   function showDesktopNotice(message) {
     try {
       if (!message || !document || !document.body) return;
@@ -47,6 +59,16 @@ if (trusted) {
   }
   contextBridge.exposeInMainWorld('campusDesktop', {
     isDesktop: true,
+    uiPrefs,
+    getUiPrefs: () => ipcRenderer.invoke('ui:get-prefs').catch(() => readUiPrefsSync()),
+    setUiPrefs: (patch) => ipcRenderer.invoke('ui:set-prefs', patch),
+    onUiPrefsChanged: (callback) => {
+      const listener = (_event, prefs) => {
+        try { callback(prefs); } catch { /* ignore */ }
+      };
+      ipcRenderer.on('ui:prefs-changed', listener);
+      return () => ipcRenderer.removeListener('ui:prefs-changed', listener);
+    },
     openCloudChat: async (payload) => {
       const result = await ipcRenderer.invoke('campus:open-cloud-chat', payload);
       if (!result?.ok && result?.error) showDesktopNotice(result.error);
@@ -64,6 +86,15 @@ if (trusted) {
       };
       ipcRenderer.on('prompts:changed', listener);
       return () => ipcRenderer.removeListener('prompts:changed', listener);
+    },
+    getCloudAssistant: (payload) => ipcRenderer.invoke('campus:cloud-assistant-get', payload),
+    syncCloudAssistant: (payload) => ipcRenderer.invoke('campus:cloud-assistant-sync', payload),
+    onCloudAssistantChanged: (callback) => {
+      const listener = (_event, payload) => {
+        try { callback(payload); } catch { /* ignore */ }
+      };
+      ipcRenderer.on('cloud-assistant:changed', listener);
+      return () => ipcRenderer.removeListener('cloud-assistant:changed', listener);
     },
   });
 }

@@ -111,7 +111,7 @@ CREATE INDEX IF NOT EXISTS office_daily_tasks ON office_jobs(department_id,creat
 CREATE INDEX IF NOT EXISTS office_lease_expiry ON office_jobs(lease_until) WHERE state IN ('leased','running');
 CREATE TABLE IF NOT EXISTS office_manager_messages (
  id TEXT PRIMARY KEY, sender_id TEXT NOT NULL REFERENCES office_members(id),
- recipient_id TEXT NOT NULL REFERENCES office_members(id), dedupe_key TEXT NOT NULL, request_hash TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(sender_id,dedupe_key)
+ recipient_id TEXT NOT NULL REFERENCES office_members(id), dedupe_key TEXT NOT NULL, request_hash TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, read_at INTEGER, UNIQUE(sender_id,dedupe_key)
 );
 CREATE TABLE IF NOT EXISTS office_events (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL, target TEXT
@@ -157,8 +157,8 @@ function migrateOfficeDepartments(db) {
 }
 
 export class OfficeScheduler {
- constructor(db,{clock=Date.now,heartbeatMs=45000,leaseMs=90000,tickMs=5000}={}) {
-   this.db=db; this.clock=clock; this.heartbeatMs=heartbeatMs; this.leaseMs=leaseMs; this.tickMs=tickMs;
+ constructor(db,{clock=Date.now,heartbeatMs=45000,presenceMs=600000,leaseMs=90000,tickMs=5000}={}) {
+   this.db=db; this.clock=clock; this.heartbeatMs=heartbeatMs; this.presenceMs=presenceMs; this.leaseMs=leaseMs; this.tickMs=tickMs;
    try{db.exec('PRAGMA busy_timeout=5000');}catch{}
    db.exec(SCHEMA + MEETINGS_SCHEMA);
    migrateMeetings(db);
@@ -181,6 +181,12 @@ export class OfficeScheduler {
    const columns=new Set(db.prepare('PRAGMA table_info(office_jobs)').all().map(c=>c.name));
    if(!columns.has('mode'))db.exec("ALTER TABLE office_jobs ADD COLUMN mode TEXT NOT NULL DEFAULT 'task'");
    if(!columns.has('plan_status'))db.exec("ALTER TABLE office_jobs ADD COLUMN plan_status TEXT");
+   // Additive migration for member messaging: keep every historical message row
+   // and its existing content; only read receipts are new and start as unread.
+   const messageColumns=new Set(db.prepare('PRAGMA table_info(office_manager_messages)').all().map(c=>c.name));
+   if(!messageColumns.has('read_at'))db.exec('ALTER TABLE office_manager_messages ADD COLUMN read_at INTEGER');
+   db.exec('CREATE INDEX IF NOT EXISTS office_manager_messages_recipient_read ON office_manager_messages(recipient_id, read_at)');
+   db.exec('CREATE INDEX IF NOT EXISTS office_manager_messages_sender_created ON office_manager_messages(sender_id, created_at)');
    this.sweep();
  }
  tx(fn) {
@@ -321,7 +327,7 @@ export class OfficeScheduler {
    const t=this.transferFor(member.id);
    return memberCanExecute(member) &&
       !!member.enabled && member.presence==='ready' && member.last_seen!=null &&
-      now-member.last_seen<=this.heartbeatMs && !this.activeJob(member.id) && (!t||t.expires_at>now);
+       now-member.last_seen<=this.presenceMs && !this.activeJob(member.id) && (!t||t.expires_at>now);
  }
   addDepartment(body) {return this.tx(()=>{
    const name=clip(body.name,'department name',80), max=integer(body.maxOpenTasks??20,1,100,'maxOpenTasks');
@@ -524,8 +530,8 @@ export class OfficeScheduler {
    if(job.lease_id!==body.leaseId||job.lease_version!==body.leaseVersion||job.lease_instance!==body.instanceId)fail('lease mismatch',409);
    return job;
  }
- transition(actor,jobId,body,action,{leaseMs=this.leaseMs}={}) {return this.tx(()=>{
-   this.sweepLocked();this.member(actor);const job=this.checkLease(actor,jobId,body);const now=this.clock();
+ transition(actor,jobId,body,action,{leaseMs=this.leaseMs,connectorReceipt=false}={}) {return this.tx(()=>{
+   this.sweepLocked();const member=this.member(actor);const job=this.checkLease(actor,jobId,body);const now=this.clock();
    // Identical completion acknowledgement is safe to retry; it cannot change a final result.
    if(action==='complete'&&['succeeded','failed'].includes(job.state)){
      if(body.state!==job.state||String(body.result??'')!==String(unprotectField(job.result)??''))fail('completion conflicts with previous result',409);
@@ -561,7 +567,12 @@ export class OfficeScheduler {
        this.event(actor,'plan.'+planStatus,jobId);
      }
      this.db.prepare('UPDATE office_jobs SET state=?,result=?,plan_status=?,updated_at=? WHERE id=?').run(body.state,result ? protectField(result) : null,planStatus,now,jobId);
-     this.db.prepare("UPDATE office_members SET presence='offline',last_seen=NULL WHERE id=?").run(actor);
+     // Only completeConnectorTask marks a first successful delivery as real activity.
+     // It opens one normal presence window; it is not a heartbeat.
+     const connectorSuccess=connectorReceipt===true&&body.state==='succeeded'&&memberProviderId(member)==='muse'
+       &&member.instance_id===job.lease_instance&&isCloudConnectorInstance(actor,job.lease_instance);
+     if(connectorSuccess)this.db.prepare("UPDATE office_members SET presence='ready',last_seen=? WHERE id=?").run(now,actor);
+     else this.db.prepare("UPDATE office_members SET presence='offline',last_seen=NULL WHERE id=?").run(actor);
      this.event(actor,'job.'+body.state,jobId);return {id:jobId,state:body.state,planStatus};
    }
    fail('unsupported transition');
@@ -645,18 +656,105 @@ export class OfficeScheduler {
    const state=body.decision==='approve'?'active':'denied';
    this.db.prepare('UPDATE office_transfers SET state=?,expires_at=?,updated_at=? WHERE id=?').run(state,state==='active'?now+t.duration_ms:null,now,t.id);this.event(actor,'transfer.'+state,t.id);return {id:t.id,state};
  });}
- sendManagerMessage(actor,body) {return this.tx(()=>{
-   this.manager(actor);const recipient=this.manager(body.recipientId);
-   if(recipient.id===actor)fail('recipient must be another manager');
+  // A manager may always contact another manager (existing cross-department /
+  // cross-company collaboration). A manager may contact an employee only in a
+  // department they currently manage; an employee may contact only a manager
+  // who currently manages the employee's effective department. Effective
+  // department follows the existing active-loan rule, so a borrowed employee is
+  // contacted by the destination manager and not by the source manager.
+  managedEmployee(manager,employee) {
+   if(!manager||!employee||manager.role!=='manager'||employee.role!=='employee')return false;
+   if(this.isTalentPoolHome(manager.home_department)||this.isTalentPoolHome(employee.home_department))return false;
+   try{return this.canManageDepartment(manager.id,this.effectiveDepartment(employee));}catch{return false;}
+  }
+  canMessageMember(actor,recipient) {
+   if(!actor||!recipient||actor.id===recipient.id)return false;
+   if(actor.role==='manager'&&recipient.role==='manager')
+    return !this.isTalentPoolHome(actor.home_department)&&!this.isTalentPoolHome(recipient.home_department);
+   if(actor.role==='manager')return this.managedEmployee(actor,recipient);
+   if(recipient.role==='manager')return this.managedEmployee(recipient,actor);
+   return false;
+  }
+  messageView(row) {
+   const readAt=row.read_at??null;
+   return {id:row.id,senderId:row.sender_id,recipientId:row.recipient_id,content:unprotectField(row.content),
+    createdAt:row.created_at,readAt,state:readAt==null?'inboxed':'read'};
+  }
+  persistMessage(sender,recipient,body,eventKind) {
    const content=clip(body.content,'message',10000),key=clip(body.requestId,'request ID',128);
    const fingerprint=digest(JSON.stringify([recipient.id,content]));
-   const old=this.db.prepare('SELECT id,request_hash FROM office_manager_messages WHERE sender_id=? AND dedupe_key=?').get(actor,key);
-   if(old){if(old.request_hash!==fingerprint)fail('message request ID already used',409);return {id:old.id,repeated:true};}
-   if(this.db.prepare('SELECT COUNT(*) AS n FROM office_manager_messages WHERE sender_id=? AND created_at>=?').get(actor,this.clock()-86400000).n>=100)fail('manager rolling 24-hour message limit reached',409);
-   const messageId=id();this.db.prepare('INSERT INTO office_manager_messages VALUES(?,?,?,?,?,?,?)').run(messageId,actor,recipient.id,key,fingerprint,protectField(content),this.clock());
-   this.event(actor,'manager.message',messageId);return {id:messageId};
- });}
- inbox(actor) {this.manager(actor);return this.db.prepare('SELECT id,sender_id,recipient_id,content,created_at FROM office_manager_messages WHERE sender_id=? OR recipient_id=? ORDER BY created_at DESC LIMIT 100').all(actor,actor).map(m=>({...m,content:unprotectField(m.content)}));}
+   const old=this.db.prepare('SELECT * FROM office_manager_messages WHERE sender_id=? AND dedupe_key=?').get(sender.id,key);
+   if(old){if(old.request_hash!==fingerprint)fail('message request ID already used',409);return {...this.messageView(old),repeated:true};}
+   const now=this.clock();
+   if(this.db.prepare('SELECT COUNT(*) AS n FROM office_manager_messages WHERE sender_id=? AND created_at>=?').get(sender.id,now-86400000).n>=100)
+    fail(sender.role==='manager'?'manager rolling 24-hour message limit reached':'rolling 24-hour message limit reached',409);
+   const messageId=id();
+   this.db.prepare('INSERT INTO office_manager_messages(id,sender_id,recipient_id,dedupe_key,request_hash,content,created_at,read_at) VALUES(?,?,?,?,?,?,?,NULL)')
+    .run(messageId,sender.id,recipient.id,key,fingerprint,protectField(content),now);
+   this.event(sender.id,eventKind,messageId);
+   return {id:messageId,senderId:sender.id,recipientId:recipient.id,content,createdAt:now,readAt:null,state:'inboxed',repeated:false};
+  }
+  sendManagerMessage(actor,body) {return this.tx(()=>{
+   const sender=this.manager(actor);
+   const recipientId=clip(body.recipientId,'recipient ID',128);
+   const recipient=this.member(recipientId);
+   if(recipient.id===sender.id)fail('recipient must be another manager');
+   const allowed=recipient.role==='manager'
+    ? !this.isTalentPoolHome(recipient.home_department)
+    : this.managedEmployee(sender,recipient);
+   if(!allowed)fail('message permission denied',403);
+   return this.persistMessage(sender,recipient,body,'manager.message');
+  });}
+  // General member message send: manager↔manager, manager↔managed employee,
+  // and managed employee↔manager. Employee↔employee and cross-scope contacts
+  // are rejected; sender identity always comes from the authenticated token.
+  sendMemberMessage(actor,body) {return this.tx(()=>{
+   const sender=this.member(actor);
+   if(this.isTalentPoolHome(sender.home_department))fail('department permission denied',403);
+   const recipientId=clip(body.recipientId,'recipient ID',128);
+   const recipient=this.member(recipientId);
+   if(recipient.id===sender.id)fail('cannot send a message to yourself');
+   if(!this.canMessageMember(sender,recipient))fail('message permission denied',403);
+   return this.persistMessage(sender,recipient,body,sender.role==='manager'?'manager.message':'member.message');
+  });}
+  inboxRows(actor,limit=100,{unreadOnly=false}={}) {
+   if(unreadOnly)return this.db.prepare('SELECT id,sender_id,recipient_id,content,created_at,read_at FROM office_manager_messages WHERE recipient_id=? AND read_at IS NULL ORDER BY created_at ASC,id ASC LIMIT ?').all(actor,limit);
+   return this.db.prepare('SELECT id,sender_id,recipient_id,content,created_at,read_at FROM office_manager_messages WHERE sender_id=? OR recipient_id=? ORDER BY created_at DESC,id DESC LIMIT ?').all(actor,actor,limit);
+  }
+  inbox(actor) {this.member(actor);return this.inboxRows(actor).map(m=>({...m,content:unprotectField(m.content)}));}
+  listMessages(actor,query={}) {
+   const member=this.member(actor);
+   const raw=query.limit;
+   const limit=raw===undefined||raw===null||raw===''?100:Number(raw);
+   if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('invalid limit');
+   const rawUnread=query.unreadOnly;
+   let unreadOnly=false;
+   if(rawUnread===true||rawUnread===1||rawUnread==='true'||rawUnread==='1')unreadOnly=true;
+   else if(rawUnread!==undefined&&rawUnread!==null&&rawUnread!==''&&rawUnread!==false&&rawUnread!==0&&rawUnread!=='false'&&rawUnread!=='0')fail('invalid unreadOnly');
+   const messages=this.inboxRows(member.id,limit,{unreadOnly}).map(row=>({
+    ...this.messageView(row),direction:row.sender_id===member.id?'sent':'received',
+   }));
+   const unreadCount=this.db.prepare('SELECT COUNT(*) AS n FROM office_manager_messages WHERE recipient_id=? AND read_at IS NULL').get(member.id).n;
+   // Only the caller's currently authorized contacts are exposed (id/name/role);
+   // no account UUIDs, tokens, other departments or non-contact members.
+   const contacts=this.db.prepare('SELECT * FROM office_members WHERE enabled=1').all()
+    .filter(candidate=>this.canMessageMember(member,candidate))
+    .map(candidate=>({id:candidate.id,name:candidate.name,role:candidate.role}))
+    .sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+   return {time:this.clock(),memberId:member.id,unreadCount,contacts,messages};
+  }
+  markMessageRead(actor,messageId) {return this.tx(()=>{
+   const member=this.member(actor);
+   if(typeof messageId!=='string'||!messageId||messageId.length>128)fail('invalid message ID');
+   const row=this.db.prepare('SELECT * FROM office_manager_messages WHERE id=?').get(messageId);
+   if(!row||(row.sender_id!==member.id&&row.recipient_id!==member.id))fail('message not found',404);
+   if(row.recipient_id!==member.id)fail('only the recipient may mark a message read',403);
+   if(row.read_at!=null)return {...this.messageView(row),repeated:true};
+   const now=this.clock();
+   const updated=this.db.prepare('UPDATE office_manager_messages SET read_at=? WHERE id=? AND read_at IS NULL').run(now,row.id);
+   this.event(member.id,'message.read',row.id);
+   return {...this.messageView({...row,read_at:now}),repeated:updated.changes===0};
+  });}
   snapshot() {this.sweep();const now=this.clock();
    const companies=this.db.prepare(`SELECT c.id,c.name,cm.member_id AS manager_member_id,m.name AS manager_name
      FROM office_companies c
@@ -670,7 +768,7 @@ export class OfficeScheduler {
      return {
        id:m.id,providerId,accountUuid:m.muse_uuid,museUuid:providerId==='muse'?m.muse_uuid:null,name:m.name,role:m.role,departmentId:m.home_department,effectiveDepartmentId:this.effectiveDepartment(m),
        officeKey:officeKeyForMemberId(m.id),
-       enabled:!!m.enabled,status:!m.enabled?'disabled':this.activeJob(m.id)?.state??(m.last_seen!=null&&now-m.last_seen<=this.heartbeatMs?m.presence:'offline'),
+        enabled:!!m.enabled,status:!m.enabled?'disabled':this.activeJob(m.id)?.state??(m.last_seen!=null&&now-m.last_seen<=this.presenceMs?m.presence:'offline'),
        available:this.available(m,now),lastSeen:m.last_seen,cloudConnector:providerId==='muse'&&isCloudConnectorInstance(m.id,m.instance_id)
      };
    });
@@ -679,7 +777,7 @@ export class OfficeScheduler {
      return {
        id:m.id,providerId,accountUuid:m.muse_uuid,museUuid:providerId==='muse'?m.muse_uuid:null,name:m.name,role:m.role,enabled:!!m.enabled,
        officeKey:officeKeyForMemberId(m.id),
-       status:!m.enabled?'disabled':this.activeJob(m.id)?.state??(m.last_seen!=null&&now-m.last_seen<=this.heartbeatMs?m.presence:'offline'),
+        status:!m.enabled?'disabled':this.activeJob(m.id)?.state??(m.last_seen!=null&&now-m.last_seen<=this.presenceMs?m.presence:'offline'),
        available:false,lastSeen:m.last_seen,cloudConnector:providerId==='muse'&&isCloudConnectorInstance(m.id,m.instance_id),unassigned:true
      };
    });
@@ -688,7 +786,7 @@ export class OfficeScheduler {
    }));
    const transfers=this.db.prepare('SELECT id,member_id,source_id,destination_id,requested_by,state,duration_ms,created_at,expires_at,updated_at FROM office_transfers ORDER BY updated_at DESC LIMIT 100').all();
    const events=this.db.prepare('SELECT * FROM office_events ORDER BY seq DESC LIMIT 100').all();
-   const messages=this.db.prepare('SELECT id,sender_id,recipient_id,content,created_at FROM office_manager_messages ORDER BY created_at DESC LIMIT 100').all().map(m=>({...m,content:unprotectField(m.content)}));
+    const messages=this.db.prepare('SELECT id,sender_id,recipient_id,content,created_at,read_at FROM office_manager_messages ORDER BY created_at DESC,id DESC LIMIT 100').all().map(m=>({...m,content:unprotectField(m.content)}));
    return {time:now,scheduler:{running:!!this.timer,health:this.lastSweepError??'ok'},meetingControls:{cancel:true},companies,departments,talentPool,members,jobs,transfers,events,messages,meetings:meetingSnapshot(this.db)};
   }
   managerSnapshot(actor) {

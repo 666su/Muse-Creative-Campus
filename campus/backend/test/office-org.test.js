@@ -188,6 +188,161 @@ test('org overview, paginated directory and office route expose only minimal fie
   }
 });
 
+test('org backend HTTP: running employee exchanges messages with manager, outsider isolated, task untouched', async () => {
+  const app = await startApp();
+  try {
+    const org = await createOrg(app);
+    const createMember = async (departmentId, name) => {
+      const res = await app.client('POST', '/api/campus/org/members', {
+        token: ADMIN,
+        body: { departmentId, name, role: 'employee', providerId: 'muse', accountUuid: crypto.randomUUID() },
+      });
+      assert.equal(res.status, 201);
+      return res.json;
+    };
+    const employee = await createMember(org.a1.id, '合成下属');
+    const outsider = await createMember(org.b1.id, '隔离外人');
+
+    const submitted = await app.client('POST', '/api/campus/org/jobs', {
+      token: ADMIN,
+      body: {
+        departmentId: org.a1.id, targetMemberId: employee.memberId,
+        title: '运行中消息验证', prompt: '保持当前任务运行', requestId: 'campus-message-job-1',
+      },
+    });
+    assert.equal(submitted.status, 200);
+    const claimed = await app.client('POST', '/api/office/worker/connector/claim', {
+      token: employee.workerToken, body: {},
+    });
+    assert.equal(claimed.status, 200);
+    assert.equal(claimed.json.state, 'running');
+    assert.equal(claimed.json.job.id, submitted.json.id);
+    assert.equal(claimed.json.messaging.available, true);
+    assert.equal(claimed.json.messaging.pullOnly, true);
+
+    const db = app.server.app.officeStore.office.db;
+    const jobBefore = db.prepare('SELECT * FROM office_jobs WHERE id=?').get(submitted.json.id);
+    const memberBefore = db.prepare('SELECT * FROM office_members WHERE id=?').get(employee.memberId);
+    assert.equal(jobBefore.state, 'running');
+    assert.equal(memberBefore.presence, 'busy');
+
+    // Admin/owner tokens are not worker tokens; employee cannot use manager route.
+    assert.equal((await app.client('GET', '/api/office/worker/messages', { token: ADMIN })).status, 401);
+    assert.equal((await app.client('POST', '/api/office/worker/manager/messages', {
+      token: employee.workerToken,
+      body: { recipientId: org.aHead.memberId, content: '越权路由', requestId: 'campus-emp-manager-1' },
+    })).status, 403);
+
+    // Manager -> managed employee while running, through the existing manager route.
+    const sent = await app.client('POST', '/api/office/worker/manager/messages', {
+      token: org.aHead.workerToken,
+      body: { recipientId: employee.memberId, content: '当前进度？', requestId: 'campus-m1' },
+    });
+    assert.equal(sent.status, 200);
+    assert.equal(sent.json.state, 'inboxed');
+    assert.equal(sent.json.readAt, null);
+    const repeated = await app.client('POST', '/api/office/worker/manager/messages', {
+      token: org.aHead.workerToken,
+      body: { recipientId: employee.memberId, content: '当前进度？', requestId: 'campus-m1' },
+    });
+    assert.equal(repeated.status, 200);
+    assert.equal(repeated.json.id, sent.json.id);
+    assert.equal(repeated.json.repeated, true);
+    assert.equal((await app.client('POST', '/api/office/worker/manager/messages', {
+      token: org.aHead.workerToken,
+      body: { recipientId: employee.memberId, content: '篡改', requestId: 'campus-m1' },
+    })).status, 409);
+
+    // Employee pulls from the connector tool while running and resolves contacts by id/name/role.
+    const inbox = await app.client('GET', '/api/office/worker/connector/messages', { token: employee.workerToken });
+    assert.equal(inbox.status, 200);
+    assert.equal(inbox.json.unreadCount, 1);
+    assert.equal(inbox.json.messages[0].id, sent.json.id);
+    assert.equal(inbox.json.messages[0].state, 'inboxed');
+    assert.deepEqual(inbox.json.contacts.map(c => c.id).sort(), [org.aHead.memberId, org.aCompanyManager.memberId].sort());
+    assert.ok(inbox.json.contacts.every(c => Object.keys(c).sort().join(',') === 'id,name,role'));
+    assert.ok(!inbox.text.includes(employee.workerToken) && !inbox.text.includes(org.aHead.workerToken));
+
+    // Recipient-only read receipt, persisted and idempotent.
+    assert.equal((await app.client('POST', `/api/office/worker/connector/messages/${sent.json.id}/read`, {
+      token: org.aHead.workerToken, body: {},
+    })).status, 403);
+    assert.equal((await app.client('POST', `/api/office/worker/connector/messages/${sent.json.id}/read`, {
+      token: outsider.workerToken, body: {},
+    })).status, 404);
+    const read = await app.client('POST', `/api/office/worker/connector/messages/${sent.json.id}/read`, {
+      token: employee.workerToken, body: {},
+    });
+    assert.equal(read.status, 200);
+    assert.equal(read.json.state, 'read');
+    assert.ok(read.json.readAt != null);
+    const readAgain = await app.client('POST', `/api/office/worker/connector/messages/${sent.json.id}/read`, {
+      token: employee.workerToken, body: {},
+    });
+    assert.equal(readAgain.json.repeated, true);
+    assert.equal(readAgain.json.readAt, read.json.readAt);
+
+    const managerInbox = await app.client('GET', '/api/office/worker/messages', { token: org.aHead.workerToken });
+    assert.equal(managerInbox.status, 200);
+    assert.equal(managerInbox.json.messages.find(m => m.id === sent.json.id).state, 'read');
+    assert.ok(managerInbox.json.contacts.some(c => c.id === employee.memberId));
+    assert.ok(managerInbox.json.contacts.some(c => c.id === org.bHead.memberId));
+    assert.ok(!managerInbox.json.contacts.some(c => c.id === outsider.memberId));
+
+    // Employee replies through the general route; manager reads and sees the receipt.
+    const reply = await app.client('POST', '/api/office/worker/messages', {
+      token: employee.workerToken,
+      body: { recipientId: org.aHead.memberId, content: '正在处理', requestId: 'campus-r1' },
+    });
+    assert.equal(reply.status, 200);
+    assert.equal(reply.json.state, 'inboxed');
+    const managerRead = await app.client('POST', `/api/office/worker/connector/messages/${reply.json.id}/read`, {
+      token: org.aHead.workerToken, body: {},
+    });
+    assert.equal(managerRead.status, 200);
+    assert.equal(managerRead.json.state, 'read');
+    const employeeInbox = await app.client('GET', '/api/office/worker/messages', { token: employee.workerToken });
+    assert.equal(employeeInbox.json.messages.find(m => m.id === reply.json.id).state, 'read');
+    assert.equal(employeeInbox.json.messages.find(m => m.id === reply.json.id).readAt, managerRead.json.readAt);
+
+    // Isolation: outsider sees no mail from another company, and cross-company
+    // manager/employee contacts are denied while manager<->manager still works.
+    const outInbox = await app.client('GET', '/api/office/worker/messages', { token: outsider.workerToken });
+    assert.equal(outInbox.status, 200);
+    assert.deepEqual(outInbox.json.messages, []);
+    assert.deepEqual(outInbox.json.contacts.map(c => c.id), [org.bHead.memberId]);
+    assert.equal((await app.client('POST', '/api/office/worker/messages', {
+      token: outsider.workerToken,
+      body: { recipientId: employee.memberId, content: '越权', requestId: 'campus-out-1' },
+    })).status, 403);
+    assert.equal((await app.client('POST', '/api/office/worker/messages', {
+      token: outsider.workerToken,
+      body: { recipientId: org.aHead.memberId, content: '越权', requestId: 'campus-out-2' },
+    })).status, 403);
+    assert.equal((await app.client('POST', '/api/office/worker/messages', {
+      token: org.aHead.workerToken,
+      body: { recipientId: outsider.memberId, content: '跨公司员工', requestId: 'campus-cross-emp-1' },
+    })).status, 403);
+    assert.equal((await app.client('POST', '/api/office/worker/messages', {
+      token: org.bHead.workerToken,
+      body: { recipientId: employee.memberId, content: '跨公司员工', requestId: 'campus-cross-emp-2' },
+    })).status, 403);
+    const crossManager = await app.client('POST', '/api/office/worker/manager/messages', {
+      token: org.aHead.workerToken,
+      body: { recipientId: org.bHead.memberId, content: '经理协作仍可用', requestId: 'campus-cross-manager-1' },
+    });
+    assert.equal(crossManager.status, 200);
+    assert.equal(crossManager.json.state, 'inboxed');
+
+    // Message traffic did not create tasks or alter the running task/presence.
+    assert.deepEqual(db.prepare('SELECT * FROM office_jobs WHERE id=?').get(submitted.json.id), jobBefore);
+    assert.deepEqual(db.prepare('SELECT * FROM office_members WHERE id=?').get(employee.memberId), memberBefore);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM office_jobs').get().n, 1);
+  } finally {
+    await app.cleanup();
+  }
+});
+
 test('declared real source stays real even when no Muse connector is online', async () => {
   const app = await startApp({ officeSource: 'real' });
   try {

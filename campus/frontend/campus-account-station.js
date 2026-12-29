@@ -8,6 +8,59 @@ import {
   renderWiringWarningHtml,
 } from './campus-account-station-core.js';
 
+// Static copy for /campus-account-station.html. Keys match data-i18n /
+// data-i18n-attr attributes in the HTML; Chinese stays the default there.
+const STATIC_I18N = {
+  title: 'Shared Account Station · Muse Creative Campus',
+  metaDescription: 'Read-only status of the Muse Creative Campus shared account station: truthfully shows connected, unconfigured, available, and queued states for shared Google / Microsoft / GitHub stations; never shows credentials and offers no borrow or sign-in buttons.',
+  navAria: 'Campus navigation',
+  backOverview: '← 3D Staff Overview',
+  orgPreview: 'Organization',
+  kicker: 'Shared Account Station · Read-only status',
+  pageTitle: 'Shared Account Station',
+  subtitle: 'Read-only status of shared Google / Microsoft / GitHub accounts',
+  badgeLoading: 'Loading…',
+  connectionLoading: 'Reading shared account station read-only status…',
+  refreshStatus: 'Refresh status',
+  currentState: 'Current status',
+  stateLoading: 'Reading shared account station status…',
+  sourceLoading: 'Source: Loading…',
+  emptyLine: 'No shared public accounts are currently available for borrowing; they will appear here after an administrator configures stations and they pass verification.',
+  emptyPersonal: 'Manage personal Muse accounts in "Account Manager" on the desktop app.',
+  unconnectedTitle: 'Unable to confirm shared account station status',
+  unconnectedDetail: 'No stations or queue are shown.',
+  techDetails: 'Technical details',
+  servicesKicker: 'Shared services',
+  servicesTitle: 'Google / Microsoft / GitHub station status',
+  servicesHelp: 'Shows only the services and stations actually returned; when there is no data, no fabricated 0, demo stations, or queue are shown.',
+  techNotesSummary: 'Technical notes & security configuration (read-only)',
+  notesReadonlyTitle: 'Read-only endpoints:',
+  notesReadonlyBody: 'Prefer the same-origin GET /api/campus/account-station (the backend-sanitized summary); only when the summary is unavailable, request GET /api/account-station/status (Host read-only proxy) to verify. The frontend projects and escapes only the required fields (generatedAt, queueLength, id, label, state); request targets are fixed to these two same-origin read-only paths and accept no URL parameters or user-controlled targets; no admin API is called, no token is sent, and no account, password, cookie, proxy, or credential is read or displayed.',
+  notesBoundaryTitle: 'Real-station boundaries:',
+  notesBoundaryBody: '1 account ↔ 1 station ↔ 1 fixed egress IP is the product configuration goal (still pending real-machine verification); an early review confirmed the prototype has not yet proven cross-site uniqueness or immediate lease revocation after disconnect on real hardware. Availability is subject to site verification, and real stations are still awaiting live testing; this page does not present it as an availability guarantee. Administrators must configure stations, static proxies, and encrypted credentials through the controlled account-station management flow, and the station runner must report/complete site verification.',
+  notesPersonalTitle: 'Personal Muse accounts:',
+  notesPersonalBody: 'Add, sign in, rename, or delete them from "Account Manager" in the Muse Creative Campus desktop top bar; each account uses its own Chromium session partition. This page does not display, sign in to, or manage personal Muse accounts, nor does it read their cookies or sign-in state.',
+  notesActionsTitle: 'Status and action boundaries:',
+  notesActionsBody: 'When the read-only status is empty, the page truthfully shows "No stations configured"; when it cannot be read, it shows "Station not connected"; "Available" / "Queue waiting" appear only when the API actually returns stations or queued requests. This page provides no borrow, sign-in, or configuration buttons, creates no leases, and simulates no stations or queues, avoiding dead buttons or misleading "connected/available" badges.',
+  footer: 'Muse Creative Campus · Shared Account Station read-only status page',
+};
+
+const T = (zh, en) => (
+  typeof window !== 'undefined' && window.CampusUi && typeof window.CampusUi.t === 'function'
+    ? window.CampusUi.t(zh, en)
+    : zh
+);
+
+if (typeof window !== 'undefined' && window.CampusUi && typeof window.CampusUi.applyStaticI18n === 'function') {
+  // The collapsed technical-notes <summary> is asserted verbatim by the page
+  // contract test, so mark it here instead of changing its HTML markup.
+  if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+    const notesSummary = document.querySelector('.cas-details-panel > summary');
+    if (notesSummary) notesSummary.setAttribute('data-i18n', 'techNotesSummary');
+  }
+  window.CampusUi.applyStaticI18n(STATIC_I18N);
+}
+
 const REQUEST_TIMEOUT_MS = 6000;
 const MAX_RESPONSE_CHARS = 256 * 1024;
 const ALLOWED_READ_PATHS = new Set(Object.values(ACCOUNT_STATION_ENDPOINTS));
@@ -121,9 +174,11 @@ export function bootAccountStation({ document = globalThis.document, fetchImpl =
       nodes.stateDetail.textContent = view.stateDetail;
       nodes.stateDetail.hidden = !view.stateDetail;
     }
-    if (nodes.sourceDetail) nodes.sourceDetail.textContent = `数据来源：${view.sourceLabel}`;
+    if (nodes.sourceDetail) nodes.sourceDetail.textContent = `${T('数据来源：', 'Source: ')}${view.sourceLabel}`;
     if (nodes.generatedAt) {
-      nodes.generatedAt.textContent = view.generatedAt ? `状态生成时间：${formatTimestamp(view.generatedAt)}` : '';
+      nodes.generatedAt.textContent = view.generatedAt
+        ? `${T('状态生成时间：', 'Generated at: ')}${formatTimestamp(view.generatedAt)}`
+        : '';
     }
     if (nodes.wiringWarning) {
       nodes.wiringWarning.innerHTML = renderWiringWarningHtml(view);
@@ -142,7 +197,9 @@ export function bootAccountStation({ document = globalThis.document, fetchImpl =
     }
     if (nodes.refreshButton) {
       nodes.refreshButton.disabled = Boolean(view.loading);
-      nodes.refreshButton.textContent = view.loading ? '刷新中…' : '刷新状态';
+      nodes.refreshButton.textContent = view.loading
+        ? T('刷新中…', 'Refreshing…')
+        : T('刷新状态', 'Refresh status');
     }
   }
 
@@ -162,7 +219,7 @@ export function bootAccountStation({ document = globalThis.document, fetchImpl =
       loading = false;
       if (nodes.refreshButton) {
         nodes.refreshButton.disabled = false;
-        nodes.refreshButton.textContent = '刷新状态';
+        nodes.refreshButton.textContent = T('刷新状态', 'Refresh status');
       }
     }
     return lastView;

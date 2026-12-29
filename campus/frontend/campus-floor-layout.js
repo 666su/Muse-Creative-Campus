@@ -7,29 +7,28 @@
 // the direct floor carries the coordination/manager room and direct departments.
 
 import { PUBLIC_ZONE, buildCampusFloors } from './campus-floors.js';
+import { campusPick, normalizeCampusLang } from './campus-i18n.js';
 
 const ALL_ZONE = 'all';
 const DIRECT_ZONE = 'direct';
 const TALENT_ZONE = 'talent';
 const MEETING_ZONE = 'meeting';
 
-const ROOM_WIDTH = 11.6;
-const ROOM_DEPTH = 8.4;
-const ROOM_GAP = 2.8;
+const ROOM_WIDTH = 8.6;
+const ROOM_DEPTH = 8.2;
+const ROOM_GAP = 1.5;
 const STAFF_PER_ROW = 4;
-const STAFF_COL_STEP = 2.35;
+const STAFF_COL_STEP = 1.95;
 const STAFF_ROW_STEP = 2.7;
-const POOL_COLUMNS = 20;
-const POOL_COL_STEP = 2.55;
-const POOL_ROW_STEP = 1.95;
+const POOL_COLUMNS = 12;
+const POOL_COL_STEP = 2.45;
+const POOL_ROW_STEP = 2.0;
 const LOBBY_BOUNDS = { x0: -9, x1: 9, z0: -10, z1: 0 };
-const MANAGER_WIDTH = 7.6;
-const MANAGER_DEPTH = 8.4;
-const FLOOR_GAP = 3.2;
-const PLATE_PAD = 2.8;
-const FLOOR_ROW_GAP = 12;
-const FLOOR_COLUMNS = 2;
-const PUBLIC_TALENT_GAP = 4;
+const MANAGER_WIDTH = 5.4;
+const MANAGER_DEPTH = 8.2;
+const FLOOR_GAP = 1.5;
+const PLATE_PAD = 1.8;
+const PUBLIC_TALENT_GAP = 3;
 
 function sortStaff(a, b) {
   const roleOrder = (a.role === 'manager' ? 0 : 1) - (b.role === 'manager' ? 0 : 1);
@@ -38,28 +37,28 @@ function sortStaff(a, b) {
     || String(a.memberId ?? '').localeCompare(String(b.memberId ?? ''));
 }
 
-function floorSignFor(floor, rooms) {
+function floorSignFor(floor, lang = 'zh-CN') {
   const matter = floor.kind === 'public'
-    ? '人才市场 / 共享会议区 / 共享账号站'
+    ? campusPick(lang, '人才市场 / 共享会议区 / 共享账号站', 'Talent Market / Shared Meeting Area / Shared Account Station')
     : floor.subtitle || floor.name;
   return {
     kicker: floor.code,
     title: floor.name,
     subtitle: matter,
-    width: Math.min(floor.width * 0.62, 26),
-    height: Math.max(1.8, Math.min(2.9, Math.min(floor.width * 0.62, 26) * 0.14)),
-    x: floor.x,
-    y: 4.35,
-    z: floor.z - floor.depth / 2 + 0.35,
+    width: Math.min(floor.width * 0.45, 12),
+    height: 1.08,
+    x: floor.x - floor.width * 0.23,
+    y: .69,
+    z: floor.z + floor.depth / 2 + .17,
   };
 }
 
-function roomSignFor(room, floor) {
+function roomSignFor(room, floor, lang = 'zh-CN') {
   return {
     kicker: floor.code,
     title: room.name,
     subtitle: room.managerRoom?.vacant
-      ? (room.managerRoom.note || '未指定')
+      ? (room.managerRoom.note || campusPick(lang, '未指定', 'Not assigned'))
       : room.managerRoom?.displayName
         ? room.managerRoom.displayName
         : room.managerRoom?.subtitle || '',
@@ -73,8 +72,9 @@ function roomSignFor(room, floor) {
   };
 }
 
-export function buildCampusLayout(directory) {
-  const floors = buildCampusFloors(directory);
+export function buildCampusLayout(directory, { lang = 'zh-CN' } = {}) {
+  const locale = normalizeCampusLang(lang);
+  const floors = buildCampusFloors(directory, { lang: locale });
   const employees = Array.isArray(directory?.employees) ? directory.employees : [];
   const talentPool = Array.isArray(directory?.talentPool) ? directory.talentPool : [];
   const departments = Array.isArray(directory?.departments) ? directory.departments : [];
@@ -92,9 +92,9 @@ export function buildCampusLayout(directory) {
   const floorById = new Map();
 
   // ---- 1F public floor geometry (lobby + talent hall) ----------------------
-  const talentWidth = 4 * ROOM_WIDTH + 3 * ROOM_GAP;
+  const talentWidth = 3 * ROOM_WIDTH + 2 * ROOM_GAP;
   const poolRows = Math.max(1, Math.ceil(talentPool.length / POOL_COLUMNS));
-  const talentDepth = Math.max(10.5, poolRows * POOL_ROW_STEP + 4.2);
+  const talentDepth = Math.max(8.4, poolRows * POOL_ROW_STEP + 3.2);
   const talentZ = PUBLIC_TALENT_GAP + talentDepth / 2;
   const publicMinX = Math.min(LOBBY_BOUNDS.x0, -talentWidth / 2) - PLATE_PAD;
   const publicMaxX = Math.max(LOBBY_BOUNDS.x1, talentWidth / 2) + PLATE_PAD;
@@ -113,13 +113,13 @@ export function buildCampusLayout(directory) {
     talentRoomId: TALENT_ZONE,
     hasLobby: true,
   };
-  publicFloor.sign = floorSignFor(publicFloor, []);
+  publicFloor.sign = floorSignFor(publicFloor, locale);
   layoutFloors.push(publicFloor);
   floorById.set(publicFloor.id, publicFloor);
 
   const talentRoom = {
     id: TALENT_ZONE,
-    name: '人才市场',
+    name: campusPick(locale, '人才市场', 'Talent Market'),
     kind: 'talent',
     roomType: 'talent',
     floorId: publicFloor.id,
@@ -135,8 +135,8 @@ export function buildCampusLayout(directory) {
   };
   talentRoom.sign = {
     kicker: publicFloor.code,
-    title: '人才市场',
-    subtitle: `${talentPool.length} 位待聘（非在岗）`,
+    title: campusPick(locale, '人才市场', 'Talent Market'),
+    subtitle: campusPick(locale, `${talentPool.length} 位待聘（非在岗）`, `${talentPool.length} open candidates (not staffed)`),
     width: Math.min(talentWidth * 0.56, 18),
     height: 1.35,
     x: talentRoom.x,
@@ -196,21 +196,14 @@ export function buildCampusLayout(directory) {
     return { floor, departmentPlans, maxDepth, contentWidth, width, depth };
   });
 
-  // Row placement: public floor on top; brand/direct floors below in rows of 2.
-  let currentZ = publicFloor.z + publicFloor.depth / 2 + FLOOR_ROW_GAP;
-  for (let start = 0; start < plans.length; start += FLOOR_COLUMNS) {
-    const row = plans.slice(start, start + FLOOR_COLUMNS);
-    const rowDepth = Math.max(...row.map(plan => plan.depth));
-    const rowWidth = row.reduce((sum, plan) => sum + plan.width, 0) + FLOOR_ROW_GAP * (row.length - 1);
-    let cursorX = -rowWidth / 2;
-    for (const plan of row) {
-      plan.floor.x = cursorX + plan.width / 2;
-      plan.floor.z = currentZ + rowDepth / 2;
-      plan.floor.width = plan.width;
-      plan.floor.depth = plan.depth;
-      cursorX += plan.width + FLOOR_ROW_GAP;
-    }
-    currentZ += rowDepth + FLOOR_ROW_GAP;
+  // All floors share one vertical axis. The public floor is the wider podium;
+  // brand/direct floors are stacked above it by the 3D scene. Keeping x/z
+  // aligned is what turns the former scatter of slabs into one office tower.
+  for (const plan of plans) {
+    plan.floor.x = publicFloor.x;
+    plan.floor.z = publicFloor.z;
+    plan.floor.width = plan.width;
+    plan.floor.depth = plan.depth;
   }
 
   // ---- Instantiate rooms + people for each brand/direct floor --------------
@@ -235,7 +228,7 @@ export function buildCampusLayout(directory) {
     const managerRoomId = `manager:${floor.id}`;
     const managerRoom = {
       id: managerRoomId,
-      name: floor.managerRoom?.title || '管理室',
+      name: floor.managerRoom?.title || campusPick(locale, '管理室', 'Manager Office'),
       kind: 'manager',
       roomType: 'manager',
       floorId: layoutFloor.id,
@@ -252,7 +245,7 @@ export function buildCampusLayout(directory) {
       depth: MANAGER_DEPTH,
       carpetIndex: 5,
     };
-    managerRoom.sign = roomSignFor(managerRoom, layoutFloor);
+    managerRoom.sign = roomSignFor(managerRoom, layoutFloor, locale);
     layoutFloor.managerRoomId = managerRoomId;
     layoutFloor.roomIds.push(managerRoomId);
     layoutRooms.push(managerRoom);
@@ -264,7 +257,7 @@ export function buildCampusLayout(directory) {
       const x = cursorX + ROOM_WIDTH / 2;
       const room = {
         id: String(department.id),
-        name: String(department.name ?? '未命名部门'),
+        name: String(department.name ?? campusPick(locale, '未命名部门', 'Unnamed Department')),
         kind: department.companyId ? 'brand' : 'direct',
         roomType: 'department',
         floorId: layoutFloor.id,
@@ -280,7 +273,7 @@ export function buildCampusLayout(directory) {
         depth,
         carpetIndex: index % 6,
       };
-      room.sign = roomSignFor(room, layoutFloor);
+      room.sign = roomSignFor(room, layoutFloor, locale);
       layoutFloor.departmentRoomIds.push(room.id);
       layoutFloor.roomIds.push(room.id);
       layoutRooms.push(room);
@@ -318,7 +311,7 @@ export function buildCampusLayout(directory) {
         });
       });
     });
-    layoutFloor.sign = floorSignFor(layoutFloor, []);
+    layoutFloor.sign = floorSignFor(layoutFloor, locale);
   }
 
   // ---- Zones ---------------------------------------------------------------
@@ -327,14 +320,14 @@ export function buildCampusLayout(directory) {
   zones.set(ALL_ZONE, {
     key: ALL_ZONE,
     kind: 'all',
-    name: '全部员工总景',
+    name: campusPick(locale, '全部员工总景', 'All Staff Overview'),
     roomIds: layoutRooms.map(room => room.id),
     memberIds: allIds,
   });
   zones.set(PUBLIC_ZONE, {
     key: PUBLIC_ZONE,
     kind: 'public',
-    name: '公共层',
+    name: campusPick(locale, '公共层', 'Public Floor'),
     floorId: publicFloor.id,
     floorCode: publicFloor.code,
     roomIds: [TALENT_ZONE],
@@ -362,7 +355,7 @@ export function buildCampusLayout(directory) {
         key,
         kind: 'department',
         name: department.name,
-        companyName: department.companyId ? floor.companyName : '集团直属',
+        companyName: department.companyId ? floor.companyName : campusPick(locale, '集团直属', 'Group Direct'),
         companyId: department.companyId ?? null,
         floorId: floor.id,
         floorCode: floor.code,
@@ -378,7 +371,7 @@ export function buildCampusLayout(directory) {
   zones.set(DIRECT_ZONE, {
     key: DIRECT_ZONE,
     kind: 'direct',
-    name: '集团直属',
+    name: campusPick(locale, '集团直属', 'Group Direct'),
     floorId: directFloor?.id || 'floor:direct',
     floorCode: directFloor?.code || '',
     roomIds: directFloor ? directFloor.roomIds : [],
@@ -387,7 +380,7 @@ export function buildCampusLayout(directory) {
   zones.set(TALENT_ZONE, {
     key: TALENT_ZONE,
     kind: 'talent',
-    name: '人才市场',
+    name: campusPick(locale, '人才市场', 'Talent Market'),
     floorId: publicFloor.id,
     floorCode: publicFloor.code,
     roomIds: [TALENT_ZONE],
@@ -396,7 +389,7 @@ export function buildCampusLayout(directory) {
   zones.set(MEETING_ZONE, {
     key: MEETING_ZONE,
     kind: 'meeting',
-    name: '共享会议区',
+    name: campusPick(locale, '共享会议区', 'Shared Meeting Area'),
     floorId: publicFloor.id,
     floorCode: publicFloor.code,
     roomIds: [],

@@ -1,0 +1,604 @@
+/* ==========================================================================
+   Muse Creative Campus — studio app-level theme (language / light-dark UI).
+   Linked after styles.css (and after office3d.css in office3d.html).
+
+   The original warm, light "glass" studio look is the html[data-theme="light"]
+   variant and stays untouched. Every rule below is scoped under
+   html[data-theme="dark"] and only restyles the 2D UI chrome (glass panels,
+   controls, buttons, inputs, sheets, pills, overlays). The WebGL canvas and
+   its own scene lighting controls (#app[data-light-mode] / data-phase) are
+   not changed; the CSS scene wash/vignette are only gently darkened so the
+   canvas stays visible.
+   ========================================================================== */
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #f3e9dc;
+  --ink-soft: #d2c2b1;
+  --ink-mute: #ab9a89;
+  --cream: #1b1815;
+  --cream-deep: #24201c;
+  --rust: #e08a66;
+  --rust-deep: #f2a882;
+  --sage: #a2b695;
+  --mustard: #e3b360;
+  --line: rgba(255, 236, 214, 0.14);
+  --shadow-glass: 0 18px 44px rgba(0, 0, 0, 0.46), 0 2px 7px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="dark"] body {
+  background: #100e0c;
+  color: var(--ink);
+}
+
+html[data-theme="dark"] #app {
+  background: radial-gradient(120% 95% at 58% 38%, #2a231d 0%, #1b1612 58%, #0f0c0a 100%);
+}
+
+html[data-theme="dark"] ::selection {
+  background: rgba(224, 138, 102, 0.35);
+  color: #fff8ec;
+}
+
+html[data-theme="dark"] button:focus-visible,
+html[data-theme="dark"] input:focus-visible,
+html[data-theme="dark"] textarea:focus-visible,
+html[data-theme="dark"] a:focus-visible {
+  outline-color: rgba(224, 138, 102, 0.85);
+}
+
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder {
+  color: #9d8c7c;
+  opacity: 1;
+}
+
+/* ---- Scene overlays (kept light-touch so the canvas remains visible) ------ */
+html[data-theme="dark"] #app .scene-wash {
+  background:
+    radial-gradient(120% 80% at 16% -4%, rgba(224, 180, 130, 0.1), transparent 56%),
+    linear-gradient(180deg, rgba(8, 7, 6, 0.26) 0%, transparent 32%, rgba(6, 5, 4, 0.4) 100%);
+}
+
+html[data-theme="dark"] #app .scene-vignette {
+  background: radial-gradient(ellipse 76% 72% at 50% 46%, transparent 42%, rgba(5, 4, 3, 0.5) 100%);
+}
+
+html[data-theme="dark"] .scene-grain {
+  opacity: 0.16;
+}
+
+/* ---- Glass panels --------------------------------------------------------- */
+html[data-theme="dark"] .glass {
+  background: linear-gradient(155deg, rgba(32, 28, 24, 0.94) 0%, rgba(22, 19, 16, 0.86) 100%);
+  border-color: rgba(255, 232, 205, 0.13);
+  box-shadow: var(--shadow-glass);
+}
+
+html[data-theme="dark"] .brand-mark i,
+html[data-theme="dark"] .loading-mark i {
+  border-color: #17130f;
+}
+
+/* ---- Top bar -------------------------------------------------------------- */
+html[data-theme="dark"] .info-line {
+  color: #e7d9ca;
+}
+
+html[data-theme="dark"] .weather-icon {
+  color: #e0a55e;
+}
+
+html[data-theme="dark"] #app[data-phase="night"] .weather-icon {
+  color: #9aa8d6;
+}
+
+html[data-theme="dark"] .tag,
+html[data-theme="dark"] .badge-sim,
+html[data-theme="dark"] .nav-tag {
+  border-color: rgba(224, 138, 102, 0.36);
+  background: rgba(224, 138, 102, 0.16);
+  color: #f6b696;
+}
+
+html[data-theme="dark"] .live-dot {
+  background: #e08a66;
+}
+
+/* ---- Floating helpers ----------------------------------------------------- */
+html[data-theme="dark"] .gesture-hint {
+  background: rgba(26, 22, 19, 0.78);
+  color: #d8c8b7;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="dark"] .view-tools button,
+html[data-theme="dark"] .view-tools .view-tool-link {
+  color: #dccbbb;
+}
+
+html[data-theme="dark"] .view-tools button:hover,
+html[data-theme="dark"] .view-tools .view-tool-link:hover {
+  background: rgba(255, 236, 214, 0.09);
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .view-tools button.active {
+  background: #f0e2cf;
+  color: #241d17;
+}
+
+html[data-theme="dark"] .view-tools .chat-entry-btn {
+  background: linear-gradient(145deg, rgba(224, 138, 102, 0.96), rgba(178, 100, 72, 0.96));
+  color: #fff8ec;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.32);
+}
+
+html[data-theme="dark"] .view-tools .chat-entry-btn:hover {
+  background: linear-gradient(145deg, #e99a78, #bd6d4f);
+  color: #fffaf1;
+}
+
+html[data-theme="dark"] .view-tools .chat-entry-btn.active {
+  background: #f0e2cf;
+  color: #241d17;
+}
+
+html[data-theme="dark"] .view-tools .chat-entry-btn:disabled,
+html[data-theme="dark"] .view-tools .chat-entry-btn.is-loading {
+  background: linear-gradient(145deg, rgba(160, 118, 96, 0.72), rgba(126, 90, 70, 0.72));
+  color: #f1e4d6;
+}
+
+/* ---- Bottom dock ---------------------------------------------------------- */
+html[data-theme="dark"] .dock-hint {
+  color: #b3a294;
+}
+
+html[data-theme="dark"] .state-pill {
+  color: #d9c9b8;
+}
+
+html[data-theme="dark"] .state-pill i {
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="dark"] .state-pill:hover {
+  background: rgba(255, 236, 214, 0.09);
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .state-pill.active {
+  background: #f0e2cf;
+  color: #241d17;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="dark"] .state-pill.active i {
+  box-shadow: 0 0 0 3px rgba(36, 29, 23, 0.16);
+}
+
+html[data-theme="dark"] .seg {
+  background: rgba(255, 236, 214, 0.07);
+  border-color: rgba(255, 236, 214, 0.1);
+}
+
+html[data-theme="dark"] .seg button {
+  color: #cbb9a7;
+}
+
+html[data-theme="dark"] .seg button:hover {
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .seg button.active {
+  background: #f2e6d6;
+  color: #241d17;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="dark"] .role-text {
+  color: #b3a294;
+}
+
+html[data-theme="dark"] .link-btn {
+  color: #d9c9b8;
+}
+
+html[data-theme="dark"] .link-btn em {
+  color: #f6b696;
+  background: rgba(224, 138, 102, 0.16);
+}
+
+html[data-theme="dark"] .link-btn:hover,
+html[data-theme="dark"] .ghost-btn:hover {
+  background: rgba(255, 236, 214, 0.09);
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .ghost-btn {
+  color: #cbb9a7;
+}
+
+/* ---- Bubble, hover tag, toast --------------------------------------------- */
+html[data-theme="dark"] .greeting-bubble {
+  border-color: rgba(255, 232, 205, 0.16);
+  background: #2a241f;
+  color: #f4e9dc;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+html[data-theme="dark"] .greeting-bubble::after {
+  background: #2a241f;
+  border-right-color: rgba(255, 232, 205, 0.16);
+  border-bottom-color: rgba(255, 232, 205, 0.16);
+}
+
+html[data-theme="dark"] .sheet-scrim {
+  background: rgba(0, 0, 0, 0.52);
+}
+
+/* ---- Side sheet ----------------------------------------------------------- */
+html[data-theme="dark"] .sheet {
+  border-color: rgba(255, 232, 205, 0.14);
+  background: linear-gradient(168deg, #221e1a 0%, #181512 100%);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6), 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="dark"] .sheet-close {
+  background: rgba(255, 236, 214, 0.08);
+  color: #d9c9b8;
+}
+
+html[data-theme="dark"] .sheet-close:hover {
+  background: rgba(255, 236, 214, 0.16);
+}
+
+html[data-theme="dark"] .sheet .lead {
+  color: #d3c3b3;
+}
+
+html[data-theme="dark"] .sheet .fine {
+  color: #b3a294;
+}
+
+html[data-theme="dark"] .placeholder-card {
+  border-color: rgba(214, 190, 164, 0.28);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+html[data-theme="dark"] .placeholder-card p {
+  color: #d3c3b3;
+}
+
+html[data-theme="dark"] .feature-list li {
+  border-bottom-color: rgba(255, 236, 214, 0.12);
+  color: #cdbcab;
+}
+
+html[data-theme="dark"] .btn-primary {
+  background: #f0e2cf;
+  color: #241d17;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="dark"] .btn-primary:hover {
+  background: #fff6e8;
+}
+
+html[data-theme="dark"] .btn-soft {
+  background: rgba(255, 236, 214, 0.09);
+  color: #eadccd;
+}
+
+html[data-theme="dark"] .btn-soft:hover {
+  background: rgba(255, 236, 214, 0.16);
+}
+
+html[data-theme="dark"] .sheet-nav button {
+  border-color: rgba(255, 236, 214, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .sheet-nav button:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 236, 214, 0.2);
+}
+
+html[data-theme="dark"] .sheet-nav .nav-ico {
+  background: rgba(224, 138, 102, 0.18);
+  color: var(--rust-deep);
+}
+
+html[data-theme="dark"] .sheet-nav .nav-copy small {
+  color: #b3a294;
+}
+
+html[data-theme="dark"] .sheet-nav .nav-arrow {
+  color: #b3a294;
+}
+
+html[data-theme="dark"] .debug-group {
+  border-color: rgba(255, 236, 214, 0.12);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+html[data-theme="dark"] .debug-group h3 span {
+  color: #b3a294;
+}
+
+html[data-theme="dark"] .range-out {
+  background: rgba(255, 236, 214, 0.09);
+  color: #eadccd;
+}
+
+html[data-theme="dark"] .debug-note {
+  color: #b3a294;
+}
+
+html[data-theme="dark"] .debug-seg button {
+  background: rgba(255, 236, 214, 0.08);
+  color: #d9c9b8;
+}
+
+html[data-theme="dark"] .debug-seg button.active {
+  background: #f0e2cf;
+  color: #241d17;
+}
+
+/* ---- Loading, fallback, noscript ------------------------------------------ */
+html[data-theme="dark"] .loading,
+html[data-theme="dark"] .fallback {
+  background: radial-gradient(120% 90% at 50% 35%, #201b17 0%, #14110f 55%, #0b0a09 100%);
+}
+
+html[data-theme="dark"] .loading-sub {
+  color: #b3a294;
+}
+
+html[data-theme="dark"] .loading-bar {
+  background: rgba(255, 236, 214, 0.12);
+}
+
+html[data-theme="dark"] .fallback-card p {
+  color: #d3c3b3;
+}
+
+html[data-theme="dark"] .fallback-card .fallback-small {
+  color: #b3a294;
+}
+
+html[data-theme="dark"] .noscript {
+  background: #14110f;
+  color: #f3e9dc;
+}
+
+/* ---- Mobile helpers ------------------------------------------------------- */
+html[data-theme="dark"] .mobile-more {
+  color: #e7d9ca;
+}
+
+html[data-theme="dark"] .mobile-state {
+  color: #cdbcab;
+}
+
+html[data-theme="dark"] .timer-chip {
+  background: rgba(255, 236, 214, 0.08);
+  color: #b3a294;
+}
+
+html[data-theme="dark"] .timer-chip b {
+  color: #f0e2cf;
+}
+
+/* ---- Content hall & account station panels -------------------------------- */
+html[data-theme="dark"] .badge-live {
+  border-color: rgba(162, 182, 149, 0.45);
+  background: rgba(162, 182, 149, 0.16);
+  color: #c7dab9;
+}
+
+html[data-theme="dark"] .hall-token-field input,
+html[data-theme="dark"] .hall-form input,
+html[data-theme="dark"] .hall-form textarea,
+html[data-theme="dark"] .hall-comment-form input {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .hall-token-field input:focus,
+html[data-theme="dark"] .hall-form input:focus,
+html[data-theme="dark"] .hall-form textarea:focus,
+html[data-theme="dark"] .hall-comment-form input:focus {
+  border-color: rgba(224, 138, 102, 0.65);
+  box-shadow: 0 0 0 3px rgba(224, 138, 102, 0.16);
+}
+
+html[data-theme="dark"] .hall-form {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+html[data-theme="dark"] .hall-post {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+}
+
+html[data-theme="dark"] .hall-like {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .hall-like:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+html[data-theme="dark"] .hall-status.is-error {
+  color: #ff9b86;
+}
+
+html[data-theme="dark"] .station-service {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+html[data-theme="dark"] .station-row {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+html[data-theme="dark"] .station-state {
+  background: rgba(162, 182, 149, 0.18);
+  color: #c7dab9;
+}
+
+html[data-theme="dark"] .station-state.station-in_use,
+html[data-theme="dark"] .station-state.station-queued {
+  background: rgba(227, 179, 96, 0.2);
+  color: #f0cf8f;
+}
+
+html[data-theme="dark"] .station-state.station-blocked,
+html[data-theme="dark"] .station-state.station-offline,
+html[data-theme="dark"] .station-state.station-disabled {
+  background: rgba(224, 138, 102, 0.2);
+  color: #f4ad94;
+}
+
+/* ---- One-to-one Muse chat handoff ----------------------------------------- */
+html[data-theme="dark"] .chat-status-card {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+html[data-theme="dark"] .chat-status-card p,
+html[data-theme="dark"] .chat-action-card p {
+  color: #d3c3b3;
+}
+
+html[data-theme="dark"] .chat-status-card .fine {
+  color: #b3a294;
+}
+
+html[data-theme="dark"] .chat-status-card.is-offline {
+  border-color: rgba(224, 138, 102, 0.42);
+  background: rgba(224, 138, 102, 0.12);
+}
+
+html[data-theme="dark"] .chat-status-card.is-error {
+  border-color: rgba(226, 112, 92, 0.5);
+  background: rgba(226, 112, 92, 0.14);
+}
+
+html[data-theme="dark"] .chat-status-card.is-unlinked {
+  border-color: rgba(227, 179, 96, 0.45);
+  background: rgba(227, 179, 96, 0.14);
+}
+
+html[data-theme="dark"] .chat-status-card.is-success {
+  border-color: rgba(124, 183, 160, 0.5);
+  background: rgba(124, 183, 160, 0.16);
+}
+
+html[data-theme="dark"] .chat-meta {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+html[data-theme="dark"] .chat-meta code {
+  background: rgba(255, 236, 214, 0.09);
+  color: #f0dcc5;
+}
+
+html[data-theme="dark"] .chat-meta-note {
+  color: #b3a294;
+}
+
+html[data-theme="dark"] .chat-steps {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+html[data-theme="dark"] .chat-steps ol {
+  color: #d3c3b3;
+}
+
+html[data-theme="dark"] .chat-safety {
+  background: rgba(162, 182, 149, 0.14);
+  color: #c7dab9;
+}
+
+html[data-theme="dark"] .chat-action-card {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+html[data-theme="dark"] kbd {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+}
+
+/* ---- Per-member office doorplate & failure overlay (office3d.html) -------- */
+html[data-theme="dark"] .office-doorplate {
+  border-left-color: var(--rust);
+}
+
+html[data-theme="dark"] .office-return-btn {
+  color: #f0e2cf;
+}
+
+html[data-theme="dark"] .office-failure {
+  background: radial-gradient(120% 95% at 50% 34%, #201b17 0%, #14110f 62%, #0b0a09 100%);
+}
+
+html[data-theme="dark"] .office-failure-card p {
+  color: #d3c3b3;
+}
+
+/* ---- Shared ui-shell language / theme toggles ----------------------------- */
+html[data-theme="dark"] .campus-ui-pref-btn {
+  border-color: rgba(255, 232, 205, 0.22);
+  background: rgba(255, 255, 255, 0.07);
+  color: #eadccd;
+}
+
+html[data-theme="dark"] .campus-ui-pref-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.studio-ui-prefs {
+  display: inline-flex;
+  align-items: center;
+}
+
+@media (max-width: 720px) {
+  .studio-ui-prefs {
+    position: fixed;
+    right: 10px;
+    top: calc(114px + env(safe-area-inset-top));
+    z-index: 32;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    background: rgba(255, 250, 243, 0.82);
+    box-shadow: 0 6px 18px rgba(72, 45, 22, 0.16);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+  html[data-theme="dark"] .studio-ui-prefs {
+    border-color: rgba(255, 232, 205, 0.16);
+    background: rgba(24, 20, 17, 0.82);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  }
+  .studio-ui-prefs .campus-ui-pref-btn {
+    padding: 3px 6px;
+    border-radius: 8px;
+    font-size: 10px;
+  }
+}

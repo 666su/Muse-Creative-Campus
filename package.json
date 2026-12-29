@@ -1,6 +1,6 @@
 {
   "name": "muse-creative-campus",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "main": "desktop/main.mjs",
@@ -13,7 +13,8 @@
     "start": "node src/server.js",
     "campus:start": "node scripts/start-campus.mjs",
     "desktop": "electron .",
-    "build:desktop": "electron-builder --win --x64",
+    "build:desktop": "electron-builder --win --x64 --publish never",
+    "verify:desktop-update": "node scripts/verify-desktop-update-artifacts.mjs",
     "test:desktop": "node --test desktop/tests/*.test.mjs",
     "test": "node --test tests/unit.test.js tests/api.test.js tests/security-regression.test.js tests/profile-isolation.test.js tests/office-scheduler.test.js tests/office-organization.test.js tests/office-directory.test.js tests/office-cross-org-meeting.test.js tests/start-campus-env.test.js tests/seed-campus-demo.test.js",
     "test:campus": "node --test campus/backend/test/campus.test.js campus/backend/test/office-org.test.js campus/backend/test/office-meetings.test.js campus/backend/test/office-member-actions.test.js",
@@ -48,6 +49,13 @@
       "package.json"
     ],
     "asar": true,
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/666su/Muse-Creative-Campus/releases/latest/download",
+        "channel": "campus-win"
+      }
+    ],
     "win": {
       "icon": "build/icon.ico",
       "target": [
@@ -72,7 +80,16 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
       "artifactName": "Muse-Creative-Campus-${version}-setup.exe"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "7.8.6"
     }
   }
 }

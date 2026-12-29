@@ -4,7 +4,7 @@
  */
 import * as THREE from '/vendor/office-three.js';
 import { createRoom } from './room.js';
-import { createMuse } from './muse.js';
+import { createMuse } from './muse.js?v=20261228-seat-rig';
 import { createControls } from './controls.js';
 import { clamp } from './three-extra.js';
 import {
@@ -20,9 +20,21 @@ import {
   officeReturnHrefFromLocation,
   resolveOfficeAppearance,
 } from './office-identity.js';
+import { resolveOfficeLayout } from './office-layouts.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+/* Shared UI preferences (ui-shell.js) are optional so pure-Node tests that
+   import this module without a window/CampusUi keep the Chinese defaults. */
+const isEnglishUi = () => {
+  try {
+    return Boolean(typeof window !== 'undefined' && window.CampusUi && window.CampusUi.isEnglish);
+  } catch {
+    return false;
+  }
+};
+const T = (zh, en) => (isEnglishUi() ? en : zh);
 
 /* --------------------------------------------------------------------------
    Static copy & small tables (everything is local / simulated)
@@ -32,50 +44,50 @@ const STUDIOS = {
   10: {
     id: 10,
     name: 'Muse 10',
-    label: 'Muse 10 · 灵感企划',
-    museName: '小拾',
-    shortRole: '小拾 · 灵感采集',
-    role: '灵感采集员',
+    label: T('Muse 10 · 灵感企划', 'Muse 10 · Inspiration Studio'),
+    museName: T('小拾', 'Xiaoshi'),
+    shortRole: T('小拾 · 灵感采集', 'Xiaoshi · Inspiration Scout'),
+    role: T('灵感采集员', 'Inspiration Scout'),
     greetings: [
-      '嗨，我是小拾 ✦ 今天也一起把灵感慢慢收进抽屉里吧。',
-      '你好呀，我是 Muse 10 的小拾。要不要看看我新布置的角落？',
-      '被你发现啦。我是小拾，这里是我的样板工作室。',
-      '小拾在呢～ 窗外光线正好，适合发一会儿呆。',
+      T('嗨，我是小拾 ✦ 今天也一起把灵感慢慢收进抽屉里吧。', "Hi, I'm Xiaoshi ✦ Let's tuck today's inspiration into the drawer, one idea at a time."),
+      T('你好呀，我是 Muse 10 的小拾。要不要看看我新布置的角落？', "Hello! I'm Xiaoshi from Muse 10. Want to see the corner I just rearranged?"),
+      T('被你发现啦。我是小拾，这里是我的样板工作室。', "You found me! I'm Xiaoshi, and this is my showroom studio."),
+      T('小拾在呢～ 窗外光线正好，适合发一会儿呆。', 'Xiaoshi here~ The light outside is perfect for a little daydreaming.'),
     ],
   },
   13: {
     id: 13,
     name: 'Muse 13',
-    label: 'Muse 13 · 内容创作',
-    museName: '小满',
-    shortRole: '小满 · 内容创作',
-    role: '内容创作员',
+    label: T('Muse 13 · 内容创作', 'Muse 13 · Content Creation'),
+    museName: T('小满', 'Xiaoman'),
+    shortRole: T('小满 · 内容创作', 'Xiaoman · Content Creator'),
+    role: T('内容创作员', 'Content Creator'),
     greetings: [
-      '嗨，我是小满 ✦ 今天想写点温柔又有点意思的东西。',
-      '你好呀，我是 Muse 13 的小满。唱片机刚刚换了一张新唱片。',
-      '小满报到～ 这间样板工作室，是我认真生活的小小基地。',
-      '来啦？先坐，我给你留了靠窗的位置。',
+      T('嗨，我是小满 ✦ 今天想写点温柔又有点意思的东西。', "Hi, I'm Xiaoman ✦ I feel like writing something gentle and a little clever today."),
+      T('你好呀，我是 Muse 13 的小满。唱片机刚刚换了一张新唱片。', "Hello! I'm Xiaoman from Muse 13. The record player just got a new record."),
+      T('小满报到～ 这间样板工作室，是我认真生活的小小基地。', 'Xiaoman reporting~ This showroom studio is my little base for living deliberately.'),
+      T('来啦？先坐，我给你留了靠窗的位置。', "You're here? Have a seat — I saved you the spot by the window."),
     ],
   },
 };
 
 const STATE_LABEL = {
-  work: '工作中',
-  think: '思考中',
-  wait: '等待中',
-  idle: '空闲',
-  sleep: '夜间休息',
-  celebrate: '任务完成',
-  listen: '听音乐',
+  work: T('工作中', 'Working'),
+  think: T('思考中', 'Thinking'),
+  wait: T('等待中', 'Waiting'),
+  idle: T('空闲', 'Idle'),
+  sleep: T('夜间休息', 'Night Rest'),
+  celebrate: T('任务完成', 'Task Complete'),
+  listen: T('听音乐', 'Listening to Music'),
 };
 
 const STATE_ORDER = ['work', 'think', 'wait', 'idle', 'sleep', 'celebrate'];
 
 const WEATHER = {
-  sunny: { label: '晴', temp: 21 },
-  cloudy: { label: '多云', temp: 18 },
-  rain: { label: '小雨', temp: 15 },
-  snow: { label: '小雪', temp: -2 },
+  sunny: { label: T('晴', 'Sunny'), temp: 21 },
+  cloudy: { label: T('多云', 'Cloudy'), temp: 18 },
+  rain: { label: T('小雨', 'Light Rain'), temp: 15 },
+  snow: { label: T('小雪', 'Light Snow'), temp: -2 },
 };
 
 const WEATHER_ICONS = {
@@ -88,23 +100,116 @@ const WEATHER_ICONS = {
 };
 
 const HOVER_LABELS = {
-  character: '和小 Muse 打个招呼',
-  lamp: '落地灯 · 开关暖光',
-  curtain: '窗帘 · 拉开 / 合上',
-  desk: '书桌 · 去工作',
-  sofa: '沙发 · 坐下看书',
-  bed: '床 · 夜间休息',
-  turntable: '唱片机 · 听音乐',
+  character: T('和小 Muse 打个招呼', 'Say hi to the little Muse'),
+  lamp: T('落地灯 · 开关暖光', 'Floor lamp · toggle warm light'),
+  curtain: T('窗帘 · 拉开 / 合上', 'Curtain · open / close'),
+  desk: T('书桌 · 去工作', 'Desk · get to work'),
+  sofa: T('沙发 · 坐下看书', 'Sofa · sit and read'),
+  bed: T('床 · 夜间休息', 'Bed · night rest'),
+  turntable: T('唱片机 · 听音乐', 'Record player · listen to music'),
 };
 
 const ACTION_BUBBLES = {
-  desk: '好，开工！今天也要认真写点喜欢的东西 ✦',
-  sofa: '窝进沙发里，翻两页书～',
-  bed: '晚安，好梦。',
-  turntable: '这张唱片，很适合现在的光线。',
+  desk: T('好，开工！今天也要认真写点喜欢的东西 ✦', "Alright, let's work! Time to write something I love ✦"),
+  sofa: T('窝进沙发里，翻两页书～', 'Snuggling into the sofa for a couple of pages~'),
+  bed: T('晚安，好梦。', 'Good night, sweet dreams.'),
+  turntable: T('这张唱片，很适合现在的光线。', 'This record suits the light right now.'),
 };
 
-const LIGHT_LABEL = { auto: '自动', day: '白天', night: '夜晚', manual: '手动时刻' };
+const LIGHT_LABEL = {
+  auto: T('自动', 'Auto'),
+  day: T('白天', 'Day'),
+  night: T('夜晚', 'Night'),
+  manual: T('手动时刻', 'Manual hour'),
+};
+
+/* English copy for the static markup in index.html / office3d.html. Applied
+   through window.CampusUi.applyStaticI18n at boot; Chinese stays in the HTML. */
+function staticI18nDict(isOfficeEntry) {
+  return {
+    title: isOfficeEntry
+      ? 'Member Office | Muse Creative Campus'
+      : 'Muse Studio · Showroom | Muse Creative Campus',
+    canvasLabel: isOfficeEntry ? 'Member private 3D office scene' : 'Muse showroom studio 3D scene',
+    brandSubtitle: isOfficeEntry ? 'Member Office' : 'Showroom Studio',
+    brandStudioInitial: isOfficeEntry ? 'Reading member…' : 'Muse 10',
+    returnTitle: 'Back to campus (restore source zone and member)',
+    returnAria: 'Back to campus',
+    returnText: 'Back to campus',
+    infoCardTitle: 'View scene debug',
+    datePlaceholder: '-- --',
+    weatherDefault: 'Sunny · 21°C',
+    weatherTag: 'Simulated Weather',
+    stateCardAria: 'Current simulated state',
+    currentStateEyebrow: 'Current State',
+    currentStateInitial: 'Idle',
+    focusEyebrow: 'Focus Time',
+    simBadge: 'Simulated State',
+    mobileMoreAria: 'Open more settings and entries',
+    doorplateAria: 'Office doorplate',
+    doorplateKicker: 'Office Doorplate',
+    gestureHint: 'Drag to rotate · Scroll to zoom · Shift-drag to pan',
+    viewToolsAria: 'View controls',
+    jobTitle: "Back to this member's task panel (uses existing campus permissions)",
+    jobAria: 'Go to task panel',
+    jobText: 'Tasks',
+    chatLoadingTitle: isOfficeEntry
+      ? 'Checking the member office, please wait…'
+      : 'Loading the 3D studio, please wait…',
+    chatEntryLabel: isOfficeEntry ? 'Chat with Member' : 'Chat with Muse 10',
+    chatShort: 'Chat',
+    resetView: 'Reset View',
+    panorama: 'Panorama',
+    stateDockAria: 'Simulated state switcher',
+    dockHint: isOfficeEntry
+      ? 'Switch what the member is doing right now'
+      : 'Switch what the Muse is doing right now',
+    timerChip: 'Focus',
+    statePillsAria: 'Simulated state',
+    stateWork: 'Working',
+    stateThink: 'Thinking',
+    stateWait: 'Waiting',
+    stateIdle: 'Idle',
+    stateSleep: 'Night Rest',
+    stateCelebrate: 'Task Complete',
+    sceneDockAria: 'Scene simulation',
+    memberEyebrow: isOfficeEntry ? 'Member' : 'Studio',
+    studioSegAria: isOfficeEntry ? 'Fixed member office identifier' : 'Switch studio',
+    roleTextInitial: isOfficeEntry ? 'Checking officeKey' : 'Xiaoshi · Inspiration Scout',
+    weatherEyebrow: 'Simulated Weather',
+    weatherSegAria: 'Simulated weather',
+    weatherSunny: 'Sunny',
+    weatherCloudy: 'Cloudy',
+    weatherRain: 'Rain',
+    weatherSnow: 'Snow',
+    lightEyebrow: 'Lighting',
+    lightSegAria: 'Lighting and time',
+    lightAuto: 'Auto',
+    lightDay: 'Day',
+    lightNight: 'Night',
+    panelHall: 'Content Hall',
+    panelLive: 'Live',
+    panelAccount: 'Account Station',
+    panelDebug: 'Scene Debug',
+    sheetCloseAria: 'Close panel',
+    loadingSub: isOfficeEntry ? 'Checking the member office…' : 'Setting up the showroom studio…',
+    fallbackTitle: '3D Scene Cannot Start Right Now',
+    fallbackText:
+      'This browser has no available WebGL rendering environment. Enable hardware acceleration or try a newer version of Chrome / Edge / Safari and retry.',
+    fallbackSmall: isOfficeEntry
+      ? 'Muse Creative Campus · Member Office'
+      : 'Muse Creative Campus · Showroom Studio',
+    officeFailureKicker: 'Member Office',
+    officeFailureTitle: 'Could Not Open the Member Office',
+    officeFailureRetry: 'Reload',
+    officeFailureReturn: 'Back to Campus',
+    officeFailureOrg: 'Back to Group Organization',
+    officeFailureSmall: 'Will not fall back to the Muse 10/13 sample studio',
+    noscript: isOfficeEntry
+      ? 'The member office needs JavaScript and WebGL to display the 3D scene.'
+      : 'Muse Studio needs JavaScript and WebGL to display the 3D showroom.',
+  };
+}
 
 /* --------------------------------------------------------------------------
    App state
@@ -156,6 +261,7 @@ let officeEntry = false;
 let activeOffice = null;
 let activeOfficeIdentity = null;
 let activeOfficeAppearance = null;
+let activeOfficeLayout = null;
 const officeCloudChat = { loading: false, result: null };
 
 const dom = {};
@@ -223,6 +329,10 @@ function formatDateTime(iso) {
   if (Number.isNaN(date.getTime())) return '';
   const now = new Date();
   const sameYear = date.getFullYear() === now.getFullYear();
+  if (isEnglishUi()) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `${sameYear ? '' : date.getFullYear() + ' '}${months[date.getMonth()]} ${date.getDate()} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  }
   return `${sameYear ? '' : date.getFullYear() + '年'}${date.getMonth() + 1}月${date.getDate()}日 ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
@@ -231,7 +341,11 @@ async function fetchJson(url, options = {}) {
   let data = null;
   try { data = await response.json(); } catch {}
   if (!response.ok) {
-    const error = new Error(data?.message || data?.error || `请求失败（HTTP ${response.status}）`);
+    const error = new Error(
+      data?.message
+        || data?.error
+        || T(`请求失败（HTTP ${response.status}）`, `Request failed (HTTP ${response.status})`),
+    );
     error.status = response.status;
     error.code = data?.error;
     throw error;
@@ -318,26 +432,40 @@ function updateOfficeDoorplate() {
   const plate = activeOfficeIdentity.doorplate;
   dom.officeDoorplate.hidden = false;
   if (dom.doorplateName) dom.doorplateName.textContent = plate.name;
-  if (dom.doorplateMeta) dom.doorplateMeta.textContent = `${plate.title} · ${plate.affiliation}`;
+  const themeLabel = activeOfficeIdentity.appearance && activeOfficeIdentity.appearance.label;
+  const layoutLabel = activeOfficeLayout && activeOfficeLayout.label;
+  if (dom.doorplateMeta) {
+    dom.doorplateMeta.textContent = `${plate.title} · ${plate.affiliation}${themeLabel ? ` · ${themeLabel}` : ''}${layoutLabel ? ` · ${layoutLabel}` : ''}`;
+  }
   if (dom.doorplateKey) dom.doorplateKey.textContent = plate.officeKey;
 }
 
 function updateChatEntryUI() {
   const s = currentIdentity();
-  const label = `与 ${s.name} 对话`;
+  const labelZh = `与 ${s.name} 对话`;
+  const labelEn = `Chat with ${s.name}`;
+  const label = T(labelZh, labelEn);
   if (dom.chatEntryLabel) dom.chatEntryLabel.textContent = label;
-  if (dom.chatEntryShortLabel) dom.chatEntryShortLabel.textContent = '对话';
+  if (dom.chatEntryShortLabel) dom.chatEntryShortLabel.textContent = T('对话', 'Chat');
   if (dom.chatEntryBtn) {
     const canChat = !!activeOfficeIdentity || ui.ready;
     dom.chatEntryBtn.disabled = !canChat;
     dom.chatEntryBtn.setAttribute('aria-disabled', canChat ? 'false' : 'true');
     dom.chatEntryBtn.classList.toggle('is-loading', !canChat);
     dom.chatEntryBtn.title = canChat
-      ? `${label}（云端 Muse 对话页 / 成员面板；快捷键 C）`
+      ? T(
+          `${labelZh}（云端 Muse 对话页 / 成员面板；快捷键 C）`,
+          `${labelEn} (cloud Muse chat page / member panel; shortcut C)`,
+        )
       : officeEntry
-        ? '正在核对成员办公室，请稍候…'
-        : '正在加载 3D 工作室，请稍候…';
-    dom.chatEntryBtn.setAttribute('aria-label', canChat ? `${label}（云端 Muse 对话页）` : dom.chatEntryBtn.title);
+        ? T('正在核对成员办公室，请稍候…', 'Checking the member office, please wait…')
+        : T('正在加载 3D 工作室，请稍候…', 'Loading the 3D studio, please wait…');
+    dom.chatEntryBtn.setAttribute(
+      'aria-label',
+      canChat
+        ? T(`${labelZh}（云端 Muse 对话页）`, `${labelEn} (cloud Muse chat page)`)
+        : dom.chatEntryBtn.title,
+    );
     dom.chatEntryBtn.classList.toggle('active', ui.sheet === 'chat');
   }
 }
@@ -349,8 +477,8 @@ function updateOfficeReturnLinks(office = activeOffice) {
     dom.officeReturnBtn.href = resolved.href;
     dom.officeReturnBtn.dataset.returnSource = resolved.source;
     dom.officeReturnBtn.title = resolved.source === 'return'
-      ? '返回园区（恢复来源分区与成员）'
-      : '返回园区（有效园区入口）';
+      ? T('返回园区（恢复来源分区与成员）', 'Back to campus (restore source zone and member)')
+      : T('返回园区（有效园区入口）', 'Back to campus (valid campus entry)');
   }
   if (dom.officeFailureReturn) dom.officeFailureReturn.href = resolved.href;
   if (dom.officeJobLink) {
@@ -368,7 +496,7 @@ function electronDesktop() {
 
 function updateStateUI(state) {
   const key = state || ui.state;
-  const label = STATE_LABEL[key] || '空闲';
+  const label = STATE_LABEL[key] || T('空闲', 'Idle');
   if (dom.currentStateLabel) dom.currentStateLabel.textContent = label;
   if (dom.mobileStateLabel) dom.mobileStateLabel.textContent = label;
   const activeKey = key === 'listen' ? 'idle' : key;
@@ -386,8 +514,14 @@ function updateWorkTimerUI() {
 
 function updateClock(force = false) {
   const now = new Date();
-  const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  if (dom.dateText) dom.dateText.textContent = `${now.getMonth() + 1}月${now.getDate()}日 ${weekdays[now.getDay()]}`;
+  if (isEnglishUi()) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    if (dom.dateText) dom.dateText.textContent = `${months[now.getMonth()]} ${now.getDate()} ${weekdays[now.getDay()]}`;
+  } else {
+    const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    if (dom.dateText) dom.dateText.textContent = `${now.getMonth() + 1}月${now.getDate()}日 ${weekdays[now.getDay()]}`;
+  }
   if (dom.clockText) dom.clockText.textContent = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
   if (ui.lightMode === 'auto' && ui.ready) {
     const night = isNightHour(now.getHours());
@@ -427,8 +561,13 @@ function setLightMode(mode, opts = {}) {
   const night = mode === 'manual' ? isNightHour(ui.manualHour) : mode === 'auto' ? isNightHour(new Date().getHours()) : mode === 'night';
   applyPhase(night);
   if (!silent && toast) {
-    const label = mode === 'manual' ? `手动时刻 ${formatHour(ui.manualHour)} · ${night ? '夜晚' : '白天'}` : LIGHT_LABEL[mode];
-    showToast(`模拟光照：${label}`);
+    const label = mode === 'manual'
+      ? T(
+          `手动时刻 ${formatHour(ui.manualHour)} · ${night ? '夜晚' : '白天'}`,
+          `Manual ${formatHour(ui.manualHour)} · ${night ? 'night' : 'day'}`,
+        )
+      : LIGHT_LABEL[mode];
+    showToast(T(`模拟光照：${label}`, `Simulated light: ${label}`));
   }
   if (ui.sheet === 'debug') syncDebugSheet();
 }
@@ -448,7 +587,12 @@ function setWeather(weather, opts = {}) {
   ui.weather = weather;
   if (room) room.setWeather(weather);
   updateWeatherUI();
-  if (!silent && toast) showToast(`模拟天气：${WEATHER[weather].label} · ${WEATHER[weather].temp}°C`);
+  if (!silent && toast) {
+    showToast(T(
+      `模拟天气：${WEATHER[weather].label} · ${WEATHER[weather].temp}°C`,
+      `Simulated weather: ${WEATHER[weather].label} · ${WEATHER[weather].temp}°C`,
+    ));
+  }
   if (ui.sheet === 'debug') syncDebugSheet();
 }
 
@@ -461,7 +605,10 @@ function setStudio(id) {
   updateStudioUI();
   if (room) room.setStudio(s.name);
   if (muse) muse.setAccent(sid);
-  showToast(`已切换工作室：${s.name} · ${s.museName}（${s.role}）`);
+  showToast(T(
+    `已切换工作室：${s.name} · ${s.museName}（${s.role}）`,
+    `Switched studio: ${s.name} · ${s.museName} (${s.role})`,
+  ));
   if (ui.ready && muse) {
     const ms = muse.getState();
     if (ms.target !== 'sleep' && ms.phase !== 'bedClimb' && ms.phase !== 'bedExit') {
@@ -548,12 +695,12 @@ function triggerGreeting() {
   const ms = muse.getState();
   const sleeping = ms.target === 'sleep' && (ms.phase === 'idle' || ms.phase === 'bedClimb' || ms.phase === 'bedExit');
   if (sleeping) {
-    showBubble('Zzz… 让我再睡五分钟，好吗？', 2800);
+    showBubble(T('Zzz… 让我再睡五分钟，好吗？', 'Zzz… let me sleep five more minutes, okay?'), 2800);
     return;
   }
   const ok = muse.triggerGreet();
   if (!ok) {
-    showBubble('Zzz… 让我再睡五分钟，好吗？', 2800);
+    showBubble(T('Zzz… 让我再睡五分钟，好吗？', 'Zzz… let me sleep five more minutes, okay?'), 2800);
     return;
   }
   ui.greetingIndex = (ui.greetingIndex + 1) % s.greetings.length;
@@ -568,30 +715,48 @@ function interact(kind) {
   }
   if (kind === 'lamp') {
     const on = room.toggleLamp();
-    showToast(on ? '落地灯 · 暖光已打开' : '落地灯 · 暖光已关闭');
+    showToast(T(
+      on ? '落地灯 · 暖光已打开' : '落地灯 · 暖光已关闭',
+      on ? 'Floor lamp · warm light on' : 'Floor lamp · warm light off',
+    ));
     if (ui.sheet === 'debug') syncDebugSheet();
     return;
   }
   if (kind === 'curtain') {
     const open = room.toggleCurtain();
-    showToast(open ? '窗帘 · 正在拉开' : '窗帘 · 正在合上');
+    showToast(T(
+      open ? '窗帘 · 正在拉开' : '窗帘 · 正在合上',
+      open ? 'Curtain · opening' : 'Curtain · closing',
+    ));
     if (ui.sheet === 'debug') syncDebugSheet();
     return;
   }
   if (kind === 'desk') {
-    setUiState('work', { toast: '模拟状态：工作中 · Muse 走到书桌前', bubble: ACTION_BUBBLES.desk });
+    setUiState('work', {
+      toast: T('模拟状态：工作中 · Muse 走到书桌前', 'Simulated state: Working · Muse walks to the desk'),
+      bubble: ACTION_BUBBLES.desk,
+    });
     return;
   }
   if (kind === 'sofa') {
-    setUiState('idle', { toast: '模拟状态：空闲 · Muse 去沙发看书', bubble: ACTION_BUBBLES.sofa });
+    setUiState('idle', {
+      toast: T('模拟状态：空闲 · Muse 去沙发看书', 'Simulated state: Idle · Muse reads on the sofa'),
+      bubble: ACTION_BUBBLES.sofa,
+    });
     return;
   }
   if (kind === 'bed') {
-    setUiState('sleep', { toast: '模拟状态：夜间休息 · Muse 钻进被窝', bubble: ACTION_BUBBLES.bed });
+    setUiState('sleep', {
+      toast: T('模拟状态：夜间休息 · Muse 钻进被窝', 'Simulated state: Night Rest · Muse tucks into bed'),
+      bubble: ACTION_BUBBLES.bed,
+    });
     return;
   }
   if (kind === 'turntable') {
-    setUiState('listen', { toast: '模拟状态：听音乐 · 唱片机开始旋转', bubble: ACTION_BUBBLES.turntable });
+    setUiState('listen', {
+      toast: T('模拟状态：听音乐 · 唱片机开始旋转', 'Simulated state: Listening to Music · record player starts spinning'),
+      bubble: ACTION_BUBBLES.turntable,
+    });
   }
 }
 
@@ -738,35 +903,35 @@ function handleCanvasClick(x, y) {
 
 function renderHallSheet() {
   return `
-    <div class="sheet-eyebrow"><span>内容大厅</span><span class="badge-live" id="hallBadge">读取中</span></div>
-    <h2 id="sheetTitle">内容大厅</h2>
-    <div id="hallContent" class="hall-content"><p class="lead">正在读取内容大厅…</p></div>
+    <div class="sheet-eyebrow"><span>${T('内容大厅', 'Content Hall')}</span><span class="badge-live" id="hallBadge">${T('读取中', 'Loading')}</span></div>
+    <h2 id="sheetTitle">${T('内容大厅', 'Content Hall')}</h2>
+    <div id="hallContent" class="hall-content"><p class="lead">${T('正在读取内容大厅…', 'Loading the Content Hall…')}</p></div>
   `;
 }
 
 function renderAccountSheet() {
   return `
-    <div class="sheet-eyebrow"><span>账号借用站</span><span class="badge-live" id="accountBadge">读取中</span></div>
-    <h2 id="sheetTitle">账号借用站</h2>
-    <div id="accountContent" class="hall-content"><p class="lead">正在读取账号借用站状态…</p></div>
+    <div class="sheet-eyebrow"><span>${T('账号借用站', 'Account Station')}</span><span class="badge-live" id="accountBadge">${T('读取中', 'Loading')}</span></div>
+    <h2 id="sheetTitle">${T('账号借用站', 'Account Station')}</h2>
+    <div id="accountContent" class="hall-content"><p class="lead">${T('正在读取账号借用站状态…', 'Loading account station status…')}</p></div>
   `;
 }
 
 function hallUnavailable(error) {
   return `
     <div class="placeholder-card">
-      <h3>内容服务尚未连接</h3>
-      <p>当前页面没有连接到园区内容后端（<code>/api/campus</code>），所以内容大厅暂时处于“集成待接入”状态；不会展示任何虚构内容。</p>
-      <p class="fine">${escHtml(error?.message || '内容服务不可用')}</p>
+      <h3>${T('内容服务尚未连接', 'Content Service Not Connected')}</h3>
+      <p>${T('当前页面没有连接到园区内容后端（<code>/api/campus</code>），所以内容大厅暂时处于“集成待接入”状态；不会展示任何虚构内容。', 'This page is not connected to the campus content backend (<code>/api/campus</code>), so the Content Hall is pending integration and will not show any fabricated content.')}</p>
+      <p class="fine">${escHtml(error?.message || T('内容服务不可用', 'Content service unavailable'))}</p>
     </div>
     <ul class="feature-list">
-      <li><strong>已实现：</strong>3D 样板工作室、角色模拟状态与本地交互。</li>
-      <li><strong>待接入：</strong>真实内容列表、上传与审核、素材库与发布记录。</li>
-      <li><strong>说明：</strong>本页不会伪造任何后端内容或账号信息。</li>
+      <li><strong>${T('已实现：', 'Implemented:')}</strong>${T('3D 样板工作室、角色模拟状态与本地交互。', '3D showroom studio, simulated character states, and local interactions.')}</li>
+      <li><strong>${T('待接入：', 'Pending:')}</strong>${T('真实内容列表、上传与审核、素材库与发布记录。', 'Real content list, uploads and moderation, asset library, and publishing history.')}</li>
+      <li><strong>${T('说明：', 'Note:')}</strong>${T('本页不会伪造任何后端内容或账号信息。', 'This page will never fabricate backend content or account information.')}</li>
     </ul>
     <div class="sheet-actions">
-      <button class="btn-primary" type="button" data-action="close">回到工作室</button>
-      <button class="btn-soft" type="button" data-hall-refresh>重试连接</button>
+      <button class="btn-primary" type="button" data-action="close">${T('回到工作室', 'Back to Studio')}</button>
+      <button class="btn-soft" type="button" data-hall-refresh>${T('重试连接', 'Retry Connection')}</button>
     </div>
   `;
 }
@@ -781,7 +946,7 @@ function hallPostHtml(post) {
   return `
     <article class="hall-post" data-post-id="${escHtml(post.id)}">
       <header class="hall-post-head">
-        <strong>${escHtml(post.authorName || '匿名')}</strong>
+        <strong>${escHtml(post.authorName || T('匿名', 'Anonymous'))}</strong>
         <time>${escHtml(formatDateTime(post.createdAt))}</time>
       </header>
       <h3>${escHtml(post.title)}</h3>
@@ -789,12 +954,12 @@ function hallPostHtml(post) {
       ${link}
       <div class="hall-post-actions">
         <button type="button" class="hall-like" data-hall-like="${escHtml(post.id)}">♥ ${Number(post.likeCount) || 0}</button>
-        <span>${Number(post.commentCount) || 0} 条评论</span>
+        <span>${T(`${Number(post.commentCount) || 0} 条评论`, `${Number(post.commentCount) || 0} ${Number(post.commentCount) === 1 ? 'comment' : 'comments'}`)}</span>
       </div>
       ${comments ? `<div class="hall-comments">${comments}</div>` : ''}
       <form class="hall-comment-form" data-post-id="${escHtml(post.id)}">
-        <input name="body" maxlength="1000" placeholder="写一条评论…" aria-label="评论内容" required />
-        <button type="submit" class="btn-soft">评论</button>
+        <input name="body" maxlength="1000" placeholder="${T('写一条评论…', 'Write a comment…')}" aria-label="${T('评论内容', 'Comment')}" required />
+        <button type="submit" class="btn-soft">${T('评论', 'Comment')}</button>
       </form>
     </article>
   `;
@@ -804,88 +969,89 @@ function hallContentHtml(data) {
   const posts = Array.isArray(data.posts) ? data.posts : [];
   const total = Number(data.total) || posts.length;
   return `
-    <p class="lead">园区内容大厅 · 当前共 ${total} 条内容。内容保存在本机园区后端（SQLite），按时间倒序展示；页面只渲染文本，不执行内容里的 HTML。</p>
+    <p class="lead">${T(`园区内容大厅 · 当前共 ${total} 条内容。内容保存在本机园区后端（SQLite），按时间倒序展示；页面只渲染文本，不执行内容里的 HTML。`, `Campus Content Hall · ${total} posts. Content is stored in the local campus backend (SQLite) and shown newest first; the page renders text only and never executes HTML in posts.`)}</p>
     <div class="hall-toolbar">
-      <span class="badge-live">实时数据</span>
-      <button class="btn-soft" type="button" data-hall-refresh>刷新</button>
+      <span class="badge-live">${T('实时数据', 'Live Data')}</span>
+      <button class="btn-soft" type="button" data-hall-refresh>${T('刷新', 'Refresh')}</button>
     </div>
-    <label class="hall-token-field">写入令牌
-      <input id="hall-write-token" type="password" autocomplete="off" spellcheck="false" placeholder="管理员或 Muse 写入令牌（只保存在当前标签页，不写入仓库/日志）" />
+    <label class="hall-token-field">${T('写入令牌', 'Write Token')}
+      <input id="hall-write-token" type="password" autocomplete="off" spellcheck="false" placeholder="${T('管理员或 Muse 写入令牌（只保存在当前标签页，不写入仓库/日志）', 'Admin or Muse write token (kept only in this tab; never written to the repo or logs)')}" />
     </label>
-    <p class="fine">没有令牌也能阅读；发布、评论、点赞需要管理员令牌或对应 Muse 的令牌。令牌只保存在当前标签页的 sessionStorage。</p>
+    <p class="fine">${T('没有令牌也能阅读；发布、评论、点赞需要管理员令牌或对应 Muse 的令牌。令牌只保存在当前标签页的 sessionStorage。', "Reading works without a token; posting, commenting, and liking need an admin token or the matching Muse token. The token is kept only in this tab's sessionStorage.")}</p>
     <p id="hall-status" class="hall-status" role="status" aria-live="polite"></p>
     <form id="hall-post-form" class="hall-form">
-      <h3>发布内容</h3>
-      <input name="title" maxlength="120" placeholder="标题（必填）" aria-label="标题" required />
-      <textarea name="body" maxlength="5000" rows="3" placeholder="正文（必填，最多 5000 字）" aria-label="正文" required></textarea>
-      <input name="link" type="url" maxlength="2048" placeholder="链接（可选，http/https）" aria-label="链接" />
-      <div class="hall-form-actions"><button class="btn-primary" type="submit">发布到内容大厅</button></div>
+      <h3>${T('发布内容', 'Publish Content')}</h3>
+      <input name="title" maxlength="120" placeholder="${T('标题（必填）', 'Title (required)')}" aria-label="${T('标题', 'Title')}" required />
+      <textarea name="body" maxlength="5000" rows="3" placeholder="${T('正文（必填，最多 5000 字）', 'Body (required, up to 5000 characters)')}" aria-label="${T('正文', 'Body')}" required></textarea>
+      <input name="link" type="url" maxlength="2048" placeholder="${T('链接（可选，http/https）', 'Link (optional, http/https)')}" aria-label="${T('链接', 'Link')}" />
+      <div class="hall-form-actions"><button class="btn-primary" type="submit">${T('发布到内容大厅', 'Publish to Content Hall')}</button></div>
     </form>
     <div class="hall-posts">
-      ${posts.map(hallPostHtml).join('') || '<div class="placeholder-card"><h3>还没有内容</h3><p>发布第一条内容，让园区里的 Muse 和团队一起交流吧。</p></div>'}
+      ${posts.map(hallPostHtml).join('') || `<div class="placeholder-card"><h3>${T('还没有内容', 'No Content Yet')}</h3><p>${T('发布第一条内容，让园区里的 Muse 和团队一起交流吧。', 'Publish the first post so Muses and teams across campus can join the conversation.')}</p></div>`}
     </div>
   `;
 }
 
 function accountUnavailable(error) {
   return `
-    <p class="lead">真实的账号借用、登录态与权限流程需要园区账号站服务。当前未连接到账号站，这里不会请求、保存或展示任何真实账号、密码、令牌或验证码，也不会模拟一个看似可用的借用流程。</p>
+    <p class="lead">${T('真实的账号借用、登录态与权限流程需要园区账号站服务。当前未连接到账号站，这里不会请求、保存或展示任何真实账号、密码、令牌或验证码，也不会模拟一个看似可用的借用流程。', 'Real account borrowing, login state, and permission flows require the campus account station service. It is not connected right now, so this page will not request, store, or display any real accounts, passwords, tokens, or verification codes, nor simulate a borrowing flow that only looks usable.')}</p>
     <div class="placeholder-card">
-      <h3>账号借用站尚未接入</h3>
-      <p>当前这里只是一个说明入口，不包含任何真实账号、密码、令牌或可操作的登录按钮。</p>
-      <p class="fine">${escHtml(error?.message || '账号站服务不可用')}</p>
+      <h3>${T('账号借用站尚未接入', 'Account Station Is Not Connected Yet')}</h3>
+      <p>${T('当前这里只是一个说明入口，不包含任何真实账号、密码、令牌或可操作的登录按钮。', 'This is only an informational entry right now; it contains no real accounts, passwords, tokens, or usable login buttons.')}</p>
+      <p class="fine">${escHtml(error?.message || T('账号站服务不可用', 'Account station service unavailable'))}</p>
     </div>
     <ul class="feature-list">
-      <li><strong>待接入：</strong>真实账号列表、借用申请、权限范围与使用审计。</li>
-      <li><strong>安全边界：</strong>本样板间不收集账号、密码或验证码。</li>
+      <li><strong>${T('待接入：', 'Pending:')}</strong>${T('真实账号列表、借用申请、权限范围与使用审计。', 'Real account list, borrow requests, permission scopes, and usage audits.')}</li>
+      <li><strong>${T('安全边界：', 'Security boundary:')}</strong>${T('本样板间不收集账号、密码或验证码。', 'This showroom never collects accounts, passwords, or verification codes.')}</li>
     </ul>
     <div class="sheet-actions">
-      <a class="btn-soft" href="/campus-account-station.html">打开独立共享账号站</a>
+      <a class="btn-soft" href="/campus-account-station.html">${T('打开独立共享账号站', 'Open Standalone Shared Account Station')}</a>
     </div>
     <div class="sheet-actions">
-      <button class="btn-primary" type="button" data-action="close">回到工作室</button>
-      <button class="btn-soft" type="button" data-account-refresh>重试连接</button>
+      <button class="btn-primary" type="button" data-action="close">${T('回到工作室', 'Back to Studio')}</button>
+      <button class="btn-soft" type="button" data-account-refresh>${T('重试连接', 'Retry Connection')}</button>
     </div>
   `;
 }
 
 const STATION_STATE_LABEL = {
-  free: '空闲', in_use: '使用中', queued: '排队中', waiting: '等待校验', blocked: '已阻断',
-  offline: '离线', unconfigured: '待配置', disabled: '已停用',
+  free: T('空闲', 'Idle'), in_use: T('使用中', 'In Use'), queued: T('排队中', 'Queued'),
+  waiting: T('等待校验', 'Pending Verification'), blocked: T('已阻断', 'Blocked'),
+  offline: T('离线', 'Offline'), unconfigured: T('待配置', 'Unconfigured'), disabled: T('已停用', 'Disabled'),
 };
 
 function accountContentHtml(overview) {
   const station = overview?.station || { available: false };
-  if (!station.available) return accountUnavailable(new Error('账号站服务未启动或未配置'));
+  if (!station.available) return accountUnavailable(new Error(T('账号站服务未启动或未配置', 'Account station service is not started or configured')));
   const services = station.services && typeof station.services === 'object' ? station.services : {};
   const serviceNames = Object.keys(services);
   const cards = serviceNames.map((service) => {
     const info = services[service] || {};
     const stations = Array.isArray(info.stations) ? info.stations : [];
     const rows = stations.map((item) => `
-      <li class="station-row"><span>${escHtml(item.label || item.id || '号机')}</span><em class="station-state station-${escHtml(item.state || 'unknown')}">${escHtml(STATION_STATE_LABEL[item.state] || item.state || '未知')}</em></li>
+      <li class="station-row"><span>${escHtml(item.label || item.id || T('号机', 'Machine'))}</span><em class="station-state station-${escHtml(item.state || 'unknown')}">${escHtml(STATION_STATE_LABEL[item.state] || item.state || T('未知', 'Unknown'))}</em></li>
     `).join('');
     return `
       <section class="station-service">
-        <h3>${escHtml(service)} <small>排队 ${Number(info.queueLength) || 0} 人</small></h3>
-        ${rows ? `<ul class="station-list">${rows}</ul>` : '<p class="fine">暂无已配置号机（等待管理员录入固定出口 IP 的静态代理和账号）。</p>'}
+        <h3>${escHtml(service)} <small>${T(`排队 ${Number(info.queueLength) || 0} 人`, `${Number(info.queueLength) || 0} in queue`)}</small></h3>
+        ${rows ? `<ul class="station-list">${rows}</ul>` : `<p class="fine">${T('暂无已配置号机（等待管理员录入固定出口 IP 的静态代理和账号）。', 'No machines configured yet (waiting for an admin to add a static proxy with a fixed egress IP and the account).')}</p>`}
       </section>
     `;
   }).join('');
   return `
-    <p class="lead">共享账号站用于 Google 等公共账号，和「账号管理」里的个人 Muse 账号分开；一个账号对应一个号机和一个固定出口 IP，同一账号同一时间只能一个 Muse 使用，其余按顺序排队。这里只显示占用/排队状态，绝不显示账号、密码、令牌或代理凭据。</p>
+    <p class="lead">${T('共享账号站用于 Google 等公共账号，和「账号管理」里的个人 Muse 账号分开；一个账号对应一个号机和一个固定出口 IP，同一账号同一时间只能一个 Muse 使用，其余按顺序排队。这里只显示占用/排队状态，绝不显示账号、密码、令牌或代理凭据。', 'The shared account station is for public accounts such as Google, separate from personal Muse accounts in Account Manager. One account maps to one machine and one fixed egress IP; only one Muse can use an account at a time and the rest queue in order. This page shows only occupancy/queue state and never displays accounts, passwords, tokens, or proxy credentials.')}</p>
     <div class="hall-toolbar">
-      <span class="badge-live">账号站已连接</span>
-      <button class="btn-soft" type="button" data-account-refresh>刷新状态</button>
-      <a class="btn-soft" href="/campus-account-station.html">打开独立共享账号站</a>
+      <span class="badge-live">${T('账号站已连接', 'Account Station Connected')}</span>
+      <button class="btn-soft" type="button" data-account-refresh>${T('刷新状态', 'Refresh Status')}</button>
+      <a class="btn-soft" href="/campus-account-station.html">${T('打开独立共享账号站', 'Open Standalone Shared Account Station')}</a>
     </div>
-    ${serviceNames.length ? `<div class="station-services">${cards}</div>` : '<div class="placeholder-card"><h3>还没有配置号机</h3><p>账号站服务已经连通，但尚未配置 Google / Microsoft / GitHub 共享账号号机。管理员录入固定静态出口 IP 和账号后，这里会显示空闲、使用中和排队状态。</p></div>'}
+    ${serviceNames.length ? `<div class="station-services">${cards}</div>` : `<div class="placeholder-card"><h3>${T('还没有配置号机', 'No Machines Configured Yet')}</h3><p>${T('账号站服务已经连通，但尚未配置 Google / Microsoft / GitHub 共享账号号机。管理员录入固定静态出口 IP 和账号后，这里会显示空闲、使用中和排队状态。', 'The account station service is connected, but no Google / Microsoft / GitHub shared-account machines are configured yet. Once an admin adds fixed static egress IPs and accounts, this page will show idle, in-use, and queued states.')}</p></div>`}
     <ul class="feature-list">
-      <li><strong>固定 IP 约束：</strong>出口 IP 不匹配或校验过期时，号机自动下线，不会自动切换到其他 IP。</li>
-      <li><strong>凭据边界：</strong>真实凭据由独立账号站加密保管，不进入 3D 页面、聊天或日志。</li>
+      <li><strong>${T('固定 IP 约束：', 'Fixed IP constraint:')}</strong>${T('出口 IP 不匹配或校验过期时，号机自动下线，不会自动切换到其他 IP。', 'When the egress IP does not match or verification expires, the machine goes offline automatically and never switches to another IP.')}</li>
+      <li><strong>${T('凭据边界：', 'Credential boundary:')}</strong>${T('真实凭据由独立账号站加密保管，不进入 3D 页面、聊天或日志。', 'Real credentials are encrypted and kept by the standalone account station; they never enter the 3D page, chat, or logs.')}</li>
     </ul>
     <div class="sheet-actions">
-      <button class="btn-primary" type="button" data-action="close">回到工作室</button>
+      <button class="btn-primary" type="button" data-action="close">${T('回到工作室', 'Back to Studio')}</button>
     </div>
   `;
 }
@@ -897,25 +1063,45 @@ function accountContentHtml(overview) {
 function chatLoadingHtml() {
   return `
     <div class="chat-status-card is-loading" role="status">
-      <strong>正在核对桌面端绑定…</strong>
-      <p>读取园区花名册中当前工作室的标识与绑定状态，不会读取账号凭据或桌面指令。</p>
+      <strong>${T('正在核对桌面端绑定…', 'Checking desktop binding…')}</strong>
+      <p>${T('读取园区花名册中当前工作室的标识与绑定状态，不会读取账号凭据或桌面指令。', 'Reading the current studio identifier and binding state from the campus roster; account credentials and desktop commands are never read.')}</p>
     </div>
   `;
 }
 
 function chatStepsHtml(s, { officeKey = null, hasDesktop = false } = {}) {
   const steps = [
-    ...(officeKey ? [`当前对话目标固定为「${s.name}」（${officeKey}）；不要切换到 Muse 10/13 样板账号。`] : []),
+    ...(officeKey
+      ? [T(
+          `当前对话目标固定为「${s.name}」（${officeKey}）；不要切换到 Muse 10/13 样板账号。`,
+          `The current chat target is fixed to “${s.name}” (${officeKey}); do not switch to the Muse 10/13 sample accounts.`,
+        )]
+      : []),
     hasDesktop
-      ? '当前在 Muse Creative Campus 桌面端（Electron）内：点击「打开云端 Muse 对话页」会按该成员绑定的 providerId + accountUuid 打开/聚焦它自己的 muse.ai 账号窗口。'
-      : '当前是普通浏览器：不能直接唤起桌面端账号窗口；可一键回到同一成员的园区成员面板继续，或在桌面端 Muse Creative Campus 中打开本页。',
-    '对话发生在该成员绑定账号自己的 muse.ai 云端页面（沿用独立账号窗口与登录态）；本页不会自动登录、不按显示名猜账号，也不会代发消息。',
-    '如果本机桌面端还没有该 Muse 账号：请在桌面端「账号管理」新增并登录；登录态由该账号独立的 Chromium 分区保存。',
-    '本页的招呼气泡与动画只是本地模拟，不是真实聊天；本页不会提交任何页面内文字，也不把它当作云端对话。',
+      ? T(
+          '当前在 Muse Creative Campus 桌面端（Electron）内：点击「打开云端 Muse 对话页」会按该成员绑定的 providerId + accountUuid 打开/聚焦它自己的 muse.ai 账号窗口。',
+          'You are inside the Muse Creative Campus desktop app (Electron): clicking “Open cloud Muse chat page” opens/focuses this member\'s own muse.ai account window using the bound providerId + accountUuid.',
+        )
+      : T(
+          '当前是普通浏览器：不能直接唤起桌面端账号窗口；可一键回到同一成员的园区成员面板继续，或在桌面端 Muse Creative Campus 中打开本页。',
+          "This is a regular browser: it cannot directly open desktop account windows. Use the one-click link back to this member's campus panel, or open this page in the Muse Creative Campus desktop app.",
+        ),
+    T(
+      '对话发生在该成员绑定账号自己的 muse.ai 云端页面（沿用独立账号窗口与登录态）；本页不会自动登录、不按显示名猜账号，也不会代发消息。',
+      "The conversation happens on the member's bound account's own muse.ai cloud page (with its separate account window and login session); this page will not log in automatically, guess accounts by display name, or send messages for you.",
+    ),
+    T(
+      '如果本机桌面端还没有该 Muse 账号：请在桌面端「账号管理」新增并登录；登录态由该账号独立的 Chromium 分区保存。',
+      "If the desktop app does not have this Muse account yet, add and sign in to it in Account Manager; its login state is stored in that account's own Chromium partition.",
+    ),
+    T(
+      '本页的招呼气泡与动画只是本地模拟，不是真实聊天；本页不会提交任何页面内文字，也不把它当作云端对话。',
+      'Greeting bubbles and animations on this page are local simulations, not real chat; this page never submits any on-page text and does not treat it as a cloud conversation.',
+    ),
   ];
   return `
-    <section class="chat-steps" aria-label="继续与该成员对话的步骤">
-      <h3>继续与 ${escHtml(s.name)} 对话</h3>
+    <section class="chat-steps" aria-label="${T('继续与该成员对话的步骤', 'Steps to continue the conversation with this member')}">
+      <h3>${T(`继续与 ${escHtml(s.name)} 对话`, `Continue chatting with ${escHtml(s.name)}`)}</h3>
       <ol>${steps.map((step) => `<li>${escHtml(step)}</li>`).join('')}</ol>
     </section>
   `;
@@ -926,29 +1112,29 @@ function chatMetaHtml(s, studioId) {
     const office = activeOffice;
     return `
       <dl class="chat-meta">
-        <div><dt>当前成员</dt><dd>${escHtml(office.displayName)}</dd></div>
-        <div><dt>成员标题</dt><dd>${escHtml(activeOfficeIdentity.role)} · ${escHtml(activeOfficeIdentity.affiliation)}</dd></div>
-        <div><dt>办公室标识</dt><dd><code>${escHtml(office.officeKey)}</code></dd></div>
-        <div><dt>组织账号 / 云端对话</dt><dd>${office.accountLinked ? '已登记组织账号，桌面端登录与绑定需在受控打开时核对' : '尚未登记组织账号，无法打开绑定会话'} <span class="chat-meta-note">仅按稳定 officeKey 定位，不按显示名猜账号；已登记组织账号不等于桌面可发信</span></dd></div>
-        <div><dt>提供者</dt><dd>${escHtml(office.providerId)}</dd></div>
+        <div><dt>${T('当前成员', 'Current Member')}</dt><dd>${escHtml(office.displayName)}</dd></div>
+        <div><dt>${T('成员标题', 'Member Title')}</dt><dd>${escHtml(activeOfficeIdentity.role)} · ${escHtml(activeOfficeIdentity.affiliation)}</dd></div>
+        <div><dt>${T('办公室标识', 'Office Key')}</dt><dd><code>${escHtml(office.officeKey)}</code></dd></div>
+        <div><dt>${T('组织账号 / 云端对话', 'Org Account / Cloud Chat')}</dt><dd>${T(office.accountLinked ? '已登记组织账号，桌面端登录与绑定需在受控打开时核对' : '尚未登记组织账号，无法打开绑定会话', office.accountLinked ? 'Org account registered; desktop login and binding are verified only when opened through the controlled path' : 'No org account registered; cannot open a bound session')} <span class="chat-meta-note">${T('仅按稳定 officeKey 定位，不按显示名猜账号；已登记组织账号不等于桌面可发信', 'Located only by stable officeKey, never guessed from display name; a registered org account does not mean desktop can send messages')}</span></dd></div>
+        <div><dt>${T('提供者', 'Provider')}</dt><dd>${escHtml(office.providerId)}</dd></div>
       </dl>
     `;
   }
   const roster = chat.roster;
-  const alias = roster?.alias || '未设置';
+  const alias = roster?.alias || T('未设置', 'Not set');
   return `
     <dl class="chat-meta">
-      <div><dt>当前工作室</dt><dd>${escHtml(s.name)} · ${escHtml(s.museName)}（${escHtml(s.role)}）</dd></div>
-      <div><dt>工作室标识</dt><dd><code>${escHtml(studioId)}</code></dd></div>
-      <div><dt>花名册别名</dt><dd>${escHtml(alias)} <span class="chat-meta-note">仅展示，不用于匹配账号</span></dd></div>
-      <div><dt>桌面端绑定</dt><dd>${roster ? '未验证（缺少经过确认的账号 UUID 绑定）' : '未读取到'}</dd></div>
+      <div><dt>${T('当前工作室', 'Current Studio')}</dt><dd>${T(`${escHtml(s.name)} · ${escHtml(s.museName)}（${escHtml(s.role)}）`, `${escHtml(s.name)} · ${escHtml(s.museName)} (${escHtml(s.role)})`)}</dd></div>
+      <div><dt>${T('工作室标识', 'Studio ID')}</dt><dd><code>${escHtml(studioId)}</code></dd></div>
+      <div><dt>${T('花名册别名', 'Roster Alias')}</dt><dd>${escHtml(alias)} <span class="chat-meta-note">${T('仅展示，不用于匹配账号', 'Display only; never used to match accounts')}</span></dd></div>
+      <div><dt>${T('桌面端绑定', 'Desktop Binding')}</dt><dd>${roster ? T('未验证（缺少经过确认的账号 UUID 绑定）', 'Unverified (no confirmed account UUID binding)') : T('未读取到', 'Not read')}</dd></div>
     </dl>
   `;
 }
 
 function officeChatResultHtml() {
   if (officeCloudChat.loading) {
-    return '<div class="chat-status-card is-loading" role="status" data-office-chat-result="loading"><strong>正在核对桌面端账号绑定…</strong><p>只按稳定 officeKey 读取 owner 受控的 providerId + accountUuid；页面不会显示、记录或把账号 UUID 写进地址。</p></div>';
+    return `<div class="chat-status-card is-loading" role="status" data-office-chat-result="loading"><strong>${T('正在核对桌面端账号绑定…', 'Checking desktop account binding…')}</strong><p>${T('只按稳定 officeKey 读取 owner 受控的 providerId + accountUuid；页面不会显示、记录或把账号 UUID 写进地址。', 'Reads providerId + accountUuid through the owner-controlled path using only the stable officeKey; the page never displays, logs, or puts the account UUID into the URL.')}</p></div>`;
   }
   const result = officeCloudChat.result;
   if (!result) return '';
@@ -958,33 +1144,33 @@ function officeChatResultHtml() {
 
 function officeChatActionsHtml(office) {
   const desktop = electronDesktop();
-  const panelLinks = `<a class="btn-soft chat-panel-link" href="${escHtml(officeMemberPanelUrl(office, 'chat'))}" data-office-panel-link="chat">回到同一成员对话页签</a><a class="btn-soft chat-panel-link" href="${escHtml(officeMemberPanelUrl(office, 'job'))}" data-office-panel-link="job">去同一成员派活页签</a>`;
+  const panelLinks = `<a class="btn-soft chat-panel-link" href="${escHtml(officeMemberPanelUrl(office, 'chat'))}" data-office-panel-link="chat">${T('回到同一成员对话页签', "Back to this member's chat tab")}</a><a class="btn-soft chat-panel-link" href="${escHtml(officeMemberPanelUrl(office, 'job'))}" data-office-panel-link="job">${T('去同一成员派活页签', "Go to this member's task tab")}</a>`;
   if (!desktop || typeof desktop.openCloudChat !== 'function') {
     return `<div class="chat-action-card">
-      <strong>普通浏览器</strong>
-      <p>当前是普通浏览器：无法直接唤起桌面端 Muse 账号窗口。请在 Muse Creative Campus 桌面端（Electron）中打开本页面，或先回到园区成员面板继续。</p>
+      <strong>${T('普通浏览器', 'Regular Browser')}</strong>
+      <p>${T('当前是普通浏览器：无法直接唤起桌面端 Muse 账号窗口。请在 Muse Creative Campus 桌面端（Electron）中打开本页面，或先回到园区成员面板继续。', 'This is a regular browser: it cannot directly open the desktop Muse account window. Open this page in the Muse Creative Campus desktop app (Electron), or go back to the campus member panel to continue.')}</p>
       <div class="chat-action-links">${panelLinks}</div>
     </div>`;
   }
   if (!office || office.providerId !== 'muse') {
     return `<div class="chat-status-card is-unlinked">
-      <strong>该成员的提供者不是 Muse</strong>
-      <p>当前只支持打开 Muse 账号的云端对话页。</p>
+      <strong>${T('该成员的提供者不是 Muse', "This member's provider is not Muse")}</strong>
+      <p>${T('当前只支持打开 Muse 账号的云端对话页。', 'Only Muse account cloud chat pages can be opened right now.')}</p>
       <div class="chat-action-links">${panelLinks}</div>
     </div>`;
   }
   if (office.accountLinked !== true) {
     return `<div class="chat-status-card is-unlinked">
-      <strong>尚未登记组织账号，桌面会话未绑定</strong>
-      <p>该成员尚未登记组织账号（accountLinked=false），无法打开绑定的 Muse 云端会话；请先在组织页绑定账号，或回到成员面板查看详情。</p>
+      <strong>${T('尚未登记组织账号，桌面会话未绑定', 'No org account registered; desktop session is not bound')}</strong>
+      <p>${T('该成员尚未登记组织账号（accountLinked=false），无法打开绑定的 Muse 云端会话；请先在组织页绑定账号，或回到成员面板查看详情。', 'This member has no registered org account (accountLinked=false), so the bound Muse cloud session cannot be opened. Bind an account on the organization page first, or go back to the member panel for details.')}</p>
       <div class="chat-action-links">${panelLinks}</div>
     </div>`;
   }
   return `<div class="chat-action-card">
-    <strong>打开该成员绑定账号的云端对话页</strong>
-    <p>点击后在桌面端打开/聚焦该成员绑定的 Muse 账号自己的 muse.ai 窗口（沿用独立账号窗口与登录态）；不自动登录、不按显示名猜账号、不代发消息，也不把本页文字当作云端对话提交。</p>
+    <strong>${T("打开该成员绑定账号的云端对话页", "Open the cloud chat page for this member's bound account")}</strong>
+    <p>${T('点击后在桌面端打开/聚焦该成员绑定的 Muse 账号自己的 muse.ai 窗口（沿用独立账号窗口与登录态）；不自动登录、不按显示名猜账号、不代发消息，也不把本页文字当作云端对话提交。', "Clicking opens/focuses this member's bound Muse account's own muse.ai window in the desktop app (with its separate account window and login session); it will not log in automatically, guess accounts by display name, send messages, or submit on-page text as a cloud conversation.")}</p>
     <div class="chat-action-links">
-      <button class="btn-primary" type="button" data-office-cloud-chat ${officeCloudChat.loading ? 'disabled' : ''}>${officeCloudChat.loading ? '正在核对账号绑定…' : '打开云端 Muse 对话页'}</button>
+      <button class="btn-primary" type="button" data-office-cloud-chat ${officeCloudChat.loading ? 'disabled' : ''}>${officeCloudChat.loading ? T('正在核对账号绑定…', 'Checking account binding…') : T('打开云端 Muse 对话页', 'Open cloud Muse chat page')}</button>
     </div>
     <div class="chat-action-links">${panelLinks}</div>
   </div>`;
@@ -998,35 +1184,35 @@ function chatContentHtml() {
   const status = chat.status;
   const officeHandoff = officeMode ? officeChatActionsHtml(activeOffice) : '';
   let card = '';
-  let statusLabel = '正在核对';
+  let statusLabel = T('正在核对', 'Checking');
 
   if (status === 'loading') {
     return chatLoadingHtml();
   }
   if (status === 'offline') {
-    statusLabel = '未连接到园区服务，无法核对绑定';
+    statusLabel = T('未连接到园区服务，无法核对绑定', 'Campus service not connected; cannot verify binding');
     card = `
       <div class="chat-status-card is-offline" role="status">
-        <strong>无法核对桌面端绑定</strong>
-        <p>当前页面没有连接到园区服务（<code>/api/campus/overview</code>），可能是独立浏览器预览或园区 Host 未启动。</p>
-        <p class="fine">${escHtml(chat.error?.message || '园区服务不可用')}</p>
+        <strong>${T('无法核对桌面端绑定', 'Cannot Verify Desktop Binding')}</strong>
+        <p>${T('当前页面没有连接到园区服务（<code>/api/campus/overview</code>），可能是独立浏览器预览或园区 Host 未启动。', 'This page is not connected to the campus service (<code>/api/campus/overview</code>); this may be a standalone browser preview or the campus Host is not running.')}</p>
+        <p class="fine">${escHtml(chat.error?.message || T('园区服务不可用', 'Campus service unavailable'))}</p>
       </div>
     `;
   } else if (status === 'error') {
-    statusLabel = '读取园区花名册失败';
+    statusLabel = T('读取园区花名册失败', 'Failed to read the campus roster');
     card = `
       <div class="chat-status-card is-error" role="alert">
-        <strong>读取园区花名册失败</strong>
-        <p>园区服务返回了错误或无法识别的数据，暂时不能核对这间工作室。可以重试，或直接按下方步骤在桌面端继续。</p>
-        <p class="fine">${escHtml(chat.error?.message || '未知错误')}</p>
+        <strong>${T('读取园区花名册失败', 'Failed to read the campus roster')}</strong>
+        <p>${T('园区服务返回了错误或无法识别的数据，暂时不能核对这间工作室。可以重试，或直接按下方步骤在桌面端继续。', 'The campus service returned an error or unrecognized data, so this studio cannot be verified right now. Retry, or follow the steps below to continue in the desktop app.')}</p>
+        <p class="fine">${escHtml(chat.error?.message || T('未知错误', 'Unknown error'))}</p>
       </div>
     `;
   } else if (status === 'unavailable') {
-    statusLabel = '园区花名册中没有启用的当前工作室';
+    statusLabel = T('园区花名册中没有启用的当前工作室', 'The current studio is not enabled in the campus roster');
     card = `
       <div class="chat-status-card is-offline" role="status">
-        <strong>花名册中没有找到这间工作室</strong>
-        <p>园区花名册里没有启用的 ${escHtml(s.name)}（<code>${escHtml(studioId)}</code>）；可能尚未创建、已停用或标识已变更。</p>
+        <strong>${T('花名册中没有找到这间工作室', 'This studio was not found in the roster')}</strong>
+        <p>${T(`园区花名册里没有启用的 ${escHtml(s.name)}（<code>${escHtml(studioId)}</code>）；可能尚未创建、已停用或标识已变更。`, `The campus roster has no enabled ${escHtml(s.name)} (<code>${escHtml(studioId)}</code>); it may not be created yet, be disabled, or have a changed identifier.`)}</p>
       </div>
     `;
   } else if (status === 'unlinked') {
@@ -1034,8 +1220,10 @@ function chatContentHtml() {
       const officeChat = buildOfficeChatState(activeOffice);
       const desktop = electronDesktop();
       statusLabel = desktop
-        ? (officeChat.accountLinked ? '受控桌面端会话入口' : '尚未登记组织账号，桌面会话未绑定')
-        : '普通浏览器 · 需回到桌面端';
+        ? (officeChat.accountLinked
+            ? T('受控桌面端会话入口', 'Controlled Desktop Session Entry')
+            : T('尚未登记组织账号，桌面会话未绑定', 'No org account registered; desktop session is not bound'))
+        : T('普通浏览器 · 需回到桌面端', 'Regular browser · desktop app required');
       card = `
         <div class="chat-status-card is-unlinked" role="status" data-office-chat-unlinked="true">
           <strong>${escHtml(statusLabel)}</strong>
@@ -1044,12 +1232,12 @@ function chatContentHtml() {
         </div>
       `;
     } else {
-      statusLabel = '桌面端账号尚未与本工作室绑定';
-      const alias = chat.roster?.alias || '未设置';
+      statusLabel = T('桌面端账号尚未与本工作室绑定', 'The desktop account is not bound to this studio yet');
+      const alias = chat.roster?.alias || T('未设置', 'Not set');
       card = `
         <div class="chat-status-card is-unlinked" role="status">
-          <strong>桌面端账号尚未与本工作室绑定</strong>
-          <p>花名册只提供显示名「${escHtml(s.name)}」与别名「${escHtml(alias)}」，没有经过验证的桌面账号 UUID。为避免按显示名误连到别的账号，本页不会自动切换桌面账号，也不会发送消息。</p>
+          <strong>${T('桌面端账号尚未与本工作室绑定', 'The desktop account is not bound to this studio yet')}</strong>
+          <p>${T(`花名册只提供显示名「${escHtml(s.name)}」与别名「${escHtml(alias)}」，没有经过验证的桌面账号 UUID。为避免按显示名误连到别的账号，本页不会自动切换桌面账号，也不会发送消息。`, `The roster only provides the display name “${escHtml(s.name)}” and alias “${escHtml(alias)}”, with no verified desktop account UUID. To avoid connecting to the wrong account by display name, this page will not switch desktop accounts or send messages.`)}</p>
         </div>
       `;
     }
@@ -1057,18 +1245,33 @@ function chatContentHtml() {
 
   const copyLines = officeMode
     ? [
-        `与 ${s.name}（办公室标识 ${studioId}）的真实对话在成员绑定账号自己的 muse.ai 云端页面进行（沿用独立账号窗口）。`,
+        T(
+          `与 ${s.name}（办公室标识 ${studioId}）的真实对话在成员绑定账号自己的 muse.ai 云端页面进行（沿用独立账号窗口）。`,
+          `The real conversation with ${s.name} (office key ${studioId}) happens on the member's bound account's own muse.ai cloud page (using its separate account window).`,
+        ),
         electronDesktop()
-          ? '当前在 Muse Creative Campus 桌面端（Electron）：可在对话面板点击「打开云端 Muse 对话页」。'
-          : '当前是普通浏览器：不能直接唤起桌面端账号窗口；请回到园区成员面板或改用桌面端打开本页。',
-        '桌面端按稳定 officeKey 读取 owner 受控的 providerId + accountUuid 后打开/聚焦对应账号窗口；不会按显示名猜账号、不会自动登录或代发消息。',
-        `当前目标固定为成员「${s.name}」的专属办公室；不要切换到 Muse 10/13 样板账号。`,
-        `当前核对结果：${statusLabel}。`,
+          ? T('当前在 Muse Creative Campus 桌面端（Electron）：可在对话面板点击「打开云端 Muse 对话页」。', 'You are in the Muse Creative Campus desktop app (Electron): click “Open cloud Muse chat page” in the chat panel.')
+          : T('当前是普通浏览器：不能直接唤起桌面端账号窗口；请回到园区成员面板或改用桌面端打开本页。', 'This is a regular browser: it cannot directly open desktop account windows. Go back to the campus member panel or open this page in the desktop app.'),
+        T(
+          '桌面端按稳定 officeKey 读取 owner 受控的 providerId + accountUuid 后打开/聚焦对应账号窗口；不会按显示名猜账号、不会自动登录或代发消息。',
+          'The desktop app reads the owner-controlled providerId + accountUuid by stable officeKey, then opens/focuses the matching account window; it will not guess accounts by display name, log in automatically, or send messages.',
+        ),
+        T(
+          `当前目标固定为成员「${s.name}」的专属办公室；不要切换到 Muse 10/13 样板账号。`,
+          `The target is fixed to the private office of member “${s.name}”; do not switch to the Muse 10/13 sample accounts.`,
+        ),
+        T(`当前核对结果：${statusLabel}。`, `Current verification result: ${statusLabel}.`),
       ]
     : [
-        `与 ${s.name}（${studioId}）的对话请在桌面端 Muse Creative Campus 中打开对应 Muse 账号自己的 muse.ai 云端页面。`,
-        '本页不会自动登录、不按显示名猜账号，也不会代发消息；页面内没有文字提交表单。',
-        `当前核对结果：${statusLabel}。`,
+        T(
+          `与 ${s.name}（${studioId}）的对话请在桌面端 Muse Creative Campus 中打开对应 Muse 账号自己的 muse.ai 云端页面。`,
+          `For a conversation with ${s.name} (${studioId}), open the matching Muse account's own muse.ai cloud page in the Muse Creative Campus desktop app.`,
+        ),
+        T(
+          '本页不会自动登录、不按显示名猜账号，也不会代发消息；页面内没有文字提交表单。',
+          'This page will not log in automatically, guess accounts by display name, or send messages; there is no text submission form on the page.',
+        ),
+        T(`当前核对结果：${statusLabel}。`, `Current verification result: ${statusLabel}.`),
       ];
   chatCopyText = copyLines.join('\n');
 
@@ -1080,13 +1283,19 @@ function chatContentHtml() {
       ${chatMetaHtml(s, studioId)}
       ${chatStepsHtml(s, { officeKey: officeMode ? studioId : null, hasDesktop: Boolean(electronDesktop()) })}
       <p class="chat-safety">${officeMode
-        ? '安全边界：本页只按稳定 officeKey 读取当前成员办公室投影；需要桌面端受控路径时才由桌面端 owner 凭证读取 providerId + accountUuid 并打开该账号自己的 muse.ai 窗口。不按显示名猜账号、不自动登录、不代发消息、不把页面文字提交为云端对话，也不会切换到 Muse 10/13 样板账号。'
-        : '安全边界：本页只读取公开花名册状态，不读取或保存账号、Cookie、令牌，也不会调用任意桌面指令。切换工作室会重新核对，不会沿用上一个工作室的对话或待发送内容。'}</p>
+        ? T(
+            '安全边界：本页只按稳定 officeKey 读取当前成员办公室投影；需要桌面端受控路径时才由桌面端 owner 凭证读取 providerId + accountUuid 并打开该账号自己的 muse.ai 窗口。不按显示名猜账号、不自动登录、不代发消息、不把页面文字提交为云端对话，也不会切换到 Muse 10/13 样板账号。',
+            "Security boundary: this page reads only the current member office projection by stable officeKey; only the desktop owner-controlled path reads providerId + accountUuid with owner credentials and opens that account's own muse.ai window. It never guesses accounts by display name, logs in automatically, sends messages, submits on-page text as a cloud conversation, or switches to the Muse 10/13 sample accounts.",
+          )
+        : T(
+            '安全边界：本页只读取公开花名册状态，不读取或保存账号、Cookie、令牌，也不会调用任意桌面指令。切换工作室会重新核对，不会沿用上一个工作室的对话或待发送内容。',
+            "Security boundary: this page reads only public roster state; it never reads or stores accounts, cookies, or tokens, and never invokes arbitrary desktop commands. Switching studios triggers a fresh verification and never reuses the previous studio's conversation or pending text.",
+          )}</p>
       <div class="sheet-actions chat-actions">
-        <button class="btn-primary" type="button" data-chat-retry>重新核对</button>
-        <button class="btn-soft" type="button" data-chat-copy>复制续接说明</button>
-        <button class="btn-soft" type="button" data-chat-greet>轻量招呼（仅动画）</button>
-        <button class="btn-soft" type="button" data-action="close">关闭</button>
+        <button class="btn-primary" type="button" data-chat-retry>${T('重新核对', 'Verify Again')}</button>
+        <button class="btn-soft" type="button" data-chat-copy>${T('复制续接说明', 'Copy Handoff Notes')}</button>
+        <button class="btn-soft" type="button" data-chat-greet>${T('轻量招呼（仅动画）', 'Quick Greeting (Animation Only)')}</button>
+        <button class="btn-soft" type="button" data-action="close">${T('关闭', 'Close')}</button>
       </div>
     </div>
   `;
@@ -1096,11 +1305,17 @@ function renderChatSheet() {
   const s = currentIdentity();
   const targetKey = currentTargetKey();
   return `
-    <div class="sheet-eyebrow"><span>一对一对话</span><span class="badge-live" id="chatBadge">核对中</span><span class="badge-sim">云端对话在 muse.ai 账号窗口</span></div>
-    <h2 id="sheetTitle">与 ${escHtml(s.name)} 对话</h2>
+    <div class="sheet-eyebrow"><span>${T('一对一对话', 'One-on-One Chat')}</span><span class="badge-live" id="chatBadge">${T('核对中', 'Checking')}</span><span class="badge-sim">${T('云端对话在 muse.ai 账号窗口', 'Cloud chat runs in the muse.ai account window')}</span></div>
+    <h2 id="sheetTitle">${T(`与 ${escHtml(s.name)} 对话`, `Chat with ${escHtml(s.name)}`)}</h2>
     <p class="lead">${activeOfficeIdentity
-      ? `当前是 ${escHtml(s.name)} 的专属办公室；「打开云端 Muse 对话页」会打开该成员绑定账号自己的 muse.ai 窗口（沿用独立账号窗口），本页不代发消息。`
-      : '这里负责定位当前工作室并说明桌面端续接方式；真实的 Muse 对话在对应账号自己的 muse.ai 云端页面（独立账号窗口）进行，本页不代发消息。'}</p>
+      ? T(
+          `当前是 ${escHtml(s.name)} 的专属办公室；「打开云端 Muse 对话页」会打开该成员绑定账号自己的 muse.ai 窗口（沿用独立账号窗口），本页不代发消息。`,
+          `This is ${escHtml(s.name)}'s private office; “Open cloud Muse chat page” opens the member's bound account's own muse.ai window (with its separate account window). This page does not send messages for you.`,
+        )
+      : T(
+          '这里负责定位当前工作室并说明桌面端续接方式；真实的 Muse 对话在对应账号自己的 muse.ai 云端页面（独立账号窗口）进行，本页不代发消息。',
+          "This panel identifies the current studio and explains how to continue in the desktop app; real Muse conversations happen on the matching account's own muse.ai cloud page (separate account window), and this page does not send messages for you.",
+        )}</p>
     <div id="chatContent" class="chat-content" data-chat-studio="${escHtml(String(targetKey))}">${chatLoadingHtml()}</div>
   `;
 }
@@ -1119,8 +1334,8 @@ async function hydrateChatSheet() {
     chat.status = 'unlinked';
     const officeChat = buildOfficeChatState(activeOffice);
     if (badge) badge.textContent = electronDesktop()
-      ? (officeChat.accountLinked ? '云端对话入口' : '未登记组织账号')
-      : '普通浏览器';
+      ? (officeChat.accountLinked ? T('云端对话入口', 'Cloud Chat Entry') : T('未登记组织账号', 'No Org Account Registered'))
+      : T('普通浏览器', 'Regular Browser');
     content.innerHTML = chatContentHtml();
     return;
   }
@@ -1132,13 +1347,13 @@ async function hydrateChatSheet() {
   chat.roster = null;
   chat.error = null;
   content.innerHTML = chatLoadingHtml();
-  if (badge) badge.textContent = '核对中';
+  if (badge) badge.textContent = T('核对中', 'Checking');
   const studioId = `muse-${studio}`;
   try {
     const data = await fetchJson('/api/campus/overview');
     if (ui.sheet !== 'chat' || requestId !== chatRequestId || ui.studio !== studio) return;
     if (!data || !Array.isArray(data.muses)) {
-      const error = new Error('园区服务返回了无法识别的花名册数据');
+      const error = new Error(T('园区服务返回了无法识别的花名册数据', 'Campus service returned unrecognized roster data'));
       error.status = 502;
       throw error;
     }
@@ -1146,7 +1361,9 @@ async function hydrateChatSheet() {
     chat.roster = roster;
     chat.status = roster ? 'unlinked' : 'unavailable';
     chat.error = null;
-    if (badge) badge.textContent = roster ? '未绑定桌面账号' : '花名册无此工作室';
+    if (badge) badge.textContent = roster
+      ? T('未绑定桌面账号', 'No Desktop Account Bound')
+      : T('花名册无此工作室', 'Studio Not in Roster');
     content.innerHTML = chatContentHtml();
   } catch (error) {
     if (ui.sheet !== 'chat' || requestId !== chatRequestId || ui.studio !== studio) return;
@@ -1154,7 +1371,7 @@ async function hydrateChatSheet() {
     chat.error = error;
     const offline = !error?.status || error.status === 404;
     chat.status = offline ? 'offline' : 'error';
-    if (badge) badge.textContent = offline ? '未连接' : '读取失败';
+    if (badge) badge.textContent = offline ? T('未连接', 'Not Connected') : T('读取失败', 'Read Failed');
     content.innerHTML = chatContentHtml();
   }
 }
@@ -1166,10 +1383,16 @@ function renderOfficeChatSurface() {
   if (!content) return;
   if (badge) {
     badge.textContent = officeCloudChat.loading
-      ? '核对中'
+      ? T('核对中', 'Checking')
       : officeCloudChat.result
-        ? (officeCloudChat.result.tone === 'success' ? '已请求打开' : officeCloudChat.result.tone === 'warning' ? '需要处理' : '未能打开')
-        : (electronDesktop() ? (activeOffice.accountLinked ? '云端对话入口' : '未登记组织账号') : '普通浏览器');
+        ? (officeCloudChat.result.tone === 'success'
+            ? T('已请求打开', 'Open Requested')
+            : officeCloudChat.result.tone === 'warning'
+              ? T('需要处理', 'Action Needed')
+              : T('未能打开', 'Could Not Open'))
+        : (electronDesktop()
+            ? (activeOffice.accountLinked ? T('云端对话入口', 'Cloud Chat Entry') : T('未登记组织账号', 'No Org Account Registered'))
+            : T('普通浏览器', 'Regular Browser'));
   }
   content.innerHTML = chatContentHtml();
 }
@@ -1183,19 +1406,33 @@ async function openOfficeCloudChatPage() {
   if (!desktop || typeof desktop.openCloudChat !== 'function') {
     officeCloudChat.result = {
       tone: 'warning',
-      title: '当前是普通浏览器',
-      message: '普通浏览器无法直接唤起桌面端 Muse 会话；请回到园区成员面板继续，或在桌面端 Muse Creative Campus 中打开本页。',
+      title: T('当前是普通浏览器', 'Regular Browser is Active'),
+      message: T(
+        '普通浏览器无法直接唤起桌面端 Muse 会话；请回到园区成员面板继续，或在桌面端 Muse Creative Campus 中打开本页。',
+        'A regular browser cannot directly open a desktop Muse session; go back to the campus member panel to continue, or open this page in the Muse Creative Campus desktop app.',
+      ),
     };
     renderOfficeChatSurface();
     return;
   }
   if (office.providerId !== 'muse') {
-    officeCloudChat.result = { tone: 'error', title: '该成员的提供者不是 Muse', message: '当前只支持打开 Muse 账号的云端对话页。' };
+    officeCloudChat.result = {
+      tone: 'error',
+      title: T('该成员的提供者不是 Muse', "This member's provider is not Muse"),
+      message: T('当前只支持打开 Muse 账号的云端对话页。', 'Only Muse account cloud chat pages can be opened right now.'),
+    };
     renderOfficeChatSurface();
     return;
   }
   if (office.accountLinked !== true) {
-    officeCloudChat.result = { tone: 'warning', title: '尚未登记组织账号', message: '该成员尚未登记组织账号（accountLinked=false），无法读取账号绑定或打开云端对话页；不会按显示名猜账号或自动登录。' };
+    officeCloudChat.result = {
+      tone: 'warning',
+      title: T('尚未登记组织账号', 'No Org Account Registered'),
+      message: T(
+        '该成员尚未登记组织账号（accountLinked=false），无法读取账号绑定或打开云端对话页；不会按显示名猜账号或自动登录。',
+        "This member has no registered org account (accountLinked=false), so the account binding cannot be read and the cloud chat page cannot be opened; this page will not guess accounts by display name or log in automatically.",
+      ),
+    };
     renderOfficeChatSurface();
     return;
   }
@@ -1210,8 +1447,11 @@ async function openOfficeCloudChatPage() {
     if (!/^[a-f0-9]{64}$/i.test(token)) {
       officeCloudChat.result = {
         tone: 'error',
-        title: '需要桌面端身份验证',
-        message: '桌面端未提供有效的操作者凭证，无法读取该成员的账号绑定；不会按显示名猜账号，也不会自动登录或发送消息。',
+        title: T('需要桌面端身份验证', 'Desktop Authentication Required'),
+        message: T(
+          '桌面端未提供有效的操作者凭证，无法读取该成员的账号绑定；不会按显示名猜账号，也不会自动登录或发送消息。',
+          "The desktop app did not provide a valid operator credential, so this member's account binding cannot be read; this page will not guess accounts by display name, log in automatically, or send messages.",
+        ),
       };
       return;
     }
@@ -1223,10 +1463,20 @@ async function openOfficeCloudChatPage() {
     let data = null;
     try { data = await response.json(); } catch { /* handled below */ }
     if (!response.ok) {
-      if (response.status === 401) throw new Error('桌面端操作者凭证未通过验证（401），无法读取账号绑定。');
-      if (response.status === 403) throw new Error('需要园区所有者（owner）凭证才能读取账号绑定并打开云端对话页（403）。');
-      if (response.status === 404) throw new Error('未找到该成员的办公室或账号绑定（404）。');
-      throw new Error(data?.message || data?.error || `读取账号绑定失败（HTTP ${response.status}）`);
+      if (response.status === 401) {
+        throw new Error(T('桌面端操作者凭证未通过验证（401），无法读取账号绑定。', 'Desktop operator credential failed verification (401); cannot read the account binding.'));
+      }
+      if (response.status === 403) {
+        throw new Error(T('需要园区所有者（owner）凭证才能读取账号绑定并打开云端对话页（403）。', 'A campus owner credential is required to read the account binding and open the cloud chat page (403).'));
+      }
+      if (response.status === 404) {
+        throw new Error(T('未找到该成员的办公室或账号绑定（404）。', "This member's office or account binding was not found (404)."));
+      }
+      throw new Error(
+        data?.message
+          || data?.error
+          || T(`读取账号绑定失败（HTTP ${response.status}）`, `Failed to read the account binding (HTTP ${response.status})`),
+      );
     }
     const binding = normalizeAccountBinding(data, { officeKey });
     if (activeOfficeIdentity?.officeKey !== officeKey) return;
@@ -1234,25 +1484,47 @@ async function openOfficeCloudChatPage() {
     if (opened?.ok) {
       officeCloudChat.result = {
         tone: 'success',
-        title: '已打开该成员的云端 Muse 对话页',
-        message: `桌面端已打开/聚焦该成员绑定的 Muse 账号窗口${opened.alias ? `（${opened.alias}）` : ''}。对话在该账号自己的 muse.ai 页面进行；本页不会代发消息或自动登录。`,
+        title: T('已打开该成员的云端 Muse 对话页', "Opened this member's cloud Muse chat page"),
+        message: T(
+          `桌面端已打开/聚焦该成员绑定的 Muse 账号窗口${opened.alias ? `（${opened.alias}）` : ''}。对话在该账号自己的 muse.ai 页面进行；本页不会代发消息或自动登录。`,
+          `The desktop app opened/focused this member's bound Muse account window${opened.alias ? ` (${opened.alias})` : ''}. The conversation happens on that account's own muse.ai page; this page will not send messages or log in automatically.`,
+        ),
       };
     } else if (opened?.reason === 'account_not_found') {
       officeCloudChat.result = {
         tone: 'warning',
-        title: '本机桌面端还没有这个 Muse 账号',
-        message: '请在桌面端「账号管理」新增并登录该账号（账号 UUID 需与该成员的账号绑定一致）；不会按显示名猜测或自动登录。',
+        title: T('本机桌面端还没有这个 Muse 账号', 'This Muse account is not in the desktop app yet'),
+        message: T(
+          '请在桌面端「账号管理」新增并登录该账号（账号 UUID 需与该成员的账号绑定一致）；不会按显示名猜测或自动登录。',
+          "Add and sign in to this account in the desktop Account Manager (the account UUID must match this member's binding); this page will not guess by display name or log in automatically.",
+        ),
       };
     } else if (opened?.reason === 'untrusted_caller') {
-      officeCloudChat.result = { tone: 'error', title: '桌面端拒绝了请求', message: '请求来源不是受信任的本地园区 origin，未打开账号窗口。' };
+      officeCloudChat.result = {
+        tone: 'error',
+        title: T('桌面端拒绝了请求', 'The desktop app rejected the request'),
+        message: T('请求来源不是受信任的本地园区 origin，未打开账号窗口。', 'The request did not come from a trusted local campus origin, so no account window was opened.'),
+      };
     } else if (opened?.reason === 'invalid_binding') {
-      officeCloudChat.result = { tone: 'error', title: '账号绑定无效', message: '成员绑定的 providerId 或 accountUuid 不符合 Muse 账号格式，未打开窗口。' };
+      officeCloudChat.result = {
+        tone: 'error',
+        title: T('账号绑定无效', 'Invalid Account Binding'),
+        message: T('成员绑定的 providerId 或 accountUuid 不符合 Muse 账号格式，未打开窗口。', "The member's bound providerId or accountUuid is not a valid Muse account format, so no window was opened."),
+      };
     } else {
-      officeCloudChat.result = { tone: 'error', title: '桌面端未能打开云端对话页', message: '桌面端未返回成功结果，未打开账号窗口；请确认桌面端运行状态后重试。' };
+      officeCloudChat.result = {
+        tone: 'error',
+        title: T('桌面端未能打开云端对话页', 'The desktop app could not open the cloud chat page'),
+        message: T('桌面端未返回成功结果，未打开账号窗口；请确认桌面端运行状态后重试。', 'The desktop app did not return a success result and no account window was opened; check that the desktop app is running and try again.'),
+      };
     }
   } catch (error) {
     if (activeOfficeIdentity?.officeKey === officeKey) {
-      officeCloudChat.result = { tone: 'error', title: '无法打开云端 Muse 对话页', message: error?.message || String(error) };
+      officeCloudChat.result = {
+        tone: 'error',
+        title: T('无法打开云端 Muse 对话页', 'Could not open the cloud Muse chat page'),
+        message: error?.message || String(error),
+      };
     }
   } finally {
     officeCloudChat.loading = false;
@@ -1298,17 +1570,21 @@ async function hydrateSheet(type) {
       content.innerHTML = hallContentHtml(data);
       const tokenInput = document.getElementById('hall-write-token');
       if (tokenInput) tokenInput.value = getWriteToken();
-      if (badge) badge.textContent = '实时数据';
+      if (badge) badge.textContent = T('实时数据', 'Live Data');
     } else {
       const data = await fetchJson('/api/campus/overview');
       if (ui.sheet !== 'account' || requestId !== sheetRequestId) return;
       content.innerHTML = accountContentHtml(data);
-      if (badge) badge.textContent = data?.station?.available ? '账号站已连接' : '未连接';
+      if (badge) {
+        badge.textContent = data?.station?.available
+          ? T('账号站已连接', 'Account Station Connected')
+          : T('未连接', 'Not Connected');
+      }
     }
   } catch (error) {
     if (ui.sheet !== type || requestId !== sheetRequestId) return;
     content.innerHTML = type === 'hall' ? hallUnavailable(error) : accountUnavailable(error);
-    if (badge) badge.textContent = '未连接';
+    if (badge) badge.textContent = T('未连接', 'Not Connected');
   }
 }
 
@@ -1329,7 +1605,7 @@ function readWriteToken() {
 async function submitHallPost(form) {
   const token = readWriteToken();
   if (!token) {
-    setHallStatus('请先填写管理员或 Muse 写入令牌，再发布内容。', true);
+    setHallStatus(T('请先填写管理员或 Muse 写入令牌，再发布内容。', 'Enter an admin or Muse write token before publishing.'), true);
     return;
   }
   const formData = new FormData(form);
@@ -1337,10 +1613,10 @@ async function submitHallPost(form) {
   const body = String(formData.get('body') || '').trim();
   const link = String(formData.get('link') || '').trim();
   if (!title || !body) {
-    setHallStatus('标题和正文都不能为空。', true);
+    setHallStatus(T('标题和正文都不能为空。', 'Title and body cannot be empty.'), true);
     return;
   }
-  setHallStatus('正在发布…');
+  setHallStatus(T('正在发布…', 'Publishing…'));
   try {
     await fetchJson('/api/campus/content/posts', {
       method: 'POST',
@@ -1349,22 +1625,22 @@ async function submitHallPost(form) {
     });
     form.reset();
     await hydrateSheet('hall');
-    showToast('内容已发布到园区内容大厅');
+    showToast(T('内容已发布到园区内容大厅', 'Content published to the campus Content Hall'));
   } catch (error) {
-    setHallStatus(error.message || '发布失败', true);
+    setHallStatus(error.message || T('发布失败', 'Publish failed'), true);
   }
 }
 
 async function submitHallComment(form) {
   const token = readWriteToken();
   if (!token) {
-    setHallStatus('请先填写管理员或 Muse 写入令牌，再评论。', true);
+    setHallStatus(T('请先填写管理员或 Muse 写入令牌，再评论。', 'Enter an admin or Muse write token before commenting.'), true);
     return;
   }
   const postId = form.dataset.postId;
   const body = String(new FormData(form).get('body') || '').trim();
   if (!postId || !body) return;
-  setHallStatus('正在发送评论…');
+  setHallStatus(T('正在发送评论…', 'Sending comment…'));
   try {
     await fetchJson(`/api/campus/content/posts/${encodeURIComponent(postId)}/comments`, {
       method: 'POST',
@@ -1372,16 +1648,16 @@ async function submitHallComment(form) {
       body: JSON.stringify({ body, authorName: 'Muse Creative Campus' }),
     });
     await hydrateSheet('hall');
-    showToast('评论已发送');
+    showToast(T('评论已发送', 'Comment sent'));
   } catch (error) {
-    setHallStatus(error.message || '评论失败', true);
+    setHallStatus(error.message || T('评论失败', 'Comment failed'), true);
   }
 }
 
 async function likeHallPost(postId) {
   const token = readWriteToken();
   if (!token) {
-    setHallStatus('请先填写管理员或 Muse 写入令牌，再点赞。', true);
+    setHallStatus(T('请先填写管理员或 Muse 写入令牌，再点赞。', 'Enter an admin or Muse write token before liking.'), true);
     return;
   }
   try {
@@ -1391,9 +1667,9 @@ async function likeHallPost(postId) {
       body: '{}',
     });
     await hydrateSheet('hall');
-    showToast('已更新点赞');
+    showToast(T('已更新点赞', 'Like updated'));
   } catch (error) {
-    setHallStatus(error.message || '点赞失败', true);
+    setHallStatus(error.message || T('点赞失败', 'Like failed'), true);
   }
 }
 
@@ -1401,38 +1677,55 @@ function renderMoreSheet() {
   const s = currentIdentity();
   const isOffice = !!activeOfficeIdentity;
   return `
-    <div class="sheet-eyebrow"><span>更多</span><span class="badge-sim">${isOffice ? '成员办公室 · 本地模拟' : '样板间 · 本地模拟'}</span></div>
-    <h2 id="sheetTitle">${isOffice ? '成员办公室入口与设置' : '工作室入口与设置'}</h2>
+    <div class="sheet-eyebrow"><span>${T('更多', 'More')}</span><span class="badge-sim">${isOffice ? T('成员办公室 · 本地模拟', 'Member Office · Local Simulation') : T('样板间 · 本地模拟', 'Showroom · Local Simulation')}</span></div>
+    <h2 id="sheetTitle">${isOffice ? T('成员办公室入口与设置', 'Member Office Entries & Settings') : T('工作室入口与设置', 'Studio Entries & Settings')}</h2>
     <p class="lead">${isOffice
-      ? `当前是 ${escHtml(s.name)} 的专属办公室（<code>${escHtml(activeOfficeIdentity.officeKey)}</code>）。3D 场景与角色状态为本地模拟；真实对话在成员绑定账号自己的 muse.ai 云端页面（沿用独立账号窗口）。`
-      : '3D 样板间与角色状态为本地模拟；内容大厅与账号借用站已接入本机园区服务，没有连接成功时会明确显示离线状态。'}</p>
+      ? T(
+          `当前是 ${escHtml(s.name)} 的专属办公室（<code>${escHtml(activeOfficeIdentity.officeKey)}</code>）。3D 场景与角色状态为本地模拟；真实对话在成员绑定账号自己的 muse.ai 云端页面（沿用独立账号窗口）。`,
+          `This is ${escHtml(s.name)}'s private office (<code>${escHtml(activeOfficeIdentity.officeKey)}</code>). The 3D scene and character state are local simulations; real conversations happen on the member's bound account's own muse.ai cloud page (with its separate account window).`,
+        )
+      : T(
+          '3D 样板间与角色状态为本地模拟；内容大厅与账号借用站已接入本机园区服务，没有连接成功时会明确显示离线状态。',
+          'The 3D showroom and character state are local simulations; the Content Hall and Account Station connect to the local campus service and clearly show an offline state when unavailable.',
+        )}</p>
     <div class="sheet-nav">
       <button type="button" data-panel="chat">
         <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M5 6.5h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H10l-4.4 3v-3H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"/><path d="M8 11h8M8 14h5"/></svg></span>
-        <span class="nav-copy"><strong>与 ${escHtml(s.name)} 对话 <em class="nav-tag">云端 Muse 对话页</em></strong><small>打开成员绑定账号的 muse.ai 窗口，或回到成员面板</small></span>
+        <span class="nav-copy"><strong>${T(`与 ${escHtml(s.name)} 对话`, `Chat with ${escHtml(s.name)}`)} <em class="nav-tag">${T('云端 Muse 对话页', 'Cloud Muse Chat Page')}</em></strong><small>${T("打开成员绑定账号的 muse.ai 窗口，或回到成员面板", "Open the member's bound account muse.ai window, or go back to the member panel")}</small></span>
         <span class="nav-arrow">›</span>
       </button>
       <button type="button" data-panel="hall">
         <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M4 20V9.5L12 4l8 5.5V20M9 20v-6h6v6"/></svg></span>
-        <span class="nav-copy"><strong>内容大厅 <em class="nav-tag">已接入</em></strong><small>阅读、发布、评论、点赞与审核</small></span>
+        <span class="nav-copy"><strong>${T('内容大厅', 'Content Hall')} <em class="nav-tag">${T('已接入', 'Connected')}</em></strong><small>${T('阅读、发布、评论、点赞与审核', 'Read, publish, comment, like, and moderate')}</small></span>
         <span class="nav-arrow">›</span>
       </button>
       <button type="button" data-panel="account">
         <span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="13" rx="3"/><path d="M8 6V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1M4 11h16M10.5 14h3"/></svg></span>
-        <span class="nav-copy"><strong>账号借用站 <em class="nav-tag">已接入</em></strong><small>账号站状态、排队与固定 IP 校验</small></span>
+        <span class="nav-copy"><strong>${T('账号借用站', 'Account Station')} <em class="nav-tag">${T('已接入', 'Connected')}</em></strong><small>${T('账号站状态、排队与固定 IP 校验', 'Account station status, queue, and fixed IP verification')}</small></span>
         <span class="nav-arrow">›</span>
       </button>
       <button type="button" data-panel="debug">
         <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M10 14v6"/></svg></span>
-        <span class="nav-copy"><strong>场景调试</strong><small>手动时刻、光照、天气与视角</small></span>
+        <span class="nav-copy"><strong>${T('场景调试', 'Scene Debug')}</strong><small>${T('手动时刻、光照、天气与视角', 'Manual hour, lighting, weather, and view')}</small></span>
         <span class="nav-arrow">›</span>
       </button>
     </div>
     <div class="placeholder-card">
-      <h3>操作提示</h3>
-      <p>单指拖拽旋转 · 双指缩放 · 双指拖动平移 · 点击角色、落地灯、窗帘、沙发、床、书桌、唱片机互动。桌面端可用鼠标拖拽、滚轮缩放、Shift 拖拽平移；键盘按 <kbd>C</kbd> 打开当前${isOffice ? '成员' : ' Muse '}的对话入口，按 <kbd>G</kbd> 让角色轻量招呼。</p>
+      <h3>${T('操作提示', 'Tips')}</h3>
+      <p>${T(
+        `单指拖拽旋转 · 双指缩放 · 双指拖动平移 · 点击角色、落地灯、窗帘、沙发、床、书桌、唱片机互动。桌面端可用鼠标拖拽、滚轮缩放、Shift 拖拽平移；键盘按 <kbd>C</kbd> 打开当前${isOffice ? '成员' : ' Muse '}的对话入口，按 <kbd>G</kbd> 让角色轻量招呼。`,
+        `Drag with one finger to rotate · pinch to zoom · drag with two fingers to pan · click the character, floor lamp, curtain, sofa, bed, desk, or record player to interact. On desktop use mouse drag, scroll to zoom, and Shift-drag to pan; press <kbd>C</kbd> to open the current ${isOffice ? 'member' : 'Muse'}'s chat entry, or <kbd>G</kbd> for a quick greeting.`,
+      )}</p>
     </div>
-    <p class="fine">${isOffice ? `此地址由稳定 officeKey 固定：${escHtml(activeOfficeIdentity.officeKey)}；组织聘用、换岗或退回人才市场不会改变地址。` : '所有状态、天气、光照与专注时长均为本地模拟，不来自真实 API。'}</p>
+    <p class="fine">${isOffice
+      ? T(
+          `此地址由稳定 officeKey 固定：${escHtml(activeOfficeIdentity.officeKey)}；组织聘用、换岗或退回人才市场不会改变地址。`,
+          `This address is fixed by the stable officeKey: ${escHtml(activeOfficeIdentity.officeKey)}; hiring, role changes, or returning to the talent pool will not change the address.`,
+        )
+      : T(
+          '所有状态、天气、光照与专注时长均为本地模拟，不来自真实 API。',
+          'All states, weather, lighting, and focus time are local simulations, not from a real API.',
+        )}</p>
   `;
 }
 
@@ -1453,11 +1746,14 @@ function renderDebugSheet() {
     .join('');
   const studioGroup = activeOfficeIdentity
     ? `<div class="debug-group">
-        <h3>成员办公室 <span>由稳定 officeKey 固定</span></h3>
-        <p class="debug-note">${escHtml(activeOfficeIdentity.name)} · <code>${escHtml(activeOfficeIdentity.officeKey)}</code><br />此入口不会切换到 Muse 10/13 样板工作室。</p>
+        <h3>${T('成员办公室', 'Member Office')} <span>${T('由稳定 officeKey 固定', 'Fixed by the stable officeKey')}</span></h3>
+        <p class="debug-note">${T(
+          `${escHtml(activeOfficeIdentity.name)} · <code>${escHtml(activeOfficeIdentity.officeKey)}</code><br />此入口不会切换到 Muse 10/13 样板工作室。`,
+          `${escHtml(activeOfficeIdentity.name)} · <code>${escHtml(activeOfficeIdentity.officeKey)}</code><br />This entry never switches to the Muse 10/13 sample studio.`,
+        )}</p>
       </div>`
     : `<div class="debug-group">
-        <h3>工作室 <span>同一间样板房，不同角色</span></h3>
+        <h3>${T('工作室', 'Studio')} <span>${T('同一间样板房，不同角色', 'Same showroom, different characters')}</span></h3>
         <div class="debug-seg" id="debugStudioSeg">${Object.values(STUDIOS)
           .map(
             (s) =>
@@ -1466,36 +1762,36 @@ function renderDebugSheet() {
           .join('')}</div>
       </div>`;
   return `
-    <div class="sheet-eyebrow"><span>场景调试</span><span class="badge-sim">全部为本地模拟</span></div>
-    <h2 id="sheetTitle">光照、时间与天气</h2>
-    <p class="lead">用下面的控件预览任意时刻、天气与工作室。状态、天气和光照都是本地模拟，不来自真实 API。</p>
+    <div class="sheet-eyebrow"><span>${T('场景调试', 'Scene Debug')}</span><span class="badge-sim">${T('全部为本地模拟', 'All Local Simulation')}</span></div>
+    <h2 id="sheetTitle">${T('光照、时间与天气', 'Lighting, Time & Weather')}</h2>
+    <p class="lead">${T('用下面的控件预览任意时刻、天气与工作室。状态、天气和光照都是本地模拟，不来自真实 API。', 'Use the controls below to preview any time, weather, and studio. States, weather, and lighting are all local simulations, not from a real API.')}</p>
     <div class="debug-group">
-      <h3>手动时刻 <span id="debugHourOut">${formatHour(hour)}</span></h3>
+      <h3>${T('手动时刻', 'Manual Hour')} <span id="debugHourOut">${formatHour(hour)}</span></h3>
       <div class="range-row">
-        <input id="debugHour" type="range" min="0" max="23" step="1" value="${hour}" aria-label="手动时刻" />
-        <span class="range-out" id="debugPhaseOut">${night ? '夜晚' : '白天'}</span>
+        <input id="debugHour" type="range" min="0" max="23" step="1" value="${hour}" aria-label="${T('手动时刻', 'Manual hour')}" />
+        <span class="range-out" id="debugPhaseOut">${night ? T('夜晚', 'Night') : T('白天', 'Day')}</span>
       </div>
-      <p class="debug-note">拖动后进入手动时刻并实时预览；点「自动」恢复跟随本地时间。</p>
+      <p class="debug-note">${T('拖动后进入手动时刻并实时预览；点「自动」恢复跟随本地时间。', 'Dragging switches to a manual hour with a live preview; click “Auto” to follow local time again.')}</p>
     </div>
     <div class="debug-group">
-      <h3>光照模式 <span>当前：${ui.lightMode === 'manual' ? '手动时刻' : LIGHT_LABEL[ui.lightMode]}</span></h3>
+      <h3>${T('光照模式', 'Lighting Mode')} <span>${T(`当前：${ui.lightMode === 'manual' ? '手动时刻' : LIGHT_LABEL[ui.lightMode]}`, `Current: ${ui.lightMode === 'manual' ? 'Manual hour' : LIGHT_LABEL[ui.lightMode]}`)}</span></h3>
       <div class="debug-seg" id="debugLightSeg">${lightButtons}</div>
     </div>
     <div class="debug-group">
-      <h3>模拟天气 <span>不来自真实天气 API</span></h3>
+      <h3>${T('模拟天气', 'Simulated Weather')} <span>${T('不来自真实天气 API', 'Not from a real weather API')}</span></h3>
       <div class="debug-seg" id="debugWeatherSeg">${weatherButtons}</div>
     </div>
     ${studioGroup}
     <div class="debug-group">
-      <h3>视角</h3>
+      <h3>${T('视角', 'View')}</h3>
       <div class="debug-seg">
-        <button type="button" data-action="reset-view">重置视角</button>
-        <button type="button" data-action="panorama" class="${controls && controls.isPanorama ? 'active' : ''}">看全景</button>
+        <button type="button" data-action="reset-view">${T('重置视角', 'Reset View')}</button>
+        <button type="button" data-action="panorama" class="${controls && controls.isPanorama ? 'active' : ''}">${T('看全景', 'Panorama')}</button>
       </div>
     </div>
     <p class="fine" id="debugSummary">${debugSummaryText()}</p>
     <div class="sheet-actions">
-      <button class="btn-primary" type="button" data-action="close">回到工作室</button>
+      <button class="btn-primary" type="button" data-action="close">${T('回到工作室', 'Back to Studio')}</button>
     </div>
   `;
 }
@@ -1503,8 +1799,13 @@ function renderDebugSheet() {
 function debugSummaryText() {
   const w = WEATHER[ui.weather];
   const s = currentIdentity();
-  const lightText = ui.lightMode === 'manual' ? `手动时刻 ${formatHour(ui.manualHour)}` : LIGHT_LABEL[ui.lightMode] || '自动';
-  return `当前：${s.name} · ${s.museName} ｜ ${STATE_LABEL[ui.state] || '空闲'} ｜ 光照：${lightText}（${ui.phase === 'night' ? '夜晚' : '白天'}） ｜ 模拟天气 ${w.label} ${w.temp}°C ｜ 专注 ${formatDuration(ui.workSeconds)}`;
+  const lightText = ui.lightMode === 'manual'
+    ? T(`手动时刻 ${formatHour(ui.manualHour)}`, `Manual ${formatHour(ui.manualHour)}`)
+    : LIGHT_LABEL[ui.lightMode] || T('自动', 'Auto');
+  return T(
+    `当前：${s.name} · ${s.museName} ｜ ${STATE_LABEL[ui.state] || '空闲'} ｜ 光照：${lightText}（${ui.phase === 'night' ? '夜晚' : '白天'}） ｜ 模拟天气 ${w.label} ${w.temp}°C ｜ 专注 ${formatDuration(ui.workSeconds)}`,
+    `Current: ${s.name} · ${s.museName} | ${STATE_LABEL[ui.state] || 'Idle'} | Lighting: ${lightText} (${ui.phase === 'night' ? 'night' : 'day'}) | Simulated weather ${w.label} ${w.temp}°C | Focus ${formatDuration(ui.workSeconds)}`,
+  );
 }
 
 function syncDebugSheet() {
@@ -1517,14 +1818,19 @@ function syncDebugSheet() {
   const out = $('#debugHourOut');
   if (out) out.textContent = formatHour(hour);
   const phaseOut = $('#debugPhaseOut');
-  if (phaseOut) phaseOut.textContent = night ? '夜晚' : '白天';
+  if (phaseOut) phaseOut.textContent = night ? T('夜晚', 'Night') : T('白天', 'Day');
   $$('#debugLightSeg [data-debug-light]').forEach((b) => b.classList.toggle('active', b.dataset.debugLight === ui.lightMode));
   $$('#debugWeatherSeg [data-debug-weather]').forEach((b) => b.classList.toggle('active', b.dataset.debugWeather === ui.weather));
   $$('#debugStudioSeg [data-debug-studio]').forEach((b) => b.classList.toggle('active', Number(b.dataset.debugStudio) === ui.studio));
   const summary = $('#debugSummary');
   if (summary) summary.textContent = debugSummaryText();
   const lightGroupTitle = $('#debugLightSeg')?.parentElement?.querySelector('h3 span');
-  if (lightGroupTitle) lightGroupTitle.textContent = `当前：${ui.lightMode === 'manual' ? '手动时刻' : LIGHT_LABEL[ui.lightMode]}`;
+  if (lightGroupTitle) {
+    lightGroupTitle.textContent = T(
+      `当前：${ui.lightMode === 'manual' ? '手动时刻' : LIGHT_LABEL[ui.lightMode]}`,
+      `Current: ${ui.lightMode === 'manual' ? 'Manual hour' : LIGHT_LABEL[ui.lightMode]}`,
+    );
+  }
   const panoBtn = $('[data-action="panorama"]', dom.sheetBody);
   if (panoBtn) panoBtn.classList.toggle('active', !!(controls && controls.isPanorama));
 }
@@ -1540,7 +1846,11 @@ function renderSheet(type) {
 function openSheet(type) {
   if (!dom.sheet) return;
   if (type === 'chat' && !(activeOfficeIdentity || ui.ready)) {
-    showToast(officeEntry ? '正在核对成员办公室，请稍候…' : '3D 工作室仍在加载，请稍候…');
+    showToast(
+      officeEntry
+        ? T('正在核对成员办公室，请稍候…', 'Checking the member office, please wait…')
+        : T('3D 工作室仍在加载，请稍候…', 'The 3D studio is still loading, please wait…'),
+    );
     return;
   }
   ui.sheet = type;
@@ -1589,7 +1899,11 @@ function handleSheetClick(e) {
   }
   if (target.dataset.chatCopy !== undefined) {
     void copyPlainText(chatCopyText).then((ok) => {
-      showToast(ok ? '已复制桌面端续接说明' : '复制失败，请手动选择下方步骤');
+      showToast(
+        ok
+          ? T('已复制桌面端续接说明', 'Desktop handoff notes copied')
+          : T('复制失败，请手动选择下方步骤', 'Copy failed; please select the steps below manually'),
+      );
     });
     return;
   }
@@ -1635,7 +1949,7 @@ function handleSheetClick(e) {
   } else if (action === 'reset-view') {
     if (controls) controls.resetView();
     if (dom.panoramaBtn) dom.panoramaBtn.classList.remove('active');
-    showToast('视角已重置');
+    showToast(T('视角已重置', 'View reset'));
     syncDebugSheet();
   } else if (action === 'panorama') {
     if (controls) controls.togglePanorama();
@@ -1676,7 +1990,9 @@ function wireUi() {
     btn.addEventListener('click', () => {
       if (!ui.ready) return;
       const s = btn.dataset.state;
-      setUiState(s, { toast: `已切换模拟状态：${STATE_LABEL[s]}` });
+      setUiState(s, {
+        toast: T(`已切换模拟状态：${STATE_LABEL[s]}`, `Simulated state switched: ${STATE_LABEL[s]}`),
+      });
     });
   });
   $$('[data-studio]', dom.studioSeg).forEach((btn) => {
@@ -1705,7 +2021,7 @@ function wireUi() {
       if (!controls) return;
       controls.resetView();
       if (dom.panoramaBtn) dom.panoramaBtn.classList.remove('active');
-      showToast('视角已重置');
+      showToast(T('视角已重置', 'View reset'));
       syncDebugSheet();
     });
   }
@@ -1714,7 +2030,11 @@ function wireUi() {
       if (!controls) return;
       const on = controls.togglePanorama();
       dom.panoramaBtn.classList.toggle('active', on);
-      showToast(on ? '全景视角 · 拖拽可继续环顾' : '已回到默认视角');
+      showToast(
+        on
+          ? T('全景视角 · 拖拽可继续环顾', 'Panorama view · drag to keep looking around')
+          : T('已回到默认视角', 'Back to the default view'),
+      );
       syncDebugSheet();
     });
   }
@@ -1821,43 +2141,63 @@ function showFallback(message) {
 }
 
 function showOfficeFailure(title, message, officeKey = null) {
+  const fallbackTitle = T('无法打开成员办公室', 'Could not open the member office');
+  const fallbackMessage = T('无法确认当前成员办公室，正在停止加载。', 'Could not confirm the current member office; stopping the load.');
   if (dom.loading) {
     dom.loading.classList.add('done');
     dom.loading.setAttribute('aria-hidden', 'true');
   }
   if (dom.officeFailure) dom.officeFailure.hidden = false;
-  if (dom.officeFailureTitle) dom.officeFailureTitle.textContent = title || '无法打开成员办公室';
-  if (dom.officeFailureText) dom.officeFailureText.textContent = message || '无法确认当前成员办公室，正在停止加载。';
-  document.title = `${title || '无法打开成员办公室'} | Muse Creative Campus`;
+  if (dom.officeFailureTitle) dom.officeFailureTitle.textContent = title || fallbackTitle;
+  if (dom.officeFailureText) dom.officeFailureText.textContent = message || fallbackMessage;
+  document.title = `${title || fallbackTitle} | Muse Creative Campus`;
   document.documentElement.dataset.officeReady = 'error';
   window.__MUSE_OFFICE_FAILED__ = true;
   window.__MUSE_OFFICE_ERROR__ = {
-    title: title || '无法打开成员办公室',
-    message: message || '无法确认当前成员办公室，正在停止加载。',
+    title: title || fallbackTitle,
+    message: message || fallbackMessage,
     officeKey,
   };
 }
 
 function officeFailureText(error, key) {
   const status = error && error.status;
-  const reason = error && error.message ? String(error.message) : '未知错误';
+  const reason = error && error.message ? String(error.message) : T('未知错误', 'Unknown error');
   if (status === 404) {
-    return `未找到办公室 ${key}；该 officeKey 无效、成员已不存在或组织数据尚未同步。不会回落到 Muse 10/13 样板工作室。`;
+    return T(
+      `未找到办公室 ${key}；该 officeKey 无效、成员已不存在或组织数据尚未同步。不会回落到 Muse 10/13 样板工作室。`,
+      `Office ${key} was not found; the officeKey is invalid, the member no longer exists, or the org data has not synced yet. This page will not fall back to the Muse 10/13 sample studio.`,
+    );
   }
-  if (status === 400 || /数据|标识|成员|格式/.test(reason)) {
-    return `${reason}。无法确认当前成员目标，不会回落到 Muse 10/13 样板工作室。`;
+  if (status === 400 || /数据|标识|成员|格式|data|identifier|member|format/i.test(reason)) {
+    return T(
+      `${reason}。无法确认当前成员目标，不会回落到 Muse 10/13 样板工作室。`,
+      `${reason}. Could not confirm the current member target; this page will not fall back to the Muse 10/13 sample studio.`,
+    );
   }
-  return `读取成员办公室失败：${reason}。请确认园区后端已启动后重试；不会回落到 Muse 10/13 样板工作室。`;
+  return T(
+    `读取成员办公室失败：${reason}。请确认园区后端已启动后重试；不会回落到 Muse 10/13 样板工作室。`,
+    `Failed to read the member office: ${reason}. Make sure the campus backend is running and try again; this page will not fall back to the Muse 10/13 sample studio.`,
+  );
 }
 
 function applyOfficeIdentity() {
   if (!activeOfficeIdentity) return;
-  document.title = `${activeOfficeIdentity.name} 的专属办公室 | Muse Creative Campus`;
+  document.title = T(
+    `${activeOfficeIdentity.name} 的专属办公室 | Muse Creative Campus`,
+    `${activeOfficeIdentity.name} — Private Office | Muse Creative Campus`,
+  );
   document.documentElement.dataset.officeReady = 'ready';
   document.documentElement.dataset.officeKey = activeOfficeIdentity.officeKey;
   if (dom.app) {
     dom.app.dataset.mode = 'office';
     dom.app.dataset.officeKey = activeOfficeIdentity.officeKey;
+    if (activeOfficeIdentity.appearance && activeOfficeIdentity.appearance.theme) {
+      dom.app.dataset.officeTheme = activeOfficeIdentity.appearance.theme;
+    }
+    if (activeOfficeLayout) {
+      dom.app.dataset.officeLayout = activeOfficeLayout.key;
+    }
   }
   updateStudioUI();
   updateChatEntryUI();
@@ -1944,17 +2284,23 @@ function frame(nowMs) {
 async function boot() {
   cacheDom();
   officeEntry = isOfficeEntryLocation(window.location, document);
+  if (window.CampusUi && typeof window.CampusUi.applyStaticI18n === 'function') {
+    window.CampusUi.applyStaticI18n(staticI18nDict(officeEntry));
+  }
   wireUi();
   wireCanvas();
   if (officeEntry) {
     updateOfficeReturnLinks(null);
     const loadingSub = document.querySelector('.loading-sub');
-    if (loadingSub) loadingSub.textContent = '正在核对成员办公室…';
+    if (loadingSub) loadingSub.textContent = T('正在核对成员办公室…', 'Checking the member office…');
     const key = officeKeyFromLocation(window.location);
     if (!isValidOfficeKey(key)) {
       showOfficeFailure(
-        '缺少有效的成员办公室标识',
-        '地址必须包含稳定的 officeKey（格式 muse_ + 24 位十六进制）。无法确认目标成员，不会回落到 Muse 10/13 样板工作室。',
+        T('缺少有效的成员办公室标识', 'Missing a valid member office identifier'),
+        T(
+          '地址必须包含稳定的 officeKey（格式 muse_ + 24 位十六进制）。无法确认目标成员，不会回落到 Muse 10/13 样板工作室。',
+          'The address must include a stable officeKey (format muse_ + 24 hex characters). The target member cannot be confirmed, and this page will not fall back to the Muse 10/13 sample studio.',
+        ),
         key,
       );
       return;
@@ -1968,10 +2314,11 @@ async function boot() {
         activeOffice.appearance || null,
         window.MuseCampusOfficeAppearance || null,
       );
+      activeOfficeLayout = resolveOfficeLayout(activeOfficeAppearance.layout);
       ui.studio = null;
       applyOfficeIdentity();
     } catch (error) {
-      showOfficeFailure('无法打开成员办公室', officeFailureText(error, key), key);
+      showOfficeFailure(T('无法打开成员办公室', 'Could not open the member office'), officeFailureText(error, key), key);
       updateOfficeReturnLinks(null);
       return;
     }
@@ -1991,7 +2338,10 @@ async function boot() {
   }
 
   if (!webglAvailable()) {
-    showFallback('当前浏览器没有可用的 WebGL 渲染环境。请开启硬件加速，或换用较新版本的 Chrome / Edge / Safari 后重试。');
+    showFallback(T(
+      '当前浏览器没有可用的 WebGL 渲染环境。请开启硬件加速，或换用较新版本的 Chrome / Edge / Safari 后重试。',
+      'This browser has no available WebGL rendering environment. Enable hardware acceleration or try a newer version of Chrome / Edge / Safari and retry.',
+    ));
     return;
   }
 
@@ -2005,7 +2355,10 @@ async function boot() {
     });
   } catch (err) {
     console.warn('[muse] WebGL renderer creation failed', err);
-    showFallback('3D 渲染器初始化失败。请确认浏览器已启用 WebGL 与硬件加速后重试。');
+    showFallback(T(
+      '3D 渲染器初始化失败。请确认浏览器已启用 WebGL 与硬件加速后重试。',
+      'Failed to initialize the 3D renderer. Make sure WebGL and hardware acceleration are enabled, then retry.',
+    ));
     return;
   }
   currentPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
@@ -2034,6 +2387,8 @@ async function boot() {
       renderer,
       reducedMotion,
       studioName: currentIdentity().name,
+      appearance: activeOfficeAppearance,
+      layout: activeOfficeLayout,
     });
     room.setPhase(initialNight, { immediate: true, lampOn: initialNight });
     room.setWeather(ui.weather);
@@ -2042,6 +2397,7 @@ async function boot() {
       initialState,
       studio: activeOfficeIdentity ? 10 : ui.studio,
       onStateChange: onMuseStateChange,
+      layout: activeOfficeLayout,
     });
     if (activeOfficeIdentity) {
       if (room && typeof room.setStudio === 'function') room.setStudio(activeOfficeIdentity.name);
@@ -2071,7 +2427,10 @@ async function boot() {
     clockTimer = setInterval(() => updateClock(false), 1000);
   } catch (err) {
     console.error('[muse] Failed to initialise the studio', err);
-    showFallback('3D 场景初始化时遇到问题，请刷新页面重试；如果仍然失败，请检查浏览器是否支持 WebGL。');
+    showFallback(T(
+      '3D 场景初始化时遇到问题，请刷新页面重试；如果仍然失败，请检查浏览器是否支持 WebGL。',
+      'Something went wrong while initializing the 3D scene. Refresh the page and retry; if it still fails, check whether the browser supports WebGL.',
+    ));
   }
 }
 
@@ -2121,7 +2480,9 @@ function wireDebugApi() {
     renderer,
     ui,
     actions: {
-      setState: (s) => setUiState(s, { toast: `已切换模拟状态：${STATE_LABEL[s] || s}` }),
+      setState: (s) => setUiState(s, {
+        toast: T(`已切换模拟状态：${STATE_LABEL[s] || s}`, `Simulated state switched: ${STATE_LABEL[s] || s}`),
+      }),
       setLightMode: (m) => setLightMode(m),
       setManualHour: (h) => setManualHour(h),
       setWeather: (w) => setWeather(w),

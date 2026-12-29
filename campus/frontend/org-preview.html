@@ -7,131 +7,135 @@
   <title>集团组织与专属办公室（本地预览） · Muse Creative Campus</title>
   <link rel="stylesheet" href="/preview/cloud-office.css" />
   <link rel="stylesheet" href="/org-preview.css" />
+  <link rel="stylesheet" href="/org-preview-light.css" />
+  <script src="/ui-boot.js"></script>
+  <script src="/ui-shell.js"></script>
 </head>
 <body data-org-preview>
   <header class="top org-top">
     <div>
-      <a id="org-back" href="/org-preview.html">← 返回集团组织</a>
-      <h1>集团组织与专属办公室</h1>
-      <p class="org-subtitle">本地隔离预览：只读取最小组织投影，不暴露账号 UUID、私聊、任务正文或 owner token。</p>
+      <a id="org-back" href="/org-preview.html" data-i18n="backToOrg">← 返回集团组织</a>
+      <h1 data-i18n="pageHeading">集团组织与专属办公室</h1>
+      <p class="org-subtitle" data-i18n="subtitle">本地隔离预览：只读取最小组织投影，不暴露账号 UUID、私聊、任务正文或 owner token。</p>
     </div>
     <div class="org-top-side">
-      <a id="org-scene-link" class="org-scene-link" href="/campus-overview.html">3D 员工总景 →</a>
-      <span id="org-source-badge" class="org-badge">连接中</span>
-      <span id="org-connection" role="status">连接中</span>
+      <div class="org-ui-prefs" role="group" aria-label="界面语言与主题" data-i18n-attr="aria-label=uiPrefsAria" data-ui-prefs></div>
+      <a id="org-scene-link" class="org-scene-link" href="/campus-overview.html" data-i18n="sceneLink">3D 员工总景 →</a>
+      <span id="org-source-badge" class="org-badge" data-i18n="connecting">连接中</span>
+      <span id="org-connection" role="status" data-i18n="connecting">连接中</span>
     </div>
   </header>
 
   <main>
     <section id="org-banner" class="org-banner" aria-live="polite"></section>
 
-    <section class="org-token-row" aria-label="本地管理员令牌">
-      <label>本地管理员令牌（可选，仅用于雇佣/退回/创建组织等写操作；只保存在当前标签页）
-        <input id="org-admin-token" type="password" autocomplete="off" spellcheck="false" placeholder="从本地 tokens.json 读取，不要粘贴到聊天或日志" />
+    <section class="org-token-row" aria-label="本地管理员令牌" data-i18n-attr="aria-label=adminTokenSectionAria">
+      <label><span data-i18n="adminTokenLabel">本地管理员令牌（可选，仅用于雇佣/退回/创建组织等写操作；只保存在当前标签页）</span>
+        <input id="org-admin-token" type="password" autocomplete="off" spellcheck="false" placeholder="从本地 tokens.json 读取，不要粘贴到聊天或日志" data-i18n-attr="placeholder=adminTokenPlaceholder" />
       </label>
-      <button id="org-token-apply" type="button">应用令牌</button>
-      <button id="org-token-clear" type="button">清除令牌</button>
-      <span id="org-auth-state" class="help">当前只读</span>
+      <button id="org-token-apply" type="button" data-i18n="applyToken">应用令牌</button>
+      <button id="org-token-clear" type="button" data-i18n="clearToken">清除令牌</button>
+      <span id="org-auth-state" class="help" data-i18n="readOnly">当前只读</span>
     </section>
 
     <section id="org-summary" class="org-summary" aria-live="polite"></section>
 
-    <section id="org-view" aria-label="集团组织总览">
+    <section id="org-view" aria-label="集团组织总览" data-i18n-attr="aria-label=orgViewAria">
       <div class="org-head">
         <div>
-          <h2>集团组织</h2>
+          <h2 data-i18n="orgHeading">集团组织</h2>
           <p id="org-view-note" class="help"></p>
         </div>
         <div class="org-head-actions">
-          <a class="org-scene-link org-scene-inline" href="/campus-overview.html">3D 员工总景 →</a>
-          <button type="button" id="org-home" data-org-home>集团总览</button>
+          <a class="org-scene-link org-scene-inline" href="/campus-overview.html" data-i18n="sceneLink">3D 员工总景 →</a>
+          <button type="button" id="org-home" data-org-home data-i18n="home">集团总览</button>
         </div>
       </div>
       <div id="org-overview" class="org-grid"></div>
       <div id="org-detail" class="org-detail" hidden></div>
     </section>
 
-    <section id="office-view" class="org-office" hidden aria-label="专属办公室"></section>
+    <section id="office-view" class="org-office" hidden aria-label="专属办公室" data-i18n-attr="aria-label=officeViewAria"></section>
 
-    <section id="org-meetings" class="org-meetings" aria-label="共享会议室成员视角">
+    <section id="org-meetings" class="org-meetings" aria-label="共享会议室成员视角" data-i18n-attr="aria-label=meetingsAria">
       <div class="org-head">
         <div>
-          <h2>共享会议室（成员视角）</h2>
-          <p class="help">使用成员自己的 Worker Token，只显示本人主持或受邀的会议与发言/纪要；管理员令牌不用于此面板。未受邀者与待聘成员看不到会议。</p>
+          <h2 data-i18n="meetingsHeading">共享会议室（成员视角）</h2>
+          <p class="help" data-i18n="meetingsHelp">使用成员自己的 Worker Token，只显示本人主持或受邀的会议与发言/纪要；管理员令牌不用于此面板。未受邀者与待聘成员看不到会议。</p>
         </div>
       </div>
       <div id="org-meeting-rooms" class="org-room-list"></div>
       <div class="org-token-row">
-        <label>成员 Worker Token（仅保存在当前标签页）
-          <input id="org-member-token" type="password" autocomplete="off" spellcheck="false" placeholder="合成/本地成员的 office Worker Token" />
+        <label><span data-i18n="memberTokenLabel">成员 Worker Token（仅保存在当前标签页）</span>
+          <input id="org-member-token" type="password" autocomplete="off" spellcheck="false" placeholder="合成/本地成员的 office Worker Token" data-i18n-attr="placeholder=memberTokenPlaceholder" />
         </label>
-        <button id="org-member-load" type="button">加载我的会议</button>
-        <button id="org-member-clear" type="button">清除成员令牌</button>
-        <span id="org-member-state" class="help">未提供成员令牌</span>
+        <button id="org-member-load" type="button" data-i18n="loadMeetings">加载我的会议</button>
+        <button id="org-member-clear" type="button" data-i18n="clearMemberToken">清除成员令牌</button>
+        <span id="org-member-state" class="help" data-i18n="memberTokenMissing">未提供成员令牌</span>
       </div>
-      <p id="org-meeting-note" class="help">召开跨组织会议通过 <code>POST /api/campus/org/meetings</code>，使用主持经理自己的 Worker Token 与 shared-a / shared-b 会议室；本预览不代填管理员令牌。</p>
+      <p id="org-meeting-note" class="help"><span data-i18n="meetingNoteLead">召开跨组织会议通过</span> <code>POST /api/campus/org/meetings</code><span data-i18n="meetingNoteTail">，使用主持经理自己的 Worker Token 与 shared-a / shared-b 会议室；本预览不代填管理员令牌。</span></p>
       <form id="org-meeting-create" hidden>
-        <h3>召开共享会议（主持经理 Worker Token）</h3>
-        <label>会议范围
+        <h3 data-i18n="createMeetingHeading">召开共享会议（主持经理 Worker Token）</h3>
+        <label><span data-i18n="meetingScope">会议范围</span>
           <select name="scope">
-            <option value="cross_org">跨组织（品牌子公司/集团直属）</option>
-            <option value="department">本部门（兼容旧流程）</option>
+            <option value="cross_org" data-i18n="scopeCrossOrg">跨组织（品牌子公司/集团直属）</option>
+            <option value="department" data-i18n="scopeDepartment">本部门（兼容旧流程）</option>
           </select>
         </label>
-        <label>逻辑共享会议室
+        <label><span data-i18n="roomLabel">逻辑共享会议室</span>
           <select name="roomId"></select>
         </label>
-        <label>受邀成员（可多选；不含自己）
+        <label><span data-i18n="participantsLabel">受邀成员（可多选；不含自己）</span>
           <select name="participantIds" multiple size="5" required></select>
         </label>
-        <label>会议主题<input name="title" required maxlength="90" /></label>
-        <label>会议议程<textarea name="agenda" required maxlength="2500" rows="3"></textarea></label>
-        <button type="submit">召开会议</button>
-        <p class="help">主持人为当前 Worker Token 对应的经理。邀请自动接受（暂无接受/拒绝界面）；未受邀者看不到会议、发言和纪要。部门内会议可不使用共享会议室；跨组织会议必须选择 shared-a 或 shared-b。</p>
+        <label><span data-i18n="meetingTitle">会议主题</span><input name="title" required maxlength="90" /></label>
+        <label><span data-i18n="meetingAgenda">会议议程</span><textarea name="agenda" required maxlength="2500" rows="3"></textarea></label>
+        <button type="submit" data-i18n="createMeetingSubmit">召开会议</button>
+        <p class="help" data-i18n="createMeetingHelp">主持人为当前 Worker Token 对应的经理。邀请自动接受（暂无接受/拒绝界面）；未受邀者看不到会议、发言和纪要。部门内会议可不使用共享会议室；跨组织会议必须选择 shared-a 或 shared-b。</p>
       </form>
       <div id="org-meeting-list" class="entries"></div>
     </section>
 
-    <section id="org-admin" class="org-actions" hidden aria-label="本地管理操作">
+    <section id="org-admin" class="org-actions" hidden aria-label="本地管理操作" data-i18n-attr="aria-label=adminSectionAria">
       <article>
-        <h3>新建品牌子公司</h3>
+        <h3 data-i18n="newCompanyHeading">新建品牌子公司</h3>
         <form id="org-company-form">
-          <label>品牌正式名称（可配置；演示请标注占位）<input name="name" required maxlength="80" placeholder="例如：演示品牌甲（占位）" /></label>
-          <button type="submit">创建子公司</button>
+          <label><span data-i18n="companyNameLabel">品牌正式名称（可配置；演示请标注占位）</span><input name="name" required maxlength="80" placeholder="例如：演示品牌甲（占位）" data-i18n-attr="placeholder=companyNamePlaceholder" /></label>
+          <button type="submit" data-i18n="createCompany">创建子公司</button>
         </form>
       </article>
       <article>
-        <h3>新建部门</h3>
+        <h3 data-i18n="newDepartmentHeading">新建部门</h3>
         <form id="org-department-form">
-          <label>部门名称<input name="name" required maxlength="80" /></label>
-          <label>归属
+          <label><span data-i18n="departmentNameLabel">部门名称</span><input name="name" required maxlength="80" /></label>
+          <label><span data-i18n="departmentOwnerLabel">归属</span>
             <select name="companyId" id="org-dept-company"></select>
           </label>
-          <label>最大未完成任务数<input name="maxOpenTasks" type="number" min="1" max="100" value="20" /></label>
-          <button type="submit">创建部门</button>
+          <label><span data-i18n="maxOpenTasksLabel">最大未完成任务数</span><input name="maxOpenTasks" type="number" min="1" max="100" value="20" /></label>
+          <button type="submit" data-i18n="createDepartment">创建部门</button>
         </form>
       </article>
       <article>
-        <h3>登记待聘 Muse（仅 Muse）</h3>
+        <h3 data-i18n="registerTalentHeading">登记待聘 Muse（仅 Muse）</h3>
         <form id="org-talent-form">
-          <label>显示名称<input name="name" required maxlength="80" /></label>
-          <label>Muse 账号 UUID<input name="accountUuid" required maxlength="36" placeholder="合成/真实 Muse 账号 UUID" /></label>
-          <label>身份
-            <select name="role"><option value="employee">员工</option><option value="manager">经理</option></select>
+          <label><span data-i18n="displayNameLabel">显示名称</span><input name="name" required maxlength="80" /></label>
+          <label><span data-i18n="accountUuidLabel">Muse 账号 UUID</span><input name="accountUuid" required maxlength="36" placeholder="合成/真实 Muse 账号 UUID" data-i18n-attr="placeholder=accountUuidPlaceholder" /></label>
+          <label><span data-i18n="roleLabel">身份</span>
+            <select name="role"><option value="employee" data-i18n="roleEmployee">员工</option><option value="manager" data-i18n="roleManager">经理</option></select>
           </label>
-          <button type="submit">登记到人才市场</button>
-          <p class="help">只在本地/测试环境登记合成 UUID；真实 Muse 凭据不进入本页面。</p>
+          <button type="submit" data-i18n="registerTalent">登记到人才市场</button>
+          <p class="help" data-i18n="registerTalentHelp">只在本地/测试环境登记合成 UUID；真实 Muse 凭据不进入本页面。</p>
         </form>
         <div id="org-token-panel" hidden>
-          <p class="help">Worker Token 只显示一次，请只交给本地合成执行端；不要放入聊天或日志。</p>
+          <p class="help" data-i18n="workerTokenHelp">Worker Token 只显示一次，请只交给本地合成执行端；不要放入聊天或日志。</p>
           <textarea id="org-worker-token" readonly rows="2"></textarea>
-          <button id="org-token-hide" type="button">关闭令牌</button>
+          <button id="org-token-hide" type="button" data-i18n="closeToken">关闭令牌</button>
         </div>
       </article>
     </section>
 
     <p id="org-notice" role="status" aria-live="polite"></p>
-    <p class="help">本页只读取组织计数与按页成员目录，不启动 3D 人物；需要一屏查看全部成员与分区时，请从上方进入「3D 员工总景」。进入 3D 工作室只加载该成员。</p>
+    <p class="help" data-i18n="footerHelp">本页只读取组织计数与按页成员目录，不启动 3D 人物；需要一屏查看全部成员与分区时，请从上方进入「3D 员工总景」。进入 3D 工作室只加载该成员。</p>
   </main>
 
   <script type="module" src="/org-preview.js"></script>

@@ -43,7 +43,8 @@ node campus/frontend/serve.mjs 48000          # 或作为参数传入
 
 - `office3d.html` 只加载 `/api/campus/org/offices/:officeKey` 这一个成员的只读摘要；不请求组织总览、不遍历其他办公室、不创建多个房间。
 - 门牌（`#officeDoorplate`）、页面标题、品牌区标题、底部成员标题和「与 <成员名> 对话」入口都来自该 `officeKey` 返回的成员；`officeKey` 由稳定内部成员 ID 派生，聘用、换岗、借调、退回人才市场不改变地址。
-- 外观由 `officeKey` 确定性派生配色（`src/office-identity.js`），不按显示名猜身份；将来可通过服务端 `office.appearance` 或 `window.MuseCampusOfficeAppearance.resolve(officeKey)` 提供自定义外观，地址不变。
+- 整间办公室的设计由 `officeKey` 确定性派生（`src/office-themes.js` + `src/office-layouts.js` + `src/office-identity.js`）：8 套主题覆盖墙/地/地毯/窗帘/家具木色/软装/书籍色板/挂画/光照与主题签名软装，并按 key 做色相偏移、挂画轮换与变体；4 种房间布局（经典 / 镜像 / 会客靠窗 / 工作靠窗）会移动床、书桌、会客区、唱片角、收纳、灯、植物、吊灯与签名软装，镜像布局还会把窗/窗帘移到左侧；Muse 的座位点、障碍与寻路图同步跟随布局。不按显示名猜身份。仍可通过服务端 `office.appearance` 或 `window.MuseCampusOfficeAppearance.resolve(officeKey)` 覆盖外观，地址不变。
+- 主题/布局回归：`node campus/frontend/test/office-theme.test.mjs`、`node campus/frontend/test/office-layout.test.mjs`。
 - 缺失/非法 `officeKey`、接口 404、网络错误、返回体缺少成员字段或 `officeKey` 与地址不一致时，显示明确的失败页并停止加载，**绝不回落到 Muse 10/13 样板**。
 - 该入口的对话面板固定目标成员，明确显示「已登记组织账号，桌面单聊尚未验证/连接」或「尚未登记组织账号，桌面单聊未绑定」，不请求样板花名册、不自动切换到 Muse 10/13、不读取凭据/Cookie/令牌、不调用桌面指令。
 - 办公投影里的 `accountLinked=true` 只表示「已登记组织账号」，页面文案明确为「已登记组织账号，桌面单聊尚未验证/连接」，不把它当作桌面绑定或可发信。初始化加载期间对话按钮禁用并显示加载提示，身份/场景就绪后才启用。
@@ -260,7 +261,7 @@ __MUSE__.actions.setState('work') / setWeather('rain') / setStudio(13) / setManu
 - **待接入**：真实任务状态（工作 / 思考 / 等待 / 完成等）、真实天气、真实专注统计、账号借用申请/租约流程（目前仅状态展示）、完整实时同步。
 - **真实 Muse 单聊**：桌面端 Tauri 已有原生单聊与按账号 UUID 隔离的会话/草稿，但园区花名册目前只有显示名/别名，没有经过验证的桌面账号 UUID 绑定，也没有 OS 级工作室深链；3D 页面因此只提供诚实的桌面端续接说明，不按显示名猜账号，不读取账号/Cookie/令牌，也不发送桌面指令。待组织迁移提供稳定内部成员 ID 与账号绑定契约后再接入受控跳转。
 - 内容大厅/账号借用站在 `campus/host` 下会请求同源 `/api/campus` 后端；无后端时会显示离线说明，不伪造数据。
-- 角色动画是程序化关键姿态 + 阻尼混合，不是骨骼动画 / 动作捕捉；没有布料模拟，毯子与被子为刚体动画。
+- Muse 10/13 样板工作室角色仍是程序化关键姿态 + 阻尼混合；成员专属办公室与园区总景使用 Rocketbox 真人骨骼模型和现成动作片段（工作、坐姿、睡眠、倾听、行走等），不是动作捕捉。没有布料模拟，毯子与被子为刚体动画。
 - 没有音频输出（唱片机只有视觉旋转与音符）；没有环境音 / 交互音效。
 - 交互命中是手调包围体，不是逐三角形射线检测；在极端遮挡角度下可能优先命中 Muse 或较大的家具体积。
 - 移动端默认构图为了同时容纳沙发上的 Muse 与房间主体，会裁掉少量左侧沙发外沿 / 右侧柜体边缘；可用拖拽、缩放、重置视角或“看全景”查看全貌。
@@ -274,6 +275,6 @@ __MUSE__.actions.setState('work') / setWeather('rain') / setStudio(13) / setManu
 ## 素材与许可
 
 - 家具 GLB：**Kenney Furniture Kit 2.0**，CC0 1.0；许可文件位于 `public/assets/furniture/LICENSE-Kenney-Furniture.txt`。本前端只读取，未改动这些资源。
-- Three.js 离线 bundle：`public/vendor/office-three.js`（含 Three.js 与 Rocketbox 辅助导出）；许可见 `public/vendor/LICENSE-three.txt`、`public/vendor/LICENSE-rocketbox-threejs.txt`。本前端只导入其公开导出，**未使用 Rocketbox 写实头像 GLB**。
+- Three.js 离线 bundle：`public/vendor/office-three.js`（含 Three.js 与 Rocketbox 辅助导出）；许可见 `public/vendor/LICENSE-three.txt`、`public/vendor/LICENSE-rocketbox-threejs.txt`。成员专属办公室与园区总景使用 `public/assets/rocketbox/` 下的 Rocketbox 写实头像 GLB；`/` 样板工作室默认保留程序化角色。
 - 角色、家具上的程序化细节、装饰画、地毯、屏幕、黑胶、天空与全部贴图：本前端原创，运行时由 Canvas 2D 与 Three.js 几何体生成。
 - 字体：仅使用系统字体（无外部字体文件）。

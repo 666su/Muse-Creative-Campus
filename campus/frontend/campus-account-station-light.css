@@ -1,0 +1,217 @@
+/* Day (light) theme for the shared account-station page.
+ * Every rule is scoped to html[data-theme="light"] so the original dark styles
+ * stay untouched; the theme is toggled at runtime by ui-shell.js / ui-boot.js. */
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #eef3f6;
+  --panel: #ffffff;
+  --panel-2: #e9f0f4;
+  --line: #c3d3dc;
+  --ink: #13222c;
+  --muted: #556b7a;
+  --accent: #0f7c69;
+  --teal: #1f7a6c;
+  --amber: #b36a0d;
+  --amber-deep: #7a4c12;
+  --danger: #b23b2a;
+  --danger-deep: #fbe9e3;
+  --ok: #1f7a5c;
+  --ok-deep: #e2f3ea;
+  --info: #1f5b8a;
+  --info-deep: #e6f0fb;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+html[data-theme="light"] body {
+  background: radial-gradient(110% 80% at 52% 0%, #f5f9fb 0%, #eaf1f5 56%, #dfe8ee 100%);
+  color: var(--ink);
+}
+
+html[data-theme="light"] button:focus-visible,
+html[data-theme="light"] a:focus-visible { outline-color: #0f7c69; }
+html[data-theme="light"] code { color: #2c6d60; }
+
+/* ---- Top bar -------------------------------------------------------------- */
+html[data-theme="light"] .cas-top {
+  background: rgba(255, 255, 255, .94);
+  border-bottom-color: var(--line);
+}
+html[data-theme="light"] .cas-back {
+  border-color: #a9c4d0;
+  background: #f4f8fa;
+  color: #175c55;
+}
+html[data-theme="light"] .cas-back:hover { background: #e3eff4; }
+html[data-theme="light"] .cas-kicker { color: #1f6f5e; }
+html[data-theme="light"] #subtitle { color: var(--muted); }
+
+html[data-theme="light"] .cas-badge {
+  border-color: #a9c4d0;
+  background: #eef4f7;
+  color: #2c4a5a;
+}
+html[data-theme="light"] .cas-badge[data-tone="ok"] {
+  background: #e2f3ea;
+  border-color: #5f9c7c;
+  color: #1f6f4c;
+}
+html[data-theme="light"] .cas-badge[data-tone="warn"] {
+  background: #fdf1da;
+  border-color: #c08a3c;
+  color: #7a4a10;
+}
+html[data-theme="light"] .cas-badge[data-tone="danger"] {
+  background: #fbe9e3;
+  border-color: #c97a6b;
+  color: #8a2f22;
+}
+html[data-theme="light"] .cas-badge[data-tone="info"] {
+  background: #e6f0fb;
+  border-color: #7fa6c9;
+  color: #1f4f78;
+}
+html[data-theme="light"] .cas-badge[data-tone="muted"] {
+  background: #eef4f7;
+  border-color: #a9c4d0;
+  color: #3d5666;
+}
+html[data-theme="light"] #connection { color: #2f6a58; }
+
+html[data-theme="light"] .cas-refresh {
+  border-color: #a9c4d0;
+  background: #f4f8fa;
+  color: #1c303c;
+}
+html[data-theme="light"] .cas-refresh:hover:not(:disabled) { background: #e1edf3; }
+
+/* ---- Panels, banner & warnings ------------------------------------------- */
+html[data-theme="light"] .cas-banner,
+html[data-theme="light"] .cas-panel {
+  border-color: var(--line);
+  background: linear-gradient(180deg, #ffffff, #f7fafc);
+  box-shadow: 0 10px 24px rgba(23, 43, 58, .10);
+}
+html[data-theme="light"] .cas-banner { border-left-color: #8fb3c4; }
+html[data-theme="light"] .cas-banner[data-tone="ok"] { border-left-color: #2f8d6f; }
+html[data-theme="light"] .cas-banner[data-tone="warn"] { border-left-color: #c08a3c; }
+html[data-theme="light"] .cas-banner[data-tone="danger"] { border-left-color: #c0604e; }
+html[data-theme="light"] .cas-banner[data-tone="info"] { border-left-color: #4a7fb0; }
+html[data-theme="light"] .cas-banner[data-tone="muted"] { border-left-color: #9fb9c7; }
+html[data-theme="light"] .cas-banner p { color: #2a404e; }
+html[data-theme="light"] .cas-source { color: var(--muted) !important; }
+
+html[data-theme="light"] .cas-warning-card {
+  border-color: #c08a3c;
+  background: #fdf1da;
+  color: #7a4a10;
+}
+html[data-theme="light"] .cas-warning-card p { color: #7a4a10; }
+
+html[data-theme="light"] .cas-panel p { color: #2a404e; }
+html[data-theme="light"] .cas-help { color: var(--muted) !important; }
+
+html[data-theme="light"] .cas-empty p { color: #1c303c; }
+html[data-theme="light"] .cas-empty .cas-empty-personal { color: var(--muted); }
+html[data-theme="light"] .cas-unconnected { border-color: #c97a6b; }
+
+html[data-theme="light"] .cas-diagnostics {
+  border-color: #a9c4d0;
+  background: #f1f6f9;
+  color: #2a404e;
+}
+
+/* ---- Service cards -------------------------------------------------------- */
+html[data-theme="light"] .cas-service {
+  border-color: var(--line);
+  background: #f7fafc;
+}
+html[data-theme="light"] .cas-service-title code { color: var(--muted); }
+
+html[data-theme="light"] .cas-chip {
+  border-color: #a9c4d0;
+  background: #eef4f7;
+  color: #3d5666;
+}
+html[data-theme="light"] .cas-chip--ok {
+  background: #e2f3ea;
+  border-color: #5f9c7c;
+  color: #1f6f4c;
+}
+html[data-theme="light"] .cas-chip--warn {
+  background: #fdf1da;
+  border-color: #c08a3c;
+  color: #7a4a10;
+}
+html[data-theme="light"] .cas-chip--danger {
+  background: #fbe9e3;
+  border-color: #c97a6b;
+  color: #8a2f22;
+}
+html[data-theme="light"] .cas-chip--info {
+  background: #e6f0fb;
+  border-color: #7fa6c9;
+  color: #1f4f78;
+}
+html[data-theme="light"] .cas-chip--muted {
+  background: #eef4f7;
+  border-color: #a9c4d0;
+  color: #3d5666;
+}
+
+html[data-theme="light"] .cas-metrics div {
+  border-color: #c9d8e0;
+  background: #eef4f7;
+}
+html[data-theme="light"] .cas-metrics dt { color: var(--muted); }
+html[data-theme="light"] .cas-metrics dd { color: #13222c; }
+
+html[data-theme="light"] .cas-station {
+  border-color: #c9d8e0;
+  background: #f4f8fa;
+}
+
+html[data-theme="light"] .cas-state {
+  border-color: #a9c4d0;
+  background: #eef4f7;
+  color: #3d5666;
+}
+html[data-theme="light"] .cas-state--ok {
+  background: #e2f3ea;
+  border-color: #5f9c7c;
+  color: #1f6f4c;
+}
+html[data-theme="light"] .cas-state--warn {
+  background: #fdf1da;
+  border-color: #c08a3c;
+  color: #7a4a10;
+}
+html[data-theme="light"] .cas-state--danger {
+  background: #fbe9e3;
+  border-color: #c97a6b;
+  color: #8a2f22;
+}
+html[data-theme="light"] .cas-state--info {
+  background: #e6f0fb;
+  border-color: #7fa6c9;
+  color: #1f4f78;
+}
+html[data-theme="light"] .cas-service-note { color: var(--muted); }
+
+/* ---- Details & footer ----------------------------------------------------- */
+html[data-theme="light"] .cas-details summary { color: #1c3a44; }
+html[data-theme="light"] .cas-details summary:hover { color: var(--accent); }
+html[data-theme="light"] .cas-details-body p { color: #2a404e; }
+html[data-theme="light"] .cas-details-body strong { color: #13222c; }
+
+html[data-theme="light"] .cas-foot {
+  border-top-color: var(--line);
+  color: var(--muted);
+}
+
+html[data-theme="light"] .cas-noscript {
+  border-color: #c08a3c;
+  background: #fdf1da;
+  color: #7a4a10;
+}

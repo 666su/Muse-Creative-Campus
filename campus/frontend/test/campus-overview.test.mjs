@@ -318,7 +318,9 @@ test('loader follows scoped pages to all 100 members and layout places 100 uniqu
   const layout = buildCampusLayout(directory);
   assert.equal(layout.people.length, 100);
   assert.equal(new Set(layout.people.map(person => person.id)).size, 100);
-  assert.equal(new Set(layout.people.map(person => `${person.avatarX.toFixed(3)},${person.avatarZ.toFixed(3)}`)).size, 100);
+  // Floors share one vertical axis now, so two people on different floors may
+  // legitimately have the same x/z. Their world position includes the floor.
+  assert.equal(new Set(layout.people.map(person => `${person.floorId}:${person.avatarX.toFixed(3)},${person.avatarZ.toFixed(3)}`)).size, 100);
   assert.equal(layout.rooms.length, 13, '8 department rooms + 4 manager/coordination rooms + 1 independent talent hall');
   assert.equal(layout.rooms.filter(room => room.kind === 'talent').length, 1);
   assert.equal(layout.rooms.filter(room => room.kind === 'direct').length, 2);

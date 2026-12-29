@@ -1,5 +1,21 @@
 // Dependency-free world geometry and camera mathematics for the cloud office.
 export const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
+// Shared by the 3D scene and the DOM overlay so projected labels, click
+// targets and the fitted camera agree on where each stacked floor sits.
+export const TOWER_FLOOR_HEIGHT=3.65;
+export function towerFloorBases(floors=[]){
+  const ordered=[...floors].filter(Boolean).sort((a,b)=>(a.level??a.index??0)-(b.level??b.index??0));
+  return new Map(ordered.map((floor,index)=>[floor.id,index*TOWER_FLOOR_HEIGHT]));
+}
+
+export function towerShellBounds(floors) {
+  if (floors.length < 2) return null;
+  const minX = Math.min(...floors.map(floor => floor.x - floor.width / 2));
+  const maxX = Math.max(...floors.map(floor => floor.x + floor.width / 2));
+  const minZ = Math.min(...floors.map(floor => floor.z - floor.depth / 2));
+  const maxZ = Math.max(...floors.map(floor => floor.z + floor.depth / 2));
+  return { minX, maxX, minZ, maxZ, roofY: floors.length * TOWER_FLOOR_HEIGHT };
+}
 const sub=(a,b)=>a.map((v,i)=>v-b[i]);
 const dot=(a,b)=>a.reduce((n,v,i)=>n+v*b[i],0);
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
@@ -36,20 +52,32 @@ export function project(matrix,point,width,height){
 // a fixed extent multiplier that left the office tiny on wide windows.
 export function fitCameraDistance(layout,camera,width,height,margin=0.86){
   const points=[];
-  const addBox=(x0,x1,z0,z1)=>{
-    for(const x of [x0,x1])for(const y of [0,3])for(const z of [z0,z1])points.push([x,y,z]);
+  const addBox=(x0,x1,z0,z1,y0=0,y1=3)=>{
+    for(const x of [x0,x1])for(const y of [y0,y1])for(const z of [z0,z1])points.push([x,y,z]);
   };
-  for(const r of layout.rooms){
-    addBox(r.x-r.width/2,r.x+r.width/2,r.z-r.depth/2,r.z+r.depth/2);
+  const floors=Array.isArray(layout.floors)?layout.floors:[];
+  const stacked=floors.length>1;
+  const bases=towerFloorBases(floors);
+  const shell=towerShellBounds(floors);
+  if(shell){
+    // Fit the elevator and canopy wings with the tower, then include the
+    // pergola and sign above the roof without shrinking to fit remote trees.
+    addBox(shell.minX-3.95,shell.maxX+.30,shell.minZ-.35,shell.maxZ+1.7,-.4,shell.roofY);
+    addBox(shell.minX,shell.maxX,shell.minZ,shell.maxZ,shell.roofY,shell.roofY+2.05);
   }
-  if(Array.isArray(layout.floors)){
-    for(const floor of layout.floors){
-      addBox(floor.x-floor.width/2,floor.x+floor.width/2,floor.z-floor.depth/2,floor.z+floor.depth/2);
+  for(const r of layout.rooms){
+    const base=stacked?(bases.get(r.floorId)||0):0;
+    addBox(r.x-r.width/2,r.x+r.width/2,r.z-r.depth/2,r.z+r.depth/2,base,base+3.3);
+  }
+  if(floors.length){
+    for(const floor of floors){
+      const base=stacked?(bases.get(floor.id)||0):0;
+      addBox(floor.x-floor.width/2,floor.x+floor.width/2,floor.z-floor.depth/2,floor.z+floor.depth/2,base,base+(stacked?TOWER_FLOOR_HEIGHT:3));
       for(const sign of [floor.sign]){
         if(!sign)continue;
         for(const x of [sign.x-sign.width/2,sign.x+sign.width/2])
           for(const y of [sign.y-sign.height/2,sign.y+sign.height/2])
-            points.push([x,y,sign.z]);
+            points.push([x,y+base,sign.z]);
       }
     }
   }
@@ -57,9 +85,10 @@ export function fitCameraDistance(layout,camera,width,height,margin=0.86){
     for(const room of layout.rooms){
       const sign=room.sign;
       if(!sign)continue;
+      const base=stacked?(bases.get(room.floorId)||0):0;
       for(const x of [sign.x-sign.width/2,sign.x+sign.width/2])
         for(const y of [sign.y-sign.height/2,sign.y+sign.height/2])
-          points.push([x,y,sign.z]);
+          points.push([x,y+base,sign.z]);
     }
   }
   // The lobby only belongs to the framed view when the layout includes it.

@@ -1,6 +1,6 @@
 # AGENTS.md — Muse Creative Campus
 
-> 本文件给参与本项目的 coding agent 与协作者使用。项目正在参加 **GeeksforGeeks × OpenAI Build with Codex** 比赛，截止约 2027-01-20。
+> 本文件给参与本项目的 coding agent 与协作者使用。
 
 ## 项目目标
 
@@ -18,7 +18,7 @@ Muse Creative Campus 是独立于旧「叠号 / MCC」的新一代本地优先�
 - 首批执行厂商为 Muse，目标约 100 个真实 Muse（当前演示用合成数据）；Hark / Cue 以后接入，按 `providerId + accountUuid` 映射，首批不路由到 Muse 执行器。
 - 旧项目 `MCC-company-office-preview`、旧「叠号」数据目录、旧生产 / 账号 / 浏览器 profile / vault / 更新流保持原状，只读参考，不修改。
 - 不提交任何真实账号、密码、Cookie、Token、vault key；演示库与临时数据放 `.campus-runtime/`（已 gitignore）。
-- 未获用户明确授权，不推送 GitHub、不发布 Release、不改旧仓库 `main` / Releases / tags。
+- DSH 默认任务只产生本地候选，不操作远端；未获项目作者明确授权，不推送 GitHub、不发布 Release、不改旧仓库 `main` / Releases / tags。
 
 ## 技术栈
 
@@ -83,7 +83,7 @@ npm run build:desktop  # electron-builder → dist-desktop/（portable + NSIS �
 - 顶栏「设置」→ `desktop/settings.html`：显示应用版本 / Electron·Chromium·Node 内核版本 / 账号数 / 园区地址（复制、在浏览器打开）/ 数据目录（打开目录）；菜单 `Ctrl+,` 也可打开。
 - 账号云端窗口剥离 UA 里的 `Electron/…` 与 `muse-creative-campus/…`，呈现普通 Chrome UA；分区 Cookie / 存储互相隔离（见 `desktop/tests/electron-walkthrough.mjs` 的隔离断言）。
 - 数据目录：`%APPDATA%\muse-creative-campus`（`accounts.json`、`campus-admin-token.txt`、`campus-data/`）；可用 `MUSE_CAMPUS_DESKTOP_USERDATA` 指定隔离目录。旧「叠号」目录不读取。
-- **本机两个坑**：① DSH shell 默认带 `ELECTRON_RUN_AS_NODE=1`，直接跑 `electron .` 会变成 Node 模式（`require('electron')` 返回路径字符串），需 `env -u ELECTRON_RUN_AS_NODE`；② 从 `D:\save_files\aDrive\...`（aDrive 虚拟盘）直接运行 Electron 会 0xc0000005 崩溃，开发测试请复制 app 文件 + electron dist 到本机盘运行，或使用 `dist-desktop/` 的 electron-builder 产物（安装/解压到本地盘运行）。
+- **本机两个坑**：① DSH shell 默认带 `ELECTRON_RUN_AS_NODE=1`，直接跑 `electron .` 会变成 Node 模式（`require('electron')` 返回路径字符串），需 `env -u ELECTRON_RUN_AS_NODE`；② 从虚拟盘或网络盘路径直接运行 Electron 可能 0xc0000005 崩溃，开发测试请复制 app 文件 + electron dist 到本机盘运行，或使用 `dist-desktop/` 的 electron-builder 产物（安装/解压到本地盘运行）。
 - 历史 Tauri 端（`app/`，不再作为主入口）：构建必须启用 `tauri/custom-protocol`（`RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc npx tauri build --no-bundle`）；直接 `cargo build --release` 会以 dev 模式加载 `devUrl`（`http://localhost:1420`）导致「localhost 拒绝连接」。
 
 ## 测试与验证
@@ -136,12 +136,12 @@ CAMPUS_E2E_HOST=http://127.0.0.1:49633 CAMPUS_E2E_TOKENS=.campus-runtime/e2e/tok
 3. **改动前先读**：相关交接 / 交付文档（`docs/交接文档-*.md`、`docs/*交付-*.md`、`docs/PHASE*.md`）与目标文件；不重复实现已有能力。
 4. **演示与真实分开**：演示数据必须显示「演示数据（合成）」；真实账号绑定、真实外发、浏览器 / DPAPI 权限等需用户明确授权后再做。
 5. **安全**：不把令牌、密码、Cookie、vault key 写进代码、日志、聊天或提交；不触碰旧 MCC 目录与旧数据目录。
-6. **发布**：不推送 GitHub、不发布、不改旧仓库历史，除非用户明确确认。
+6. **发布**：DSH 默认任务只产生本地候选，不操作远端；未获项目作者明确授权，不推送 GitHub、不发布、不改旧仓库历史。经项目作者明确授权后，GitHub push、安装包上传与 Release 管理由 Codex 亲自执行。
 
 ### Codex 与 DSH 的工作流
 
-1. Codex 阅读现有实现和交接，明确任务目标、允许改动范围、验收条件及测试环境；DSH 实现功能并自测，Codex 独立验收。
-2. 新任务先调用 `dsh_projects` 查找已有的 **Muse-Creative-Campus** 项目，再用 `dsh_chat` 传入 `project_id`、`title`、`prompt` 和 `reasoning_effort: "max"`。按项目作者指定，新建 DSH 任务明确选择 `max`，记录工具实际返回的模型和档位；若所选模型不支持该档位，先检查 `dsh_info`，不默默降档。`project_id` 控制 DSH 侧栏归属。单独传 `cwd` 只指定执行目录，会话会留在未分组。桥接没有权限参数，新会话采用 DSH 当前设置的默认权限。
-3. 保存返回的 `session_id` 和 `after_seq`，用 `dsh_result` 查询进度和交付。需要追问或补充现场发现时，使用同一 `session_id` 调用 `dsh_chat`，运行中及时反馈用 `mode: "steer"`，排在当前回复之后用 `mode: "queue"`。对已在处理的事项复用原会话。
-4. 在证据日志中说明实际调用方式、任务交接和复验结果。将合成数据、真实账号、浏览器视觉、单测和安装版验收分别标注。日志中不写入令牌、密码、Cookie 等机密。
-5. 比赛提交材料入口为 [`docs/Build-with-Codex-参赛证据包.md`](docs/Build-with-Codex-参赛证据包.md)，按八个阶段组织，引用原始记录。Codex 和 DSH 的模型信息分别记录，无法核实的历史档位标为未记录。
+1. **职责分工**：全部产品代码、测试、项目文档与构建均由 DSH 执行；Codex 负责需求拆解与派工、独立审查和复测，并在项目作者明确授权后亲自执行 GitHub push、上传安装包和管理 Release。Codex 不代替 DSH 开发产品实现；DSH 的默认任务只产生本地候选，不执行 push、建 tag、创建/修改/删除 Release 或上传发布资产，也不读取发布凭据。现有“仅获授权才发布”、真实账号/数据边界和证据日志规则继续适用。
+2. Codex 阅读现有实现和交接，明确任务目标、允许改动范围、验收条件及测试环境；DSH 实现、文档化并自测，Codex 独立审查与复测。未经项目作者对具体发布的明确授权，任何角色都不得操作远端。
+3. 新任务先调用 `dsh_projects` 查找已有的 **Muse-Creative-Campus** 项目，再用 `dsh_chat` 传入 `project_id`、`title`、`prompt` 和 `reasoning_effort: "high"`。按项目作者指定，新建 DSH 任务明确选择 `high`，记录工具实际返回的模型和档位；若所选模型不支持该档位，先检查 `dsh_info`，不默默换档。`project_id` 控制 DSH 侧栏归属。单独传 `cwd` 只指定执行目录，会话会留在未分组。桥接没有权限参数，新会话采用 DSH 当前设置的默认权限。
+4. 保存返回的 `session_id` 和 `after_seq`，用 `dsh_result` 查询进度和交付。需要追问或补充现场发现时，使用同一 `session_id` 调用 `dsh_chat`，运行中及时反馈用 `mode: "steer"`，排在当前回复之后用 `mode: "queue"`。对已在处理的事项复用原会话。
+5. 在证据日志中说明实际调用方式、任务交接和复验结果。将合成数据、真实账号、浏览器视觉、单测和安装版验收分别标注。日志中不写入令牌、密码、Cookie、模型会话 ID 等机密或内部标识。

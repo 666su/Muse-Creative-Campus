@@ -2,25 +2,45 @@
 // only sees the task assigned to the authenticated MCC member.
 const connectorLeaseMs = 10 * 60 * 1000;
 const instanceId = actor => 'mcc-muse-connector:' + actor;
+const messagingHint = {
+  available: true,
+  pullOnly: true,
+  read: 'GET /api/office/worker/connector/messages',
+  send: 'POST /api/office/worker/connector/messages',
+  markRead: 'POST /api/office/worker/connector/messages/{id}/read',
+  note: 'Messages are stored in the office inbox and are not pushed into a running task or cloud conversation. Use these independent tools while a task is running; they do not claim, complete, or change the current task lease, presence, or heartbeat.',
+};
 
 export function isCloudConnectorInstance(memberId, device) {
   return device === instanceId(memberId);
 }
 
+function connectorMember(office, actor) {
+  const member = office.member(actor);
+  if ((member.provider_id ?? 'muse') !== 'muse') {
+    throw Object.assign(new Error('Muse Connector only supports Muse member accounts'), { status: 403 });
+  }
+  return member;
+}
+
+function connectorMessaging(office, actor) {
+  const unreadCount = office.db.prepare(
+    'SELECT COUNT(*) AS n FROM office_manager_messages WHERE recipient_id=? AND read_at IS NULL',
+  ).get(actor).n;
+  return { ...messagingHint, unreadCount };
+}
+
 export function claimConnectorTask(office, actor) {
   return office.tx(() => {
-    const member = office.member(actor);
-    if ((member.provider_id ?? 'muse') !== 'muse') {
-      throw Object.assign(new Error('Muse Connector only supports Muse member accounts'), { status: 403 });
-    }
+    const member = connectorMember(office, actor);
     const device = instanceId(actor);
     const heartbeat = office.heartbeat(actor, { instanceId: device, presence: 'ready' });
     if (heartbeat.activeJobId) {
-      return { state: heartbeat.state, activeJobId: heartbeat.activeJobId, job: null };
+      return { state: heartbeat.state, activeJobId: heartbeat.activeJobId, job: null, messaging: connectorMessaging(office, actor) };
     }
 
     const { job } = office.claim(actor, { instanceId: device });
-    if (!job) return { state: 'idle', job: null };
+    if (!job) return { state: 'idle', job: null, messaging: connectorMessaging(office, actor) };
     const { leaseUntil } = office.transition(actor, job.id, {
       instanceId: device, leaseId: job.leaseId, leaseVersion: job.leaseVersion,
     }, 'start', { leaseMs: connectorLeaseMs });
@@ -38,7 +58,7 @@ export function claimConnectorTask(office, actor) {
         },
       };
     }
-    return { state: 'running', job: work };
+    return { state: 'running', job: work, messaging: connectorMessaging(office, actor) };
   });
 }
 
@@ -52,5 +72,23 @@ export function completeConnectorTask(office, actor, jobId, body) {
     leaseVersion: body.leaseVersion,
     result: body.result,
     state: body.state,
-  }, 'complete');
+  }, 'complete', { connectorReceipt: true });
+}
+
+// Independent pull-based message actions for Muse tool callers. They work
+// whether or not the caller currently holds a running task lease, and they
+// never call heartbeat/claim/transition or update office_members/office_jobs.
+export function listConnectorMessages(office, actor, query = {}) {
+  connectorMember(office, actor);
+  return office.listMessages(actor, query);
+}
+
+export function sendConnectorMessage(office, actor, body = {}) {
+  connectorMember(office, actor);
+  return office.sendMemberMessage(actor, body);
+}
+
+export function markConnectorMessageRead(office, actor, messageId) {
+  connectorMember(office, actor);
+  return office.markMessageRead(actor, messageId);
 }

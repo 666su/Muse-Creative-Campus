@@ -83,6 +83,7 @@ function installDom({ search = '' } = {}) {
     'ov-floor-nav', 'ov-quick-roster',
     'ov-finder', 'ov-finder-toggle', 'ov-finder-panel', 'ov-finder-input', 'ov-finder-results', 'ov-finder-note',
     'ov-account-station-link', 'ov-accounts-btn', 'ov-settings-btn',
+    'cloud-layer', 'cloud-detail',
   ];
   const elements = new Map(ids.map(id => [id, makeElement(id)]));
   elements.get('ov-finder-panel').hidden = true;
@@ -283,6 +284,8 @@ test('real overview controller boots, enters a zone close-up, opens the member p
           canvas.dataset.totalPeople = String(total);
           canvas.dataset.poolPeople = String(layout.people.filter(person => person.inTalentPool).length);
           canvas.dataset.sceneMode = presentation.overview === false ? 'focus' : 'overview';
+          canvas.dataset.overviewCap = String(presentation.overviewCap ?? '');
+          canvas.dataset.lastFocusIds = (presentation.focusIds || []).join(',');
           canvas.dataset.lastLayoutRoomIds = layout.rooms.map(room => room.id).join(',');
           canvas.dataset.lastPeopleCount = String(total);
         },
@@ -295,6 +298,9 @@ test('real overview controller boots, enters a zone close-up, opens the member p
     .replace("from '/preview/office-geometry.js'", `from '${toUrl(path.join(projectRoot, 'public/office-geometry.js'))}'`)
     .replace("from '/preview/office-org-view.js'", `from '${toUrl(path.join(projectRoot, 'public/office-org-view.js'))}'`)
     .replace("from './campus-overview-core.js'", `from '${toUrl(path.join(frontendDir, 'campus-overview-core.js'))}'`)
+    .replace("from './cloud-assistant-core.js'", `from '${toUrl(path.join(frontendDir, 'cloud-assistant-core.js'))}'`)
+    .replace("from './campus-i18n.js'", `from '${toUrl(path.join(frontendDir, 'campus-i18n.js'))}'`)
+    .replace("from './ui-prefs.js'", `from '${toUrl(path.join(frontendDir, 'ui-prefs.js'))}'`)
     .replace("import('/preview/office-scene.js')", `import('${toUrl(stub)}')`);
   const controllerPath = path.join(scratchDir, 'campus-overview.js');
   fs.writeFileSync(controllerPath, source, 'utf8');
@@ -416,6 +422,15 @@ test('real overview controller boots, enters a zone close-up, opens the member p
     assert.equal(dom.elements.get('ov-banner').textContent.includes('3D 人物动作仅作展示'), true);
     assert.ok(dom.elements.get('ov-updated').textContent.includes('目录生成'));
     assert.ok(dom.elements.get('ov-updated').textContent.includes('自动刷新'));
+
+    // The all-campus overview keeps full 3D characters at every zoom level:
+    // zooming out never demotes people back to capsule markers.
+    assert.equal(dom.elements.get('world').dataset.overviewCap, '40', 'far overview keeps a 40-avatar budget');
+    assert.ok(dom.elements.get('world').dataset.lastFocusIds.includes('member-007'), 'talent-pool members are characters even when zoomed out');
+    for (let i = 0; i < 4; i += 1) dom.elements.get('zoom-in')._fire('click', {});
+    assert.equal(dom.elements.get('world').dataset.overviewCap, '40', 'zoomed-in overview keeps a 40-avatar budget');
+    assert.ok(dom.elements.get('world').dataset.lastFocusIds.includes('member-007'), 'talent-pool members stay detailed when zoomed in');
+    dom.elements.get('reset-camera')._fire('click', {});
 
     // Enter the brand-company close-up: only the company's 4 people and 2 rooms are drawn.
     dom.elements.get('ov-nav')._fire('click', {

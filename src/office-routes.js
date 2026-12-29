@@ -1,4 +1,7 @@
-import { claimConnectorTask, completeConnectorTask } from './office-cloud-connector.js';
+import {
+  claimConnectorTask, completeConnectorTask,
+  listConnectorMessages, markConnectorMessageRead, sendConnectorMessage,
+} from './office-cloud-connector.js';
 
 /**
  * Shared HTTP route table for the office scheduler. The root server mounts
@@ -32,6 +35,9 @@ export function createOfficeRoutes(office) {
     'GET /api/office/worker/self': ctx => office.workerSelf(ctx.actor),
     'POST /api/office/worker/connector/claim': ctx => claimConnectorTask(office, ctx.actor),
     'POST /api/office/worker/connector/jobs/:id/complete': ctx => completeConnectorTask(office, ctx.actor, ctx.params.id, ctx.body),
+    'GET /api/office/worker/connector/messages': ctx => listConnectorMessages(office, ctx.actor, ctx.query),
+    'POST /api/office/worker/connector/messages': ctx => sendConnectorMessage(office, ctx.actor, ctx.body),
+    'POST /api/office/worker/connector/messages/:id/read': ctx => markConnectorMessageRead(office, ctx.actor, ctx.params.id),
     'POST /api/office/worker/heartbeat': ctx => office.heartbeat(ctx.actor, ctx.body),
     'POST /api/office/worker/claim': ctx => office.claim(ctx.actor, ctx.body),
     'POST /api/office/worker/jobs/:id/start': ctx => office.transition(ctx.actor, ctx.params.id, ctx.body, 'start'),
@@ -45,6 +51,9 @@ export function createOfficeRoutes(office) {
     'POST /api/office/worker/manager/transfers': ctx => office.requestTransfer(ctx.actor, ctx.body),
     'POST /api/office/worker/manager/transfers/:id/decision': ctx => office.decideTransfer(ctx.actor, ctx.params.id, ctx.body),
     'POST /api/office/worker/manager/messages': ctx => office.sendManagerMessage(ctx.actor, ctx.body),
+    'GET /api/office/worker/messages': ctx => office.listMessages(ctx.actor, ctx.query),
+    'POST /api/office/worker/messages': ctx => office.sendMemberMessage(ctx.actor, ctx.body),
+    'POST /api/office/worker/messages/:id/read': ctx => office.markMessageRead(ctx.actor, ctx.params.id),
     'POST /api/office/worker/manager/hire': ctx => office.hireMember(ctx.actor, ctx.body.memberId, ctx.body.departmentId),
     'POST /api/office/worker/manager/talent-pool/:id/hire': ctx => office.hireMember(ctx.actor, ctx.params.id, ctx.body.departmentId),
   };

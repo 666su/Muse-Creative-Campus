@@ -1,7 +1,7 @@
 // Seed an ISOLATED local demo office database with synthetic Muse members.
 // No real accounts, credentials or legacy MCC data are read or written.
 //
-//   node scripts/seed-campus-org-demo.mjs [--db <path>] [--brands "甲,乙,丙"] [--total 100]
+//   node scripts/seed-campus-org-demo.mjs [--db <path>] [--brands "甲,乙,丙"] [--total 100] [--locale en]
 //
 // `--total` is the TOTAL number of Muse members, including the synthetic
 // department heads / company managers. Default DB is the one-click launcher's
@@ -36,12 +36,13 @@ export function defaultDemoDb(env = process.env) {
 }
 
 export function parseArgs(argv) {
-  const options = { total: 100 };
+  const options = { total: 100, locale: "zh-CN" };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--db") options.db = argv[++i];
     else if (arg === "--brands") options.brands = String(argv[++i] || "").split(",").map(s => s.trim()).filter(Boolean);
     else if (arg === "--total") options.total = Number(argv[++i]);
+    else if (arg === "--locale" || arg === "--lang") options.locale = String(argv[++i] || "").trim();
     else if (arg === "--help" || arg === "-h") options.help = true;
   }
   return options;
@@ -97,13 +98,17 @@ export function markDemoDatabase(dbPath) {
   }
 }
 
-export function seedDemoDatabase({ dbPath, brands, total = 100 }) {
+export function seedDemoDatabase({ dbPath, brands, total = 100, locale = "zh-CN" }) {
   const resolvedDbPath = path.resolve(dbPath);
-  const brandNames = brands?.length ? brands : [
-    "演示品牌甲（占位·非真实品牌）",
-    "演示品牌乙（占位·非真实品牌）",
-    "演示品牌丙（占位·非真实品牌）",
-  ];
+  const normalizedLocale = String(locale ?? "").trim().toLowerCase().startsWith("en") ? "en" : "zh-CN";
+  const english = normalizedLocale === "en";
+  const brandNames = brands?.length ? brands : (english
+    ? ["TechCircuit", "TechCypress", "TechBalsam"]
+    : [
+      "演示品牌甲（占位·非真实品牌）",
+      "演示品牌乙（占位·非真实品牌）",
+      "演示品牌丙（占位·非真实品牌）",
+    ]);
   if (brandNames.length !== 3 || brandNames.some(name => !name || name.length > 60)) {
     throw new Error("brands must provide exactly three non-empty brand names (<= 60 chars each)");
   }
@@ -149,22 +154,32 @@ export function seedDemoDatabase({ dbPath, brands, total = 100 }) {
       };
 
       const directDepartments = [
-        ensureDepartment("短视频切片", null),
-        ensureDepartment("社交平台运营", null),
+        ensureDepartment(english ? "Short-form Video Clipping" : "短视频切片", null),
+        ensureDepartment(english ? "Social Platform Operations" : "社交平台运营", null),
       ];
       for (const dept of directDepartments) {
-        ensureManager(`演示·${dept.name}负责人（合成）`, dept.id, `direct-manager:${dept.name}`);
+        ensureManager(
+          english ? `Demo · ${dept.name} Lead (synthetic)` : `演示·${dept.name}负责人（合成）`,
+          dept.id,
+          `direct-manager:${dept.name}`,
+        );
       }
 
       const companyDepartments = [];
       for (const brand of brandNames) {
         const company = ensureCompany(brand);
         const departments = [
-          ensureDepartment("内容运营部", company.id),
-          ensureDepartment("品牌运营部", company.id),
+          ensureDepartment(english ? "Content Operations" : "内容运营部", company.id),
+          ensureDepartment(english ? "Brand Operations" : "品牌运营部", company.id),
         ];
         const managers = departments.map(dept =>
-          ensureManager(`演示·${brand.slice(0, 8)}·${dept.name}负责人（合成）`, dept.id, `brand-manager:${brand}:${dept.name}`));
+          ensureManager(
+            english
+              ? `Demo · ${brand} · ${dept.name} Lead (synthetic)`
+              : `演示·${brand.slice(0, 8)}·${dept.name}负责人（合成）`,
+            dept.id,
+            `brand-manager:${brand}:${dept.name}`,
+          ));
         office.setCompanyManager(company.id, managers[0].id);
         companyDepartments.push(...departments);
       }
@@ -188,7 +203,9 @@ export function seedDemoDatabase({ dbPath, brands, total = 100 }) {
           providerId: "muse",
           accountUuid,
           museUuid: accountUuid,
-          name: `演示 Muse ${String(index).padStart(3, "0")}（合成）`,
+          name: english
+            ? `Demo Muse ${String(index).padStart(3, "0")} (synthetic)`
+            : `演示 Muse ${String(index).padStart(3, "0")}（合成）`,
           role: "employee",
         });
         syntheticMembers.push(office.db.prepare("SELECT * FROM office_members WHERE id=?").get(created.id));
@@ -234,14 +251,15 @@ export function seedDemoDatabase({ dbPath, brands, total = 100 }) {
 function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-    console.log('Usage: node scripts/seed-campus-org-demo.mjs [--db <path>] [--brands "甲,乙,丙"] [--total 100]');
-    console.log('--total is the TOTAL Muse member count (including synthetic managers).');
+  console.log('Usage: node scripts/seed-campus-org-demo.mjs [--db <path>] [--brands "甲,乙,丙"] [--total 100] [--locale zh-CN|en]');
+  console.log('--total is the TOTAL Muse member count (including synthetic managers).');
+  console.log('--locale en seeds English synthetic departments, roles/manager names and employee names for the English demo.');
     console.log('Default DB is <CAMPUS_DATA_ROOT>/campus/office.sqlite3 (what `npm run campus:start` uses).');
     console.log('Only a fresh path or a database carrying the demo seed marker is accepted; existing non-demo DBs are refused before schema changes.');
     return;
   }
   const dbPath = path.resolve(options.db || defaultDemoDb());
-  const summary = seedDemoDatabase({ dbPath, brands: options.brands, total: options.total });
+  const summary = seedDemoDatabase({ dbPath, brands: options.brands, total: options.total, locale: options.locale });
   const launcherDb = path.resolve(launcherOfficeDb());
   const sameLauncherPath = process.platform === "win32"
     ? summary.dbPath.toLowerCase() === launcherDb.toLowerCase()

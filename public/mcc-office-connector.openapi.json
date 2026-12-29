@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "MCC Office",
-    "version": "0.1.1",
-    "description": "Claim and complete a single organizational task assigned to the account connected to MCC. The API does not access Meta account credentials or manage approval settings."
+    "version": "0.2.0",
+    "description": "Claim and complete a single organizational task assigned to the account connected to MCC, and exchange pull-based member messages while a task is running. The API does not access Meta account credentials or manage approval settings. Messages are stored in the office inbox and are marked read by the recipient; they are never pushed into a running task or an existing cloud conversation."
   },
   "servers": [{ "url": "/" }],
   "security": [{ "mccWorkerToken": [] }],
@@ -38,7 +38,7 @@
       "post": {
         "operationId": "claimOfficeTask",
         "summary": "Claim and start one assigned office task",
-        "description": "Write. Call only for an authorized office workflow. A successful claim reserves a single task for ten minutes. If no task is returned, no new work was assigned. If the result has an activeJobId, do not restart that task. For manager_plan, return a JSON string with only the authorized proposals using the supplied expectedResult structure. For an ordinary meeting turn, return only the requested text.",
+        "description": "Write. Call only for an authorized office workflow. A successful claim reserves a single task for ten minutes. If no task is returned, no new work was assigned. If the result has an activeJobId, do not restart that task. For manager_plan, return a JSON string with only the authorized proposals using the supplied expectedResult structure. For an ordinary meeting turn, return only the requested text. The optional messaging object is a backward-compatible hint that independent message tools are available while a task is running; it does not change the task, lease, presence, or heartbeat.",
         "responses": {
           "200": {
             "description": "New assignment, idle result, or a prior assignment that remains active",
@@ -50,7 +50,8 @@
                   "properties": {
                     "state": { "type": "string", "enum": ["idle", "leased", "running", "uncertain"] },
                     "activeJobId": { "type": "string", "format": "uuid" },
-                    "job": { "$ref": "#/components/schemas/Assignment" }
+                    "job": { "$ref": "#/components/schemas/Assignment" },
+                    "messaging": { "$ref": "#/components/schemas/MessagingHint" }
                   }
                 }
               }
@@ -94,6 +95,117 @@
           "409": { "description": "Expired assignment, invalid lease, or conflicting result" }
         }
       }
+    },
+    "/api/office/worker/connector/messages": {
+      "get": {
+        "operationId": "readOfficeMessages",
+        "summary": "Read the authenticated member's office message inbox",
+        "description": "Read only. By default returns messages sent by or addressed to the authenticated member, newest first. With unreadOnly=true it returns only incoming unread messages ordered oldest first, so unread mail beyond the newest 100 can be drained by marking messages read and repeating the call. Also returns contacts (id, name, role) that the caller is currently authorized to message so a recipient can be resolved from a name. Only authorized contacts are listed; account UUIDs, tokens, other departments and unrelated members are never exposed. state=inboxed means the message was written to the recipient's inbox; state=read means the recipient explicitly marked it read. This is pull-based: reading this endpoint never pushes a message into a running task or an existing cloud conversation, and it does not claim a task, change presence, send a heartbeat, or change any task lease or task state.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 100 }
+          },
+          {
+            "name": "unreadOnly",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "boolean", "default": false },
+            "description": "When true, return only incoming unread messages ordered oldest first; mark them read and repeat to continue."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Messages visible to this member and the unread incoming count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["time", "memberId", "unreadCount", "contacts", "messages"],
+                  "properties": {
+                    "time": { "type": "integer", "description": "Unix epoch milliseconds" },
+                    "memberId": { "type": "string", "format": "uuid" },
+                    "unreadCount": { "type": "integer", "minimum": 0 },
+                    "contacts": {
+                      "type": "array",
+                      "description": "Members the authenticated caller is currently authorized to message. Only id, name and role are returned.",
+                      "items": { "$ref": "#/components/schemas/Contact" }
+                    },
+                    "messages": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/Message" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid limit" },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "The connector only supports Muse member accounts" }
+        }
+      },
+      "post": {
+        "operationId": "sendOfficeMessage",
+        "summary": "Send an office message to an authorized manager or employee",
+        "description": "Write. A manager may message another manager (existing cross-department/cross-company collaboration) or an employee in a department they currently manage. An employee may message a manager who currently manages the employee's effective department; a borrowed employee follows the existing effective-department rule. Lateral employee-to-employee messages and cross-scope contacts are rejected. Messages are written to the recipient's inbox while any task is running and do not create a task, claim or change a lease, send a heartbeat, change presence, or change task state. Retry the same requestId with the same recipient and content to receive the original message without duplicating it; reusing requestId with different content returns 409. The response state is inboxed, not pushed or read.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["requestId", "recipientId", "content"],
+                "properties": {
+                  "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
+                  "recipientId": { "type": "string", "format": "uuid" },
+                  "content": { "type": "string", "minLength": 1, "maxLength": 10000 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored in the recipient's inbox, or an idempotent repeat acknowledgement",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Message" }
+              }
+            }
+          },
+          "400": { "description": "Malformed message, self-recipient, or invalid field" },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "Recipient is outside the caller's authorized manager/employee messaging scope" },
+          "409": { "description": "requestId reused with different content, or rolling 24-hour message limit reached" }
+        }
+      }
+    },
+    "/api/office/worker/connector/messages/{id}/read": {
+      "post": {
+        "operationId": "markOfficeMessageRead",
+        "summary": "Mark a message addressed to the authenticated member as read",
+        "description": "Write. Only the recipient may mark a message read; the sender and unrelated members cannot. The read receipt is persistent and idempotent: repeating the call returns the original readAt with repeated=true. This action does not claim or complete a task, change a lease, send a heartbeat, change presence, or change task state.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read receipt recorded, or the original receipt acknowledged again",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Message" }
+              }
+            }
+          },
+          "400": { "description": "Invalid message ID" },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "The caller is the sender, not the recipient" },
+          "404": { "description": "Message not found for this member" }
+        }
+      }
     }
   },
   "components": {
@@ -118,6 +230,43 @@
           "leaseVersion": { "type": "integer" },
           "leaseUntil": { "type": "integer", "description": "Unix epoch milliseconds" },
           "planning": { "type": "object", "description": "Authorized manager scope and expectedResult JSON structure." }
+        }
+      },
+      "Message": {
+        "type": "object",
+        "required": ["id", "senderId", "recipientId", "content", "createdAt", "readAt", "state"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "senderId": { "type": "string", "format": "uuid" },
+          "recipientId": { "type": "string", "format": "uuid" },
+          "content": { "type": "string" },
+          "createdAt": { "type": "integer", "description": "Unix epoch milliseconds when the message was written to the recipient's inbox" },
+          "readAt": { "type": "integer", "nullable": true, "description": "Unix epoch milliseconds when the recipient marked it read, or null while unread" },
+          "state": { "type": "string", "enum": ["inboxed", "read"] },
+          "direction": { "type": "string", "enum": ["sent", "received"] },
+          "repeated": { "type": "boolean" }
+        }
+      },
+      "Contact": {
+        "type": "object",
+        "required": ["id", "name", "role"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "role": { "type": "string", "enum": ["manager", "employee"] }
+        }
+      },
+      "MessagingHint": {
+        "type": "object",
+        "required": ["available", "pullOnly", "unreadCount", "read", "send", "markRead", "note"],
+        "properties": {
+          "available": { "type": "boolean" },
+          "pullOnly": { "type": "boolean" },
+          "unreadCount": { "type": "integer", "minimum": 0 },
+          "read": { "type": "string" },
+          "send": { "type": "string" },
+          "markRead": { "type": "string" },
+          "note": { "type": "string" }
         }
       }
     }

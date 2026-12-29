@@ -1,6 +1,21 @@
 // Dedicated page: pending Muse prompts (choices / approvals) per account,
 // fed by the Electron desktop bridge in preload-campus.cjs.
 (function () {
+  const STATIC_I18N = {
+    title: 'Pending Choices & Approvals · Muse Creative Campus',
+    backOverview: '← Back to 3D Staff Overview',
+    pageTitle: 'Pending Choices & Approvals',
+    statusLoading: 'Loading…',
+    refresh: 'Refresh',
+    note: 'This page collects the "choices" and "approvals" waiting for you in each Muse account window: clicking an option sends your choice back to the matching Muse page; you can also click "Open this staff window" to handle it directly in Muse.',
+    emptyLoading: 'Loading pending prompts…',
+  };
+  const T = (zh, en) => (
+    window.CampusUi && typeof window.CampusUi.t === 'function' ? window.CampusUi.t(zh, en) : zh
+  );
+  if (window.CampusUi && typeof window.CampusUi.applyStaticI18n === 'function') {
+    window.CampusUi.applyStaticI18n(STATIC_I18N);
+  }
   const desktop = window.campusDesktop;
   const listEl = document.getElementById('list');
   const statusEl = document.getElementById('status');
@@ -15,22 +30,28 @@
 
   function timeLabel(ms) {
     if (!Number.isFinite(ms)) return '';
-    try { return new Date(ms).toLocaleTimeString('zh-CN', { hour12: false }); } catch { return ''; }
+    try { return new Date(ms).toLocaleTimeString(T('zh-CN', 'en-US'), { hour12: false }); } catch { return ''; }
   }
 
   function setStatus(text, isError = false) {
     statusEl.textContent = text;
-    statusEl.style.color = isError ? '#ffb8a6' : '';
+    statusEl.style.color = isError ? 'var(--danger)' : '';
   }
 
   function render() {
     const items = state.list.filter((item) => item && Array.isArray(item.prompts) && item.prompts.length);
     if (!desktop || typeof desktop.listPrompts !== 'function') {
-      listEl.innerHTML = '<div class="error-box">本页需要在 Muse Creative Campus 桌面端中打开：桌面端能把你的选择送回对应 Muse 账号窗口。普通浏览器里只能查看，不能发送选择。</div>';
+      listEl.innerHTML = `<div class="error-box">${T(
+        '本页需要在 Muse Creative Campus 桌面端中打开：桌面端能把你的选择送回对应 Muse 账号窗口。普通浏览器里只能查看，不能发送选择。',
+        'This page must be opened in the Muse Creative Campus desktop app: the desktop app can send your choice back to the matching Muse account window. In a normal browser you can only view it, not send choices.',
+      )}</div>`;
       return;
     }
     if (!items.length) {
-      listEl.innerHTML = '<div class="empty"><strong>目前没有待处理的提示</strong>Muse 账号窗口里出现「选择」或「授权」请求时，会自动出现在这里，并在 3D 员工总景顶部提醒你。</div>';
+      listEl.innerHTML = `<div class="empty">${T(
+        '<strong>目前没有待处理的提示</strong>Muse 账号窗口里出现「选择」或「授权」请求时，会自动出现在这里，并在 3D 员工总景顶部提醒你。',
+        '<strong>No pending prompts right now</strong>When a "choice" or "approval" request appears in a Muse account window, it will show up here automatically and alert you at the top of the 3D staff overview.',
+      )}</div>`;
       return;
     }
     listEl.innerHTML = items.map((item) => {
@@ -41,7 +62,7 @@
         )).join('');
         return `<div class="prompt" data-prompt-block="${esc(prompt.id)}">
           <div class="prompt-head">
-            <span class="tag ${isApproval ? 'is-approval' : ''}">${isApproval ? '等待你授权' : '等待你选择'}</span>
+            <span class="tag ${isApproval ? 'is-approval' : ''}">${isApproval ? T('等待你授权', 'Waiting for your approval') : T('等待你选择', 'Waiting for your choice')}</span>
             ${prompt.title ? `<span class="prompt-title">${esc(prompt.title)}</span>` : ''}
           </div>
           <div class="options">${optionsHtml}</div>
@@ -52,9 +73,9 @@
         <div class="account-head">
           <div>
             <div class="account-name">${esc(item.alias || item.accountId)}</div>
-            <div class="account-meta">${item.windowOpen === false ? 'Muse 窗口未打开' : 'Muse 窗口已打开'}${item.updatedAt ? ` · 更新于 ${esc(timeLabel(item.updatedAt))}` : ''} · ${item.prompts.length} 项待处理</div>
+            <div class="account-meta">${item.windowOpen === false ? T('Muse 窗口未打开', 'Muse window is not open') : T('Muse 窗口已打开', 'Muse window is open')}${item.updatedAt ? ` · ${T('更新于', 'Updated')} ${esc(timeLabel(item.updatedAt))}` : ''} · ${item.prompts.length} ${T('项待处理', 'pending')}</div>
           </div>
-          <button type="button" class="open-btn" data-open-account="${esc(item.accountId)}">打开该员工窗口</button>
+          <button type="button" class="open-btn" data-open-account="${esc(item.accountId)}">${T('打开该员工窗口', 'Open this staff window')}</button>
         </div>
         ${promptsHtml}
       </section>`;
@@ -70,11 +91,11 @@
       state.list = Array.isArray(list) ? list : [];
       state.lastError = '';
       const total = state.list.reduce((sum, item) => sum + (Array.isArray(item.prompts) ? item.prompts.length : 0), 0);
-      setStatus(total ? `有 ${total} 项待处理` : '全部已处理');
+      setStatus(total ? T(`有 ${total} 项待处理`, `${total} pending`) : T('全部已处理', 'All processed'));
       render();
     } catch (error) {
       state.lastError = String(error?.message || error);
-      setStatus(`读取失败：${state.lastError}`, true);
+      setStatus(T(`读取失败：${state.lastError}`, `Read failed: ${state.lastError}`), true);
     } finally {
       state.loading = false;
     }
@@ -88,9 +109,11 @@
       target.disabled = true;
       try {
         const result = await desktop.focusPromptAccount(target.dataset.openAccount);
-        if (result?.ok === false) setStatus(`无法打开窗口：${result.error || '未知原因'}`, true);
+        if (result?.ok === false) {
+          setStatus(T(`无法打开窗口：${result.error || '未知原因'}`, `Cannot open window: ${result.error || 'unknown reason'}`), true);
+        }
       } catch (error) {
-        setStatus(`无法打开窗口：${error?.message || error}`, true);
+        setStatus(T(`无法打开窗口：${error?.message || error}`, `Cannot open window: ${error?.message || error}`), true);
       } finally {
         target.disabled = false;
       }
@@ -104,7 +127,7 @@
       const resultEl = block?.querySelector('.result');
       const buttons = block ? [...block.querySelectorAll('.option-btn')] : [];
       for (const button of buttons) button.disabled = true;
-      if (resultEl) { resultEl.textContent = '正在把你的选择送回 Muse…'; resultEl.classList.remove('is-error'); }
+      if (resultEl) { resultEl.textContent = T('正在把你的选择送回 Muse…', 'Sending your choice back to Muse…'); resultEl.classList.remove('is-error'); }
       let result;
       try {
         result = await desktop.choosePrompt({ accountId, promptId, optionIndex });
@@ -112,10 +135,13 @@
         result = { ok: false, error: String(error?.message || error) };
       }
       if (result?.ok) {
-        if (resultEl) resultEl.textContent = '已发送你的选择。';
+        if (resultEl) resultEl.textContent = T('已发送你的选择。', 'Your choice has been sent.');
         setTimeout(() => { void refresh(); }, 700);
       } else {
-        if (resultEl) { resultEl.textContent = `发送失败：${result?.error || '未知原因'}`; resultEl.classList.add('is-error'); }
+        if (resultEl) {
+          resultEl.textContent = T(`发送失败：${result?.error || '未知原因'}`, `Send failed: ${result?.error || 'unknown reason'}`);
+          resultEl.classList.add('is-error');
+        }
         for (const button of buttons) button.disabled = false;
       }
     }
@@ -126,7 +152,7 @@
     desktop.onPromptsChanged((list) => {
       state.list = Array.isArray(list) ? list : [];
       const total = state.list.reduce((sum, item) => sum + (Array.isArray(item.prompts) ? item.prompts.length : 0), 0);
-      setStatus(total ? `有 ${total} 项待处理` : '全部已处理');
+      setStatus(total ? T(`有 ${total} 项待处理`, `${total} pending`) : T('全部已处理', 'All processed'));
       render();
     });
   }

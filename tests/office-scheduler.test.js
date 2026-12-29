@@ -151,7 +151,21 @@ test('only confirmed fresh ready employees claim, priority and identity fencing 
  assert.equal(o.transition(e.id,job.id,completion,'complete').state,'succeeded');
  assert.equal(o.transition(e.id,job.id,completion,'complete').repeated,true);
  assert.throws(()=>o.transition(e.id,job.id,{...completion,result:'different'},'complete'),/conflicts/);
- assert.equal(o.snapshot().members.find(m=>m.id===e.id).available,false);
+  assert.equal(o.snapshot().members.find(m=>m.id===e.id).available,false);
+  const desktop=f.db.prepare('SELECT presence,last_seen FROM office_members WHERE id=?').get(e.id);
+  assert.equal(desktop.presence,'offline');
+  assert.equal(desktop.last_seen,null);
+}));
+
+test('connector presence stays online between five-minute polls and expires on silence',()=>fixture(f=>{
+ const o=f.office,d=f.department('Polling'),e=f.member(d.id,'Poller');
+ ready(o,e);
+ f.advance(4*60*1000);
+ assert.equal(o.snapshot().members.find(m=>m.id===e.id).status,'ready');
+ assert.equal(o.available(o.member(e.id)),true);
+ f.advance(6*60*1000+1);
+ assert.equal(o.snapshot().members.find(m=>m.id===e.id).status,'offline');
+ assert.equal(o.available(o.member(e.id)),false);
 }));
 
 test('disconnect/restart quarantines ambiguous tasks, no reassignment and stale completion refused',()=>fixture(f=>{
@@ -316,6 +330,204 @@ test('Muse cloud connector honors native device fencing and quarantines expired 
  }),/expired/);
 }));
 
+test('Muse connector success records only its first receipt for the 10-minute window, then the next task is claimable',async()=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'mcc-cloud-connector-receipt-'));
+ const owner='isolated-owner-token';
+ let now=1000000;
+ const app=await createApp({dataDir:path.join(base,'data'),workspaceRoot:path.join(base,'work'),token:owner,
+  officeOptions:{clock:()=>now,tickMs:60000}});
+ try{
+  const {port}=await app.listen(0,'127.0.0.1'),url='http://127.0.0.1:'+port;
+  const call=async(route,body,token=owner,status=200)=>{
+   const target=route.startsWith('/api/')?route:'/api/office/'+route;
+   const response=await fetch(url+target,{method:body===undefined?'GET':'POST',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:body===undefined?undefined:JSON.stringify(body)});
+   const data=await response.json();
+   assert.equal(response.status,status,data.error);
+   return data;
+  };
+  const d=await call('departments',{name:'Connector receipt fixture'});
+  const worker=await call('members',{departmentId:d.id,name:'Worker',museUuid:randomUUID()});
+  const other=await call('members',{departmentId:d.id,name:'Other',museUuid:randomUUID()});
+  const first=await call('jobs',request(d,'First'));
+  now+=1;
+  const second=await call('jobs',request(d,'Second'));
+  const identity=await call('worker/self',undefined,worker.workerToken);
+  const claim=(token=worker.workerToken)=>call('worker/connector/claim',{},token);
+  const finish=(job,state,{token=worker.workerToken,status=200,result='synthetic result'}={})=>call(
+   'worker/connector/jobs/'+job.id+'/complete',
+   {leaseId:job.leaseId,leaseVersion:job.leaseVersion,state,result},token,status);
+  const member=async()=> (await call('snapshot')).members.find(row=>row.id===worker.id);
+  const listed=async()=> (await call('/api/campus/org/departments/'+d.id+'/members'))
+   .items.find(row=>row.memberId===worker.id);
+  const claimed=await claim();
+  assert.equal(claimed.state,'running');
+  assert.equal(claimed.job.id,first.id);
+  now+=120000;
+  const receivedAt=now;
+  assert.equal((await finish(claimed.job,'succeeded',{result:'first result'})).state,'succeeded');
+  let view=await call('snapshot'),row=view.members.find(entry=>entry.id===worker.id);
+  assert.equal(row.status,'ready');
+  assert.equal(row.lastSeen,receivedAt);
+  assert.equal(row.available,true);
+  assert.equal(row.cloudConnector,true);
+  let item=await listed();
+  assert.equal(item.status,'ready');
+  assert.equal(item.statusUpdatedAt,receivedAt);
+  assert.equal(item.available,true);
+  let office=await call('/api/campus/org/offices/'+identity.officeKey);
+  assert.equal(office.status,'ready');
+  assert.equal(office.available,true);
+  let overview=await call('/api/campus/org/overview');
+  let stats=overview.direct.departments.find(entry=>entry.id===d.id).stats;
+  assert.equal(stats.online,1);
+  assert.equal(stats.connector,1);
+
+  now+=1;
+  assert.equal((await finish(claimed.job,'succeeded',{result:'first result'})).repeated,true);
+  row=await member();
+  assert.equal(row.status,'ready');
+  assert.equal(row.lastSeen,receivedAt);
+  now=receivedAt+4*60*1000;
+  item=await listed();
+  assert.equal(item.status,'ready');
+  assert.equal(item.available,true);
+  assert.equal(item.statusUpdatedAt,receivedAt);
+  now=receivedAt+10*60*1000+1;
+  item=await listed();
+  assert.equal(item.status,'offline');
+  assert.equal(item.available,false);
+  office=await call('/api/campus/org/offices/'+identity.officeKey);
+  assert.equal(office.status,'offline');
+  assert.equal(office.available,false);
+  overview=await call('/api/campus/org/overview');
+  stats=overview.direct.departments.find(entry=>entry.id===d.id).stats;
+  assert.equal(stats.online,0);
+  assert.equal((await finish(claimed.job,'succeeded',{result:'first result'})).repeated,true);
+  row=await member();
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,receivedAt);
+
+  const claimAt=now;
+  const next=await claim();
+  assert.equal(next.state,'running');
+  assert.equal(next.job.id,second.id);
+  row=await member();
+  assert.equal(row.status,'running');
+  assert.equal(row.lastSeen,claimAt);
+  let stored=app.office.db.prepare('SELECT presence,last_seen FROM office_members WHERE id=?').get(worker.id);
+  assert.equal(stored.presence,'busy');
+  assert.equal(stored.last_seen,claimAt);
+  await finish(next.job,'succeeded',{token:other.workerToken,status:404});
+  row=await member();
+  assert.equal(row.lastSeen,claimAt);
+  assert.equal((await call('snapshot')).jobs.find(job=>job.id===second.id).state,'running');
+  now+=1000;
+  assert.equal((await finish(claimed.job,'succeeded',{result:'first result'})).repeated,true);
+  row=await member();
+  assert.equal(row.status,'running');
+  assert.equal(row.lastSeen,claimAt);
+  stored=app.office.db.prepare('SELECT presence,last_seen FROM office_members WHERE id=?').get(worker.id);
+  assert.equal(stored.presence,'busy');
+  assert.equal(stored.last_seen,claimAt);
+  assert.equal((await call('snapshot')).jobs.find(job=>job.id===second.id).state,'running');
+  now+=30000;
+  const secondReceipt=now;
+  assert.equal((await finish(next.job,'succeeded',{result:'second result'})).state,'succeeded');
+  row=await member();
+  assert.equal(row.status,'ready');
+  assert.equal(row.lastSeen,secondReceipt);
+
+  const third=await call('jobs',request(d,'Third'));
+  now+=1000;
+  const failedClaim=await claim();
+  assert.equal(failedClaim.job.id,third.id);
+  now+=2000;
+  assert.equal((await finish(failedClaim.job,'failed',{result:'synthetic failure'})).state,'failed');
+  row=await member();
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,null);
+  assert.equal(row.available,false);
+
+  const rotated=await call('members/'+worker.id+'/token',{},owner);
+  assert.ok(rotated.workerToken&&rotated.workerToken!==worker.workerToken);
+  row=await member();
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,null);
+  await finish(claimed.job,'succeeded',{token:worker.workerToken,status:401,result:'first result'});
+  assert.equal((await finish(claimed.job,'succeeded',{token:rotated.workerToken,result:'first result'})).repeated,true);
+  row=await member();
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,null);
+
+  const fourth=await call('jobs',request(d,'Fourth'));
+  now+=1000;
+  const stalled=await claim(rotated.workerToken);
+  assert.equal(stalled.job.id,fourth.id);
+  const lastActivity=now;
+  now+=10*60*1000+1;
+  await finish(stalled.job,'succeeded',{token:rotated.workerToken,status:409});
+  row=await member();
+  assert.equal(row.status,'uncertain');
+  assert.equal(row.lastSeen,lastActivity);
+  assert.equal(row.available,false);
+  await call('jobs/'+stalled.job.id+'/reconcile',{state:'cancelled',confirmStopped:true},owner);
+  await call('members/'+worker.id+'/enabled',{enabled:false},owner);
+  row=await member();
+  assert.equal(row.status,'disabled');
+  assert.equal(row.lastSeen,null);
+  await finish(claimed.job,'succeeded',{token:rotated.workerToken,status:401,result:'first result'});
+  await call('members/'+worker.id+'/enabled',{enabled:true},owner);
+  row=await member();
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,null);
+  assert.equal((await finish(claimed.job,'succeeded',{token:rotated.workerToken,result:'first result'})).repeated,true);
+  row=await member();
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,null);
+ }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}
+});
+
+test('native worker cannot enter connector receipt semantics with a connector-shaped instanceId',async()=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'mcc-native-connector-shaped-'));
+ const owner='isolated-owner-token';
+ let now=2000000;
+ const app=await createApp({dataDir:path.join(base,'data'),workspaceRoot:path.join(base,'work'),token:owner,
+  officeOptions:{clock:()=>now,tickMs:60000}});
+ try{
+  const {port}=await app.listen(0,'127.0.0.1'),url='http://127.0.0.1:'+port;
+  const call=async(route,body,token=owner)=>{
+   const response=await fetch(url+'/api/office/'+route,{method:body===undefined?'GET':'POST',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:body===undefined?undefined:JSON.stringify(body)});
+   const text=await response.text();
+   assert.equal(response.status,200,text);
+   return JSON.parse(text);
+  };
+  const d=await call('departments',{name:'Native collision fixture'});
+  const worker=await call('members',{departmentId:d.id,name:'Worker',museUuid:randomUUID()});
+  const task=await call('jobs',request(d,'Native task'));
+  const device='mcc-muse-connector:'+worker.id;
+  await call('worker/heartbeat',{instanceId:device,presence:'ready'},worker.workerToken);
+  const {job}=await call('worker/claim',{instanceId:device},worker.workerToken);
+  assert.equal(job.id,task.id);
+  const lease={leaseId:job.leaseId,leaseVersion:job.leaseVersion,instanceId:device};
+  await call('worker/jobs/'+task.id+'/start',lease,worker.workerToken);
+  now+=1000;
+  const finished=await call('worker/jobs/'+task.id+'/complete',
+   {...lease,state:'succeeded',result:'native result',connectorReceipt:true},worker.workerToken);
+  assert.equal(finished.state,'succeeded');
+  const row=(await call('snapshot')).members.find(entry=>entry.id===worker.id);
+  assert.equal(row.status,'offline');
+  assert.equal(row.lastSeen,null);
+  assert.equal(row.available,false);
+  const stored=app.office.db.prepare('SELECT presence,last_seen FROM office_members WHERE id=?').get(worker.id);
+  assert.equal(stored.presence,'offline');
+  assert.equal(stored.last_seen,null);
+ }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}
+});
+
 test('worker never executes twice on lost completion acknowledgement or ambiguous adapter error',async()=>{
  let executions=0,completions=0;
  const job={id:'job',leaseId:'lease',leaseVersion:1,title:'fixture',prompt:'fixture',leaseUntil:999999};
@@ -463,4 +675,267 @@ test('native worker may immediately quarantine only its own exact lease',()=>fix
  assert.equal(o.transition(m.id,t.id,lease(job),'uncertain').state,'uncertain');
  assert.equal(o.snapshot().jobs.find(j=>j.id===t.id).state,'uncertain');
  assert.throws(()=>o.transition(m.id,t.id,{...lease(job),state:'succeeded',result:'late'},'complete'),/expired/);
+}));
+
+test('member messages: scoped manager/employee contacts, read receipts, idempotency, loan rule, and running task untouched',()=>fixture(f=>{
+ const o=f.office;
+ const a=f.department('A'),b=f.department('B');
+ const ma=f.member(a.id,'MA','manager'),mb=f.member(b.id,'MB','manager');
+ const ea=f.member(a.id,'EA'),ea2=f.member(a.id,'EA2'),eb=f.member(b.id,'EB'),outsider=f.member(b.id,'Outsider');
+ // Manager -> managed employee is stored as inboxed, not pushed or read.
+ const first=o.sendMemberMessage(ma.id,{recipientId:ea.id,content:'status?',requestId:'m1'});
+ assert.equal(first.state,'inboxed');assert.equal(first.readAt,null);assert.equal(first.repeated,false);
+ const repeated=o.sendMemberMessage(ma.id,{recipientId:ea.id,content:'status?',requestId:'m1'});
+ assert.equal(repeated.id,first.id);assert.equal(repeated.repeated,true);
+ assert.throws(()=>o.sendMemberMessage(ma.id,{recipientId:ea.id,content:'changed',requestId:'m1'}),/already used/);
+ let inbox=o.listMessages(ea.id);
+ assert.equal(inbox.messages.length,1);assert.equal(inbox.unreadCount,1);
+ assert.equal(inbox.messages[0].direction,'received');assert.equal(inbox.messages[0].state,'inboxed');
+ assert.deepEqual(inbox.contacts,[{id:ma.id,name:'MA',role:'manager'}]);
+ // Employee -> own manager is allowed; lateral and cross-scope contacts are not.
+ const reply=o.sendMemberMessage(ea.id,{recipientId:ma.id,content:'working',requestId:'r1'});
+ assert.equal(reply.senderId,ea.id);assert.equal(reply.state,'inboxed');
+ assert.throws(()=>o.sendMemberMessage(ea.id,{recipientId:ea2.id,content:'lateral',requestId:'r2'}),/permission/);
+ assert.throws(()=>o.sendMemberMessage(ea.id,{recipientId:mb.id,content:'cross manager',requestId:'r3'}),/permission/);
+ assert.throws(()=>o.sendMemberMessage(mb.id,{recipientId:ea.id,content:'cross employee',requestId:'r4'}),/permission/);
+ assert.throws(()=>o.sendMemberMessage(ma.id,{recipientId:ma.id,content:'self?',requestId:'r5'}),/yourself/);
+ // Only the recipient can mark read; sender/outsider get 403/404; repeat is idempotent.
+ assert.throws(()=>o.markMessageRead(ma.id,first.id),/recipient/);
+ assert.throws(()=>o.markMessageRead(outsider.id,first.id),/not found/);
+ const read=o.markMessageRead(ea.id,first.id);
+ assert.equal(read.state,'read');assert.ok(read.readAt!=null);assert.equal(read.repeated,false);
+ const readAgain=o.markMessageRead(ea.id,first.id);
+ assert.equal(readAgain.repeated,true);assert.equal(readAgain.readAt,read.readAt);
+ // Sender re-reads the persistent read receipt; the employee's reply is unread.
+ let managerInbox=o.listMessages(ma.id);
+ assert.equal(managerInbox.messages.find(m=>m.id===first.id).state,'read');
+ assert.equal(managerInbox.unreadCount,1);
+ assert.deepEqual(managerInbox.contacts.map(c=>c.id).sort(),[ea.id,ea2.id,mb.id].sort());
+ // Existing manager<->manager collaboration (cross-department) stays allowed.
+ assert.ok(o.sendManagerMessage(ma.id,{recipientId:mb.id,content:'coordinate',requestId:'c1'}).id);
+ assert.ok(o.sendMemberMessage(ma.id,{recipientId:mb.id,content:'coordinate 2',requestId:'c2'}).id);
+ assert.throws(()=>o.sendManagerMessage(ea.id,{recipientId:ma.id,content:'not manager route',requestId:'e1'}),/manager role required/);
+ // Active loan: the destination manager can message the borrowed employee, the
+ // source manager cannot, and the employee can only reply to the destination.
+ ready(o,ea);
+ const loan=o.requestTransfer(mb.id,{memberId:ea.id,destinationId:b.id,durationMinutes:30,requestId:'loan1'});
+ o.decideTransfer(ma.id,loan.id,{decision:'approve'});
+ assert.equal(o.effectiveDepartment(ea),b.id);
+ assert.ok(o.sendMemberMessage(mb.id,{recipientId:ea.id,content:'loan work',requestId:'l1'}).id);
+ assert.throws(()=>o.sendMemberMessage(ma.id,{recipientId:ea.id,content:'old manager',requestId:'l2'}),/permission/);
+ assert.ok(o.sendMemberMessage(ea.id,{recipientId:mb.id,content:'loan reply',requestId:'l3'}).id);
+ assert.throws(()=>o.sendMemberMessage(ea.id,{recipientId:ma.id,content:'old manager reply',requestId:'l4'}),/permission/);
+ assert.deepEqual(o.listMessages(ea.id).contacts,[{id:mb.id,name:'MB',role:'manager'}]);
+ // A running job and its lease/presence are never touched by message actions.
+ const task=o.submit('owner',request(b,'Running task'));
+ ready(o,eb);
+ const job=o.claim(eb.id,{instanceId:instance}).job;
+ assert.equal(job.id,task.id);
+ o.transition(eb.id,job.id,lease(job),'start');
+ const jobBefore=o.db.prepare('SELECT * FROM office_jobs WHERE id=?').get(task.id);
+ const memberBefore=o.db.prepare('SELECT * FROM office_members WHERE id=?').get(eb.id);
+ const ping=o.sendMemberMessage(mb.id,{recipientId:eb.id,content:'ping while running',requestId:'run1'});
+ const ebInbox=o.listMessages(eb.id);
+ assert.equal(ebInbox.unreadCount,1);assert.equal(ebInbox.messages[0].id,ping.id);
+ assert.equal(ebInbox.messages[0].state,'inboxed');
+ o.markMessageRead(eb.id,ping.id);
+ const pong=o.sendMemberMessage(eb.id,{recipientId:mb.id,content:'pong while running',requestId:'run2'});
+ assert.equal(pong.state,'inboxed');
+ assert.deepEqual(o.db.prepare('SELECT * FROM office_jobs WHERE id=?').get(task.id),jobBefore);
+ assert.deepEqual(o.db.prepare('SELECT * FROM office_members WHERE id=?').get(eb.id),memberBefore);
+ assert.equal(o.db.prepare('SELECT COUNT(*) AS n FROM office_jobs').get().n,1);
+}));
+
+test('old office_manager_messages database migrates additively, keeps history and read receipts across reopen',()=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'office-message-migrate-'));
+ setVaultKeyFile(path.join(base,'key'));
+ const file=path.join(base,'office.db');
+ let db=new DatabaseSync(file);db.exec('PRAGMA foreign_keys=ON');
+ try{
+  let office=new OfficeScheduler(db,{clock:()=>100000});
+  const d=office.addDepartment({name:'Legacy'});
+  const m1=office.addMember({departmentId:d.id,name:'M1',role:'manager',museUuid:randomUUID()});
+  const m2=office.addMember({departmentId:d.id,name:'M2',role:'manager',museUuid:randomUUID()});
+  const sent=office.sendManagerMessage(m1.id,{recipientId:m2.id,content:'legacy message',requestId:'legacy-1'});
+  // Rebuild only the message table with the pre-read_at schema, keeping the
+  // encrypted content, dedupe key and created_at exactly as an old database.
+  db.exec('ALTER TABLE office_manager_messages RENAME TO office_manager_messages_new');
+  db.exec(`CREATE TABLE office_manager_messages (
+   id TEXT PRIMARY KEY, sender_id TEXT NOT NULL REFERENCES office_members(id),
+   recipient_id TEXT NOT NULL REFERENCES office_members(id), dedupe_key TEXT NOT NULL, request_hash TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(sender_id,dedupe_key)
+  )`);
+  db.exec('INSERT INTO office_manager_messages(id,sender_id,recipient_id,dedupe_key,request_hash,content,created_at) SELECT id,sender_id,recipient_id,dedupe_key,request_hash,content,created_at FROM office_manager_messages_new');
+  db.exec('DROP TABLE office_manager_messages_new');
+  db.close();
+  db=new DatabaseSync(file);db.exec('PRAGMA foreign_keys=ON');
+  office=new OfficeScheduler(db,{clock:()=>200000});
+  const columns=new Set(db.prepare('PRAGMA table_info(office_manager_messages)').all().map(c=>c.name));
+  assert.ok(columns.has('read_at'));
+  const indexes=new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='office_manager_messages'").all().map(i=>i.name));
+  assert.ok(indexes.has('office_manager_messages_recipient_read'));
+  assert.ok(indexes.has('office_manager_messages_sender_created'));
+  let inbox=office.listMessages(m2.id);
+  assert.equal(inbox.messages.length,1);
+  assert.equal(inbox.messages[0].id,sent.id);
+  assert.equal(inbox.messages[0].content,'legacy message');
+  assert.equal(inbox.messages[0].state,'inboxed');assert.equal(inbox.messages[0].readAt,null);
+  const read=office.markMessageRead(m2.id,sent.id);
+  assert.equal(read.state,'read');assert.equal(read.readAt,200000);
+  db.close();
+  db=new DatabaseSync(file);db.exec('PRAGMA foreign_keys=ON');
+  office=new OfficeScheduler(db,{clock:()=>300000});
+  inbox=office.listMessages(m1.id);
+  assert.equal(inbox.messages[0].id,sent.id);
+  assert.equal(inbox.messages[0].state,'read');assert.equal(inbox.messages[0].readAt,200000);
+  assert.equal(inbox.messages[0].content,'legacy message');
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+ }finally{try{db.close();}catch{}fs.rmSync(base,{recursive:true,force:true});}
+});
+
+test('real HTTP: manager and running employee exchange inboxed/read messages without touching the running task',async()=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'mcc-office-messages-http-'));
+ const owner='isolated-owner-token';
+ const app=await createApp({dataDir:path.join(base,'data'),workspaceRoot:path.join(base,'work'),token:owner});
+ try{
+  const {port}=await app.listen(0,'127.0.0.1');
+  const url='http://127.0.0.1:'+port;
+  const call=async(route,body,token=owner,status=200)=>{
+   const response=await fetch(url+route,{method:body===undefined?'GET':'POST',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:body===undefined?undefined:JSON.stringify(body)});
+   const data=await response.json();
+   assert.equal(response.status,status,data.error);
+   return data;
+  };
+  const dA=await call('/api/office/departments',{name:'消息部门甲'});
+  const dB=await call('/api/office/departments',{name:'消息部门乙'});
+  const dC=await call('/api/office/departments',{name:'消息隔离部门'});
+  const ma=await call('/api/office/members',{departmentId:dA.id,name:'合成经理甲',role:'manager',museUuid:randomUUID()});
+  const mb=await call('/api/office/members',{departmentId:dB.id,name:'合成经理乙',role:'manager',museUuid:randomUUID()});
+  const ea=await call('/api/office/members',{departmentId:dA.id,name:'合成下属甲',museUuid:randomUUID()});
+  const ea2=await call('/api/office/members',{departmentId:dA.id,name:'合成借调下属',museUuid:randomUUID()});
+  const eb=await call('/api/office/members',{departmentId:dB.id,name:'合成下属乙',museUuid:randomUUID()});
+  const out=await call('/api/office/members',{departmentId:dC.id,name:'隔离外人',museUuid:randomUUID()});
+  // Worker-token isolation: employee tokens cannot use the manager route,
+  // owner tokens cannot use worker routes.
+  await call('/api/office/worker/manager/messages',{recipientId:ma.id,content:'not allowed',requestId:'emp-mgr-1'},ea.workerToken,403);
+  await call('/api/office/worker/messages',undefined,owner,401);
+  await call('/api/office/worker/connector/messages',undefined,owner,401);
+  // Put the employee into a real running leased task via the connector.
+  const job=await call('/api/office/jobs',request(dA,'Running task',{targetMemberId:ea.id}));
+  const claimed=await call('/api/office/worker/connector/claim',{},ea.workerToken);
+  assert.equal(claimed.state,'running');assert.equal(claimed.job.id,job.id);
+  assert.equal(claimed.messaging.available,true);assert.equal(claimed.messaging.pullOnly,true);
+  assert.equal(claimed.messaging.unreadCount,0);
+  assert.equal(claimed.messaging.read,'GET /api/office/worker/connector/messages');
+  const jobBefore=app.office.db.prepare('SELECT * FROM office_jobs WHERE id=?').get(job.id);
+  const eaBefore=app.office.db.prepare('SELECT * FROM office_members WHERE id=?').get(ea.id);
+  assert.equal(jobBefore.state,'running');assert.equal(eaBefore.presence,'busy');
+  // Manager -> managed employee while the employee task is running.
+  const m1=await call('/api/office/worker/manager/messages',{recipientId:ea.id,content:'当前进度？',requestId:'http-m1'},ma.workerToken);
+  assert.equal(m1.senderId,ma.id);assert.equal(m1.recipientId,ea.id);
+  assert.equal(m1.state,'inboxed');assert.equal(m1.readAt,null);assert.equal(m1.repeated,false);
+  // Employee pulls from the independent connector tool while still running.
+  const eaInbox=await call('/api/office/worker/connector/messages',undefined,ea.workerToken);
+  assert.equal(eaInbox.messages.length,1);assert.equal(eaInbox.unreadCount,1);
+  assert.equal(eaInbox.messages[0].id,m1.id);assert.equal(eaInbox.messages[0].state,'inboxed');
+  assert.equal(eaInbox.messages[0].direction,'received');
+  assert.deepEqual(eaInbox.contacts,[{id:ma.id,name:'合成经理甲',role:'manager'}]);
+  assert.deepEqual(Object.keys(eaInbox.contacts[0]).sort(),['id','name','role']);
+  assert.ok(!JSON.stringify(eaInbox).includes(ea.workerToken));
+  assert.ok(!JSON.stringify(eaInbox).includes(ea.museUuid));
+  const eaUnread=await call('/api/office/worker/connector/messages?unreadOnly=true',undefined,ea.workerToken);
+  assert.deepEqual(eaUnread.messages.map(m=>m.id),[m1.id]);
+  assert.equal(eaUnread.messages[0].state,'inboxed');
+  // Mark read is explicit, recipient-only and idempotent.
+  await call('/api/office/worker/connector/messages/'+m1.id+'/read',{},ma.workerToken,403);
+  await call('/api/office/worker/connector/messages/'+m1.id+'/read',{},out.workerToken,404);
+  const read=await call('/api/office/worker/connector/messages/'+m1.id+'/read',{},ea.workerToken);
+  assert.equal(read.state,'read');assert.ok(read.readAt!=null);assert.equal(read.repeated,false);
+  const readAgain=await call('/api/office/worker/connector/messages/'+m1.id+'/read',{},ea.workerToken);
+  assert.equal(readAgain.repeated,true);assert.equal(readAgain.readAt,read.readAt);
+  // Manager sees the persistent read receipt and only its authorized contacts.
+  let managerInbox=await call('/api/office/worker/messages',undefined,ma.workerToken);
+  assert.equal(managerInbox.messages.find(m=>m.id===m1.id).state,'read');
+  assert.equal(managerInbox.messages.find(m=>m.id===m1.id).readAt,read.readAt);
+  assert.equal(managerInbox.unreadCount,0);
+  assert.deepEqual(managerInbox.contacts.map(c=>c.id).sort(),[ea.id,ea2.id,mb.id].sort());
+  assert.ok(!managerInbox.contacts.some(c=>c.id===eb.id||c.id===out.id));
+  // Employee replies through the general org route; manager marks it read.
+  const reply=await call('/api/office/worker/messages',{recipientId:ma.id,content:'正在处理，稍后汇报',requestId:'http-r1'},ea.workerToken);
+  assert.equal(reply.senderId,ea.id);assert.equal(reply.state,'inboxed');
+  managerInbox=await call('/api/office/worker/connector/messages',undefined,ma.workerToken);
+  assert.equal(managerInbox.unreadCount,1);
+  assert.equal(managerInbox.messages.find(m=>m.id===reply.id).state,'inboxed');
+  const replyRead=await call('/api/office/worker/connector/messages/'+reply.id+'/read',{},ma.workerToken);
+  assert.equal(replyRead.state,'read');
+  const employeeInbox=await call('/api/office/worker/connector/messages',undefined,ea.workerToken);
+  assert.equal(employeeInbox.messages.find(m=>m.id===reply.id).state,'read');
+  assert.equal(employeeInbox.messages.find(m=>m.id===reply.id).readAt,replyRead.readAt);
+  // Retrying the same request is idempotent; changed content with the same id conflicts.
+  const m1Again=await call('/api/office/worker/manager/messages',{recipientId:ea.id,content:'当前进度？',requestId:'http-m1'},ma.workerToken);
+  assert.equal(m1Again.id,m1.id);assert.equal(m1Again.repeated,true);
+  await call('/api/office/worker/manager/messages',{recipientId:ea.id,content:'篡改内容',requestId:'http-m1'},ma.workerToken,409);
+  assert.equal(app.office.db.prepare("SELECT COUNT(*) AS n FROM office_manager_messages WHERE sender_id=? AND dedupe_key='http-m1'").get(ma.id).n,1);
+  // Isolation: outsider sees nothing and cannot message or read others' mail;
+  // cross-department employee contacts and lateral employee messages are denied.
+  const outInbox=await call('/api/office/worker/messages',undefined,out.workerToken);
+  assert.deepEqual(outInbox.messages,[]);assert.equal(outInbox.unreadCount,0);assert.deepEqual(outInbox.contacts,[]);
+  await call('/api/office/worker/messages',{recipientId:ea.id,content:'越权',requestId:'out-1'},out.workerToken,403);
+  await call('/api/office/worker/messages',{recipientId:ma.id,content:'越权',requestId:'out-2'},out.workerToken,403);
+  await call('/api/office/worker/connector/messages/'+m1.id+'/read',{},eb.workerToken,404);
+  const ebInbox=await call('/api/office/worker/messages',undefined,eb.workerToken);
+  assert.deepEqual(ebInbox.messages,[]);
+  assert.deepEqual(ebInbox.contacts,[{id:mb.id,name:'合成经理乙',role:'manager'}]);
+  await call('/api/office/worker/messages',{recipientId:ea.id,content:'横向',requestId:'eb-1'},eb.workerToken,403);
+  await call('/api/office/worker/messages',{recipientId:ea.id,content:'跨部门经理',requestId:'mb-1'},mb.workerToken,403);
+  await call('/api/office/worker/messages',{recipientId:eb.id,content:'跨部门经理',requestId:'ma-1'},ma.workerToken,403);
+  // Existing manager<->manager cross-department collaboration remains intact.
+  const cross=await call('/api/office/worker/manager/messages',{recipientId:ma.id,content:'经理协作',requestId:'http-cross-1'},mb.workerToken);
+  assert.equal(cross.state,'inboxed');
+  // Active loan follows the existing effective-department rule over HTTP.
+  await call('/api/office/worker/heartbeat',{instanceId:'loan-node',presence:'ready'},ea2.workerToken);
+  const transfer=await call('/api/office/transfers',{memberId:ea2.id,destinationId:dB.id,durationMinutes:30,requestId:'http-loan-1'});
+  await call('/api/office/transfers/'+transfer.id+'/decision',{decision:'approve'});
+  const loanMsg=await call('/api/office/worker/connector/messages',{recipientId:ea2.id,content:'借调期间联系',requestId:'http-loan-msg'},mb.workerToken);
+  assert.equal(loanMsg.state,'inboxed');
+  await call('/api/office/worker/connector/messages',{recipientId:ea2.id,content:'原经理越权',requestId:'http-loan-deny'},ma.workerToken,403);
+  const loanInbox=await call('/api/office/worker/messages',undefined,ea2.workerToken);
+  assert.deepEqual(loanInbox.contacts,[{id:mb.id,name:'合成经理乙',role:'manager'}]);
+  assert.equal(loanInbox.messages.find(m=>m.id===loanMsg.id).state,'inboxed');
+  // No new task, no lease/version/expiry change, no presence/heartbeat change.
+  assert.deepEqual(app.office.db.prepare('SELECT * FROM office_jobs WHERE id=?').get(job.id),jobBefore);
+  assert.deepEqual(app.office.db.prepare('SELECT * FROM office_members WHERE id=?').get(ea.id),eaBefore);
+  assert.equal(app.office.db.prepare('SELECT COUNT(*) AS n FROM office_jobs').get().n,1);
+  // Connector OpenAPI exposes independent message operations and claim hint.
+  const spec=await fetch(url+'/mcc-office-connector.openapi.json');
+  assert.equal(spec.status,200);
+  const document=await spec.json();
+  const operations=document.paths;
+  assert.equal(operations['/api/office/worker/connector/claim'].post.operationId,'claimOfficeTask');
+  assert.equal(operations['/api/office/worker/connector/messages'].get.operationId,'readOfficeMessages');
+  assert.equal(operations['/api/office/worker/connector/messages'].post.operationId,'sendOfficeMessage');
+  assert.equal(operations['/api/office/worker/connector/messages/{id}/read'].post.operationId,'markOfficeMessageRead');
+  assert.ok(operations['/api/office/worker/connector/claim'].post.responses['200'].content['application/json'].schema.properties.messaging);
+  assert.ok(operations['/api/office/worker/connector/messages'].get.responses['200'].content['application/json'].schema.properties.contacts);
+  assert.match(document.info.description,/pull-based/i);
+ }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}
+});
+
+test('unreadOnly drains oldest unread beyond the newest 100 inbox messages',()=>fixture(f=>{
+ const o=f.office,d=f.department('D'),m=f.member(d.id,'M','manager'),e=f.member(d.id,'E');
+ const unread=[];
+ for(let i=0;i<3;i++){f.advance(1);unread.push(o.sendMemberMessage(m.id,{recipientId:e.id,content:'unread '+i,requestId:'u'+i}).id);}
+ for(let i=0;i<100;i++){f.advance(1);o.sendMemberMessage(e.id,{recipientId:m.id,content:'reply '+i,requestId:'p'+i});}
+ const newest=o.listMessages(e.id);
+ assert.equal(newest.messages.length,100);assert.equal(newest.unreadCount,3);
+ assert.ok(!newest.messages.some(message=>message.id===unread[0]));
+ let pending=o.listMessages(e.id,{unreadOnly:'true'});
+ assert.deepEqual(pending.messages.map(message=>message.id),unread);
+ assert.ok(pending.messages.every(message=>message.direction==='received'&&message.state==='inboxed'));
+ o.markMessageRead(e.id,unread[0]);
+ pending=o.listMessages(e.id,{unreadOnly:true});
+ assert.deepEqual(pending.messages.map(message=>message.id),unread.slice(1));
+ assert.equal(pending.unreadCount,2);
+ assert.throws(()=>o.listMessages(e.id,{unreadOnly:'maybe'}),/invalid unreadOnly/);
 }));

@@ -198,6 +198,23 @@ test('book pages face the Muse, both hands support it, and page turns never snap
   assert.ok(handBookGeometry(h.muse).rightDistance < 0.34, 'right hand returns to the book after waving');
 });
 
+test('reading settles on the cushion and keeps both hands on the book in every layout', () => {
+  for (const layoutKey of ['classic', 'mirror', 'lounge-swap', 'back-swap']) {
+    const h = makeHarness({ layoutKey, initialState: 'work' });
+    settleIdleAt(h, 'desk');
+    h.muse.setState('idle');
+    settleIdleAt(h);
+    h.advance(.5);
+    const { x, z, seatY } = h.muse._debug.SPOTS.sofa;
+    assert.ok(Math.hypot(h.muse.root.position.x - x, h.muse.root.position.z - z) < .02, layoutKey);
+    assert.ok(Math.abs(h.muse.root.position.y - seatY) < .03, layoutKey);
+    assert.equal(h.muse.getState().bookVisible, true, layoutKey);
+    const book = handBookGeometry(h.muse);
+    assert.ok(book.normal.dot(book.toHead) > .85, layoutKey);
+    assert.ok(book.leftLocal.x < -.14 && book.rightLocal.x > .14, layoutKey);
+  }
+});
+
 test('all seven states settle at the right furniture with distinct poses and props', () => {
   const h = makeHarness();
   settleIdleAt(h);

@@ -4,28 +4,32 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="referrer" content="no-referrer" />
-  <meta name="description" content="Muse Creative Campus 两间可进入的 3D 共享会议室：查看公开占用状态，使用本人 Worker Token 查看被授权的会议、发言轮次与纪要。" />
+  <meta name="description" content="Muse Creative Campus 两间可进入的 3D 共享会议室：查看公开占用状态，使用本人 Worker Token 查看被授权的会议、发言轮次与纪要。" data-i18n-attr="content=metaDescription" />
   <title>共享会议室 · Muse Creative Campus</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23142633'/%3E%3Ctext x='32' y='44' font-family='Georgia,serif' font-size='38' fill='%23fbf1e1' text-anchor='middle'%3EM%3C/text%3E%3Ccircle cx='48' cy='17' r='5' fill='%23f0b354'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/campus-meeting-room.css" />
+  <link rel="stylesheet" href="/campus-meeting-room-light.css" />
+  <script src="/ui-boot.js"></script>
+  <script src="/ui-shell.js"></script>
 </head>
 <body data-meeting-room-page data-state="loading">
   <div id="app" data-mode="loading" data-room="">
     <header class="mr-top">
       <div class="mr-brand">
-        <nav class="mr-nav" aria-label="园区导航">
-          <a class="mr-back" href="/campus-overview.html">← 3D 员工总景</a>
-          <a class="mr-back" href="/org-preview.html">集团组织</a>
-          <a class="mr-back" href="/campus-meeting-room.html">会议室选择</a>
+        <nav class="mr-nav" aria-label="园区导航" data-i18n-attr="aria-label=navAria">
+          <a class="mr-back" href="/campus-overview.html" data-i18n="navOverview">← 3D 员工总景</a>
+          <a class="mr-back" href="/org-preview.html" data-i18n="navOrg">集团组织</a>
+          <a class="mr-back" href="/campus-meeting-room.html" data-i18n="navMeetingRooms">会议室选择</a>
         </nav>
         <div class="mr-title-wrap">
-          <h1>共享会议室 <span id="room-title">选择会议室</span></h1>
-          <p id="room-subtitle">从会议区选择共享会议室 A 或 B，进入可导航的 3D 会议空间。</p>
+          <h1><span data-i18n="pageTitle">共享会议室</span> <span id="room-title" data-i18n="roomTitleSelect">选择会议室</span></h1>
+          <p id="room-subtitle" data-i18n="subtitleSelect">从会议区选择共享会议室 A 或 B，进入可导航的 3D 会议空间。</p>
         </div>
       </div>
       <div class="mr-top-right">
-        <span id="source-badge" class="mr-badge">读取数据来源…</span>
-        <span id="connection" role="status" aria-live="polite">正在连接园区服务…</span>
+        <div class="mr-ui-prefs" role="group" aria-label="界面语言与主题" data-i18n-attr="aria-label=uiPrefsAria" data-ui-prefs></div>
+        <span id="source-badge" class="mr-badge" data-i18n="sourceLoading">读取数据来源…</span>
+        <span id="connection" role="status" aria-live="polite" data-i18n="connecting">正在连接园区服务…</span>
       </div>
     </header>
 
@@ -33,135 +37,135 @@
 
     <section id="selection-view" class="mr-gate" aria-labelledby="selection-title" hidden>
       <div class="mr-gate-head">
-        <p class="mr-kicker">3D 会议空间入口</p>
-        <h2 id="selection-title">选择共享会议室</h2>
-        <p>两间会议室各自使用稳定路径，可直接收藏或刷新。未选择房间时先在这里选 A 或 B；进入后能看到清楚的长桌、主持位与四个参会位。</p>
+        <p class="mr-kicker" data-i18n="selectionKicker">3D 会议空间入口</p>
+        <h2 id="selection-title" data-i18n="selectionTitle">选择共享会议室</h2>
+        <p data-i18n="selectionIntro">两间会议室各自使用稳定路径，可直接收藏或刷新。未选择房间时先在这里选 A 或 B；进入后能看到清楚的长桌、主持位与四个参会位。</p>
       </div>
       <div id="room-cards" class="mr-room-cards" aria-live="polite"></div>
       <div class="mr-gate-foot">
-        <p class="mr-help">公开视图只显示房间占用/空闲，不显示会议标题、议程、参会人、发言或纪要。会议正文必须使用本人 office Worker Token 授权读取。</p>
-        <p class="mr-help">邀请采用自动接受（暂无意愿/批准界面）；未受邀者看不到会议。取消会议仍仅园区 owner 可操作。</p>
+        <p class="mr-help" data-i18n="selectionHelpPublic">公开视图只显示房间占用/空闲，不显示会议标题、议程、参会人、发言或纪要。会议正文必须使用本人 office Worker Token 授权读取。</p>
+        <p class="mr-help" data-i18n="selectionHelpInvite">邀请采用自动接受（暂无意愿/批准界面）；未受邀者看不到会议。取消会议仍仅园区 owner 可操作。</p>
       </div>
     </section>
 
     <section id="invalid-view" class="mr-gate" role="alert" aria-labelledby="invalid-title" hidden>
       <div class="mr-gate-head">
-        <p class="mr-kicker">会议室路径无效</p>
-        <h2 id="invalid-title">未找到这间会议室</h2>
+        <p class="mr-kicker" data-i18n="invalidKicker">会议室路径无效</p>
+        <h2 id="invalid-title" data-i18n="invalidTitle">未找到这间会议室</h2>
         <p id="invalid-detail"></p>
       </div>
       <div class="mr-gate-actions">
-        <a class="mr-primary" href="/campus-meeting-room.html">重新选择会议室</a>
-        <a class="mr-secondary" href="/campus-meeting-room.html?room=shared-a">进入共享会议室 A</a>
-        <a class="mr-secondary" href="/campus-meeting-room.html?room=shared-b">进入共享会议室 B</a>
-        <a class="mr-secondary" href="/campus-overview.html">返回 3D 员工总景</a>
+        <a class="mr-primary" href="/campus-meeting-room.html" data-i18n="reselectRoom">重新选择会议室</a>
+        <a class="mr-secondary" href="/campus-meeting-room.html?room=shared-a" data-i18n="enterRoomA">进入共享会议室 A</a>
+        <a class="mr-secondary" href="/campus-meeting-room.html?room=shared-b" data-i18n="enterRoomB">进入共享会议室 B</a>
+        <a class="mr-secondary" href="/campus-overview.html" data-i18n="backOverview">返回 3D 员工总景</a>
       </div>
-      <p class="mr-help">合法路径只有 <code>/campus-meeting-room.html?room=shared-a</code> 与 <code>/campus-meeting-room.html?room=shared-b</code>。本页不会用未知 room 参数加载 3D 场景或会议数据。</p>
+      <p class="mr-help"><span data-i18n="invalidHelpLead">合法路径只有</span> <code>/campus-meeting-room.html?room=shared-a</code> <span data-i18n="invalidHelpMid">与</span> <code>/campus-meeting-room.html?room=shared-b</code><span data-i18n="invalidHelpTail">。本页不会用未知 room 参数加载 3D 场景或会议数据。</span></p>
     </section>
 
     <main id="room-view" class="mr-layout" hidden>
-      <section class="mr-stage-panel" aria-label="3D 共享会议室">
+      <section class="mr-stage-panel" aria-label="3D 共享会议室" data-i18n-attr="aria-label=stageAria">
         <div class="mr-stage-head">
-          <div class="mr-room-switch" role="group" aria-label="切换共享会议室">
-            <a id="switch-a" class="mr-room-tab" href="/campus-meeting-room.html?room=shared-a">共享会议室 A</a>
-            <a id="switch-b" class="mr-room-tab" href="/campus-meeting-room.html?room=shared-b">共享会议室 B</a>
+          <div class="mr-room-switch" role="group" aria-label="切换共享会议室" data-i18n-attr="aria-label=roomSwitchAria">
+            <a id="switch-a" class="mr-room-tab" href="/campus-meeting-room.html?room=shared-a" data-i18n="roomAName">共享会议室 A</a>
+            <a id="switch-b" class="mr-room-tab" href="/campus-meeting-room.html?room=shared-b" data-i18n="roomBName">共享会议室 B</a>
           </div>
           <div class="mr-stage-actions">
-            <button id="reset-view" type="button">重置视角</button>
-            <button id="toggle-tour" type="button" aria-pressed="false">演示环绕</button>
+            <button id="reset-view" type="button" data-i18n="resetView">重置视角</button>
+            <button id="toggle-tour" type="button" aria-pressed="false" data-i18n="toggleTour">演示环绕</button>
           </div>
         </div>
         <div id="scene-wrap" class="mr-scene-wrap">
-          <canvas id="meeting-canvas" tabindex="0" aria-label="3D 共享会议室场景：长桌、主持位和四个参会位"></canvas>
+          <canvas id="meeting-canvas" tabindex="0" aria-label="3D 共享会议室场景：长桌、主持位和四个参会位" data-i18n-attr="aria-label=canvasAria"></canvas>
           <div id="scene-labels" class="mr-labels" aria-hidden="true"></div>
           <div class="mr-scene-overlay">
-            <span id="scene-demo-flag" class="mr-demo-flag">3D 演示场景 · 非真实监控画面</span>
-            <span id="room-status" class="mr-status-chip" role="status" aria-live="polite">公开状态读取中…</span>
+            <span id="scene-demo-flag" class="mr-demo-flag" data-i18n="sceneDemoFlag">3D 演示场景 · 非真实监控画面</span>
+            <span id="room-status" class="mr-status-chip" role="status" aria-live="polite" data-i18n="statusLoading">公开状态读取中…</span>
           </div>
           <div id="scene-fallback" class="mr-fallback" role="alert" hidden>
-            <h2>3D 场景暂时无法启动</h2>
-            <p id="scene-fallback-text">当前浏览器没有可用的 WebGL 渲染环境。右侧会议身份、会议列表和召开会议仍可使用，页面不会伪造发言或会议内容。</p>
+            <h2 data-i18n="fallbackTitle">3D 场景暂时无法启动</h2>
+            <p id="scene-fallback-text" data-i18n="fallbackText">当前浏览器没有可用的 WebGL 渲染环境。右侧会议身份、会议列表和召开会议仍可使用，页面不会伪造发言或会议内容。</p>
           </div>
-          <div class="mr-scene-hint">拖动旋转 · 滚轮缩放 · 双击复位 · 方向键也可旋转</div>
+          <div class="mr-scene-hint" data-i18n="sceneHint">拖动旋转 · 滚轮缩放 · 双击复位 · 方向键也可旋转</div>
         </div>
         <div class="mr-stage-foot">
-          <div class="mr-legend" aria-label="座位图例">
-            <span><i class="mr-dot mr-dot-host"></i>主持位（长桌尽头）</span>
-            <span><i class="mr-dot mr-dot-guest"></i>参会位（最多 4 位）</span>
-            <span><i class="mr-dot mr-dot-empty"></i>未授权时保持空位</span>
+          <div class="mr-legend" aria-label="座位图例" data-i18n-attr="aria-label=legendAria">
+            <span><i class="mr-dot mr-dot-host"></i><span data-i18n="legendHost">主持位（长桌尽头）</span></span>
+            <span><i class="mr-dot mr-dot-guest"></i><span data-i18n="legendGuest">参会位（最多 4 位）</span></span>
+            <span><i class="mr-dot mr-dot-empty"></i><span data-i18n="legendEmpty">未授权时保持空位</span></span>
           </div>
-          <p id="public-status-note" class="mr-help">公开占用状态读取中…</p>
+          <p id="public-status-note" class="mr-help" data-i18n="publicStatusLoading">公开占用状态读取中…</p>
         </div>
       </section>
 
-      <aside class="mr-side" aria-label="会议身份、列表与操作">
+      <aside class="mr-side" aria-label="会议身份、列表与操作" data-i18n-attr="aria-label=sideAria">
         <section class="mr-panel" id="identity-panel">
           <div class="mr-panel-head">
-            <h2>成员身份</h2>
-            <span id="identity-badge" class="mr-mini-badge">未授权</span>
+            <h2 data-i18n="identityHeading">成员身份</h2>
+            <span id="identity-badge" class="mr-mini-badge" data-i18n="badgeUnauthorized">未授权</span>
           </div>
-          <p class="mr-help">只有会议主持人、受邀成员或园区 owner 能看到会议内容。请使用成员自己的 office Worker Token；令牌只保存在当前标签页，不写入 URL，也不使用管理员令牌代替。</p>
+          <p class="mr-help" data-i18n="identityHelp">只有会议主持人、受邀成员或园区 owner 能看到会议内容。请使用成员自己的 office Worker Token；令牌只保存在当前标签页，不写入 URL，也不使用管理员令牌代替。</p>
           <form id="token-form" class="mr-form" autocomplete="off">
-            <label>成员 Worker Token
-              <input id="member-token" name="token" type="password" autocomplete="off" spellcheck="false" placeholder="合成/本地成员的 office Worker Token" />
+            <label><span data-i18n="tokenLabel">成员 Worker Token</span>
+              <input id="member-token" name="token" type="password" autocomplete="off" spellcheck="false" placeholder="合成/本地成员的 office Worker Token" data-i18n-attr="placeholder=tokenPlaceholder" />
             </label>
             <div class="mr-row">
-              <button type="submit" class="mr-primary">加载我的会议</button>
-              <button type="button" id="clear-token" class="mr-secondary">清除令牌</button>
+              <button type="submit" class="mr-primary" data-i18n="loadMyMeetings">加载我的会议</button>
+              <button type="button" id="clear-token" class="mr-secondary" data-i18n="clearToken">清除令牌</button>
             </div>
           </form>
-          <p id="identity-state" class="mr-state" role="status" aria-live="polite">未提供成员令牌 · 仅查看公开占用状态</p>
+          <p id="identity-state" class="mr-state" role="status" aria-live="polite" data-i18n="identityNoToken">未提供成员令牌 · 仅查看公开占用状态</p>
         </section>
 
         <section class="mr-panel" id="meeting-list-panel">
           <div class="mr-panel-head">
-            <h2>我的可见会议</h2>
-            <button id="refresh-meetings" type="button" class="mr-secondary mr-small" disabled>刷新</button>
+            <h2 data-i18n="myMeetingsHeading">我的可见会议</h2>
+            <button id="refresh-meetings" type="button" class="mr-secondary mr-small" disabled data-i18n="refresh">刷新</button>
           </div>
-          <p id="meeting-list-note" class="mr-help">提供 Worker Token 后，仅加载本人主持或受邀的会议；未受邀者与待聘成员看不到会议列表。</p>
+          <p id="meeting-list-note" class="mr-help" data-i18n="meetingListNote">提供 Worker Token 后，仅加载本人主持或受邀的会议；未受邀者与待聘成员看不到会议列表。</p>
           <div id="meeting-list" class="mr-entries"></div>
         </section>
 
         <section class="mr-panel" id="meeting-detail-panel" hidden aria-live="polite">
           <div class="mr-panel-head">
-            <h2 id="detail-title">会议详情</h2>
-            <button id="close-detail" type="button" class="mr-secondary mr-small">收起</button>
+            <h2 id="detail-title" data-i18n="detailHeading">会议详情</h2>
+            <button id="close-detail" type="button" class="mr-secondary mr-small" data-i18n="closeDetail">收起</button>
           </div>
           <div id="meeting-detail"></div>
         </section>
 
         <section class="mr-panel" id="host-panel" hidden>
           <div class="mr-panel-head">
-            <h2>召开会议</h2>
-            <span class="mr-mini-badge mr-mini-gold">主持经理</span>
+            <h2 data-i18n="hostHeading">召开会议</h2>
+            <span class="mr-mini-badge mr-mini-gold" data-i18n="hostBadge">主持经理</span>
           </div>
-          <p class="mr-invite-note">邀请自动接受（暂无意愿/批准界面）；未受邀者看不到会议、发言和纪要。取消仍仅园区 owner 可操作。</p>
+          <p class="mr-invite-note" data-i18n="hostInviteNote">邀请自动接受（暂无意愿/批准界面）；未受邀者看不到会议、发言和纪要。取消仍仅园区 owner 可操作。</p>
           <form id="host-form" class="mr-form" autocomplete="off">
-            <label>会议范围
+            <label><span data-i18n="scopeLabel">会议范围</span>
               <select name="scope" id="host-scope">
-                <option value="cross_org">跨组织（品牌子公司 / 集团直属部门）</option>
-                <option value="department">本部门（沿用旧部门内流程）</option>
+                <option value="cross_org" data-i18n="scopeCrossOrgOption">跨组织（品牌子公司 / 集团直属部门）</option>
+                <option value="department" data-i18n="scopeDepartmentOption">本部门（沿用旧部门内流程）</option>
               </select>
             </label>
-            <label>共享会议室
+            <label><span data-i18n="hostRoomLabel">共享会议室</span>
               <select name="roomId" id="host-room"></select>
             </label>
-            <label>受邀成员（1–4 位，可多选）
+            <label><span data-i18n="participantsLabel">受邀成员（1–4 位，可多选）</span>
               <select name="participantIds" id="host-participants" multiple size="6" required aria-describedby="candidate-state"></select>
             </label>
-            <p id="candidate-state" class="mr-help" role="status" aria-live="polite">展开后将按页加载有资格成员。</p>
-            <label>会议主题
-              <input name="title" type="text" required maxlength="90" placeholder="例如：跨组织内容协作会" />
+            <p id="candidate-state" class="mr-help" role="status" aria-live="polite" data-i18n="candidatesIdle">展开后将按页加载有资格成员。</p>
+            <label><span data-i18n="titleLabel">会议主题</span>
+              <input name="title" type="text" required maxlength="90" placeholder="例如：跨组织内容协作会" data-i18n-attr="placeholder=titlePlaceholder" />
             </label>
-            <label>会议议程
-              <textarea name="agenda" required maxlength="2500" rows="3" placeholder="说明本次会议要确认的事项、汇报范围和期望纪要"></textarea>
+            <label><span data-i18n="agendaLabel">会议议程</span>
+              <textarea name="agenda" required maxlength="2500" rows="3" placeholder="说明本次会议要确认的事项、汇报范围和期望纪要" data-i18n-attr="placeholder=agendaPlaceholder"></textarea>
             </label>
             <div class="mr-row">
-              <button type="submit" id="create-meeting" class="mr-primary">召开会议</button>
-              <button type="button" id="reload-candidates" class="mr-secondary">刷新候选成员</button>
+              <button type="submit" id="create-meeting" class="mr-primary" data-i18n="createMeeting">召开会议</button>
+              <button type="button" id="reload-candidates" class="mr-secondary" data-i18n="reloadCandidates">刷新候选成员</button>
             </div>
           </form>
-          <p class="mr-help">主持人为当前 Worker Token 对应的经理；候选人只包含启用、非待聘且具备 Muse 执行能力的成员，分页来自现有部门目录接口。部门内会议可沿用旧流程而不选共享会议室。</p>
+          <p class="mr-help" data-i18n="hostHelp">主持人为当前 Worker Token 对应的经理；候选人只包含启用、非待聘且具备 Muse 执行能力的成员，分页来自现有部门目录接口。部门内会议可沿用旧流程而不选共享会议室。</p>
         </section>
       </aside>
     </main>

@@ -16,7 +16,7 @@ test('Muse page auto-approve is wired as an opt-in setting (off by default) and 
   const preloadSettings = read('desktop/preload-settings.cjs');
 
   // Main process: persisted per-user setting + IPC + broadcast + preload arg.
-  assert.match(main, /let appSettings = \{ museAutoApprove: false \}/);
+assert.match(main, /let appSettings = \{ museAutoApprove: false, language: UI_DEFAULTS\.language, theme: UI_DEFAULTS\.theme \}/);
   assert.match(main, /desktop-settings\.json/);
   assert.match(main, /--muse-auto-approve=\$\{appSettings\.museAutoApprove === true \? '1' : '0'\}/);
   assert.match(main, /ipcMain\.handle\('settings:set-auto-approve'/);

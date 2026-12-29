@@ -1,0 +1,294 @@
+/* Day (light) theme for the organization preview page.
+ * Every rule is scoped to html[data-theme="light"] so the original dark CSS
+ * (public/cloud-office.css + org-preview.css) stays untouched; ui-boot.js /
+ * ui-shell.js handle the theme attribute and the toggle buttons. */
+
+html[data-theme="light"] {
+  color-scheme: light;
+  background: #eef3f6;
+  color: #1d2f3a;
+}
+html[data-theme="light"] body {
+  background: #eef3f6;
+  color: #1d2f3a;
+}
+
+/* Base form controls and shared helpers (from cloud-office.css). */
+html[data-theme="light"] button,
+html[data-theme="light"] input,
+html[data-theme="light"] select,
+html[data-theme="light"] textarea {
+  color: #1d2f3a;
+  border-color: #b9ccd7;
+  background: #ffffff;
+}
+html[data-theme="light"] option {
+  color: #1d2f3a;
+  background: #ffffff;
+}
+html[data-theme="light"] button {
+  background: #eaf1f5;
+}
+html[data-theme="light"] button:hover {
+  background: #dbe8ef;
+}
+html[data-theme="light"] button:disabled {
+  opacity: .55;
+}
+html[data-theme="light"] label {
+  color: #334c59;
+}
+html[data-theme="light"] form button {
+  background: #1f7a6b;
+  border-color: #186255;
+  color: #ffffff;
+}
+html[data-theme="light"] form button:hover {
+  background: #196558;
+}
+html[data-theme="light"] input::placeholder,
+html[data-theme="light"] textarea::placeholder {
+  color: #7d919e;
+}
+html[data-theme="light"] .help {
+  color: #5d7280;
+}
+html[data-theme="light"] .error {
+  color: #b23b1e !important;
+}
+
+/* Header. */
+html[data-theme="light"] .top {
+  background: #ffffff;
+  border-bottom-color: #cddbe3;
+  color: #14242e;
+}
+html[data-theme="light"] .top h1 {
+  color: #14242e;
+}
+html[data-theme="light"] .top a {
+  color: #0f6472;
+}
+html[data-theme="light"] .top > span {
+  color: #365f4e;
+}
+html[data-theme="light"] .top #connection {
+  color: #365f4e;
+}
+html[data-theme="light"] .org-top p {
+  color: #5b6f7c;
+}
+
+/* Scene links and badges (from org-preview.css). */
+html[data-theme="light"] a.org-scene-link {
+  border-color: #c59a45;
+  background: #f6e7c8;
+  color: #5c4315;
+}
+html[data-theme="light"] a.org-scene-link:hover {
+  background: #efd9a8;
+}
+html[data-theme="light"] .org-badge {
+  border-color: #a9c4d0;
+  background: #e7f1f6;
+  color: #24424f;
+}
+html[data-theme="light"] .org-badge.is-demo {
+  background: #fbefd6;
+  border-color: #d8b16b;
+  color: #6a4a14;
+}
+html[data-theme="light"] .org-badge.is-real {
+  background: #e3f3ea;
+  border-color: #92c4a9;
+  color: #1f5a41;
+}
+html[data-theme="light"] .org-badge.is-unconfigured {
+  background: #f8e5ec;
+  border-color: #d3a0b3;
+  color: #6e3348;
+}
+
+/* Source banner. */
+html[data-theme="light"] .org-banner {
+  border-color: #a9c4d0;
+  background: #eef5f9;
+  color: #1f3642;
+}
+html[data-theme="light"] .org-banner.is-demo {
+  border-color: #d8b16b;
+  background: #fdf3df;
+  color: #5c4214;
+}
+html[data-theme="light"] .org-banner.is-real {
+  border-color: #92c4a9;
+  background: #e7f5ed;
+  color: #1d4f39;
+}
+html[data-theme="light"] .org-banner.is-unconfigured {
+  border-color: #d3a0b3;
+  background: #fbeaf0;
+  color: #632f42;
+}
+
+/* Panels: token rows, summary, dedicated office, meetings, admin. */
+html[data-theme="light"] .org-token-row,
+html[data-theme="light"] .org-summary,
+html[data-theme="light"] .org-office,
+html[data-theme="light"] .org-meetings {
+  border-color: #cfdde5;
+  background: #ffffff;
+  color: #1d2f3a;
+}
+html[data-theme="light"] .org-summary strong {
+  color: #0f6b5c;
+}
+html[data-theme="light"] .org-office .office-meta .entry {
+  background: #eef4f7;
+}
+html[data-theme="light"] .org-office .office-key {
+  color: #1c6357;
+}
+html[data-theme="light"] .org-office .capability {
+  border-color: #a9c4d0;
+  background: #e7f1f6;
+  color: #24424f;
+}
+html[data-theme="light"] .org-office .capability.is-off {
+  border-color: #c9b8be;
+  background: #f1eef0;
+  color: #6f5a62;
+}
+html[data-theme="light"] .org-actions {
+  border-top-color: #cfdde5;
+}
+html[data-theme="light"] .org-actions article {
+  border-color: #cfdde5;
+  background: #ffffff;
+}
+html[data-theme="light"] .org-actions h3 {
+  color: #1b3442;
+}
+html[data-theme="light"] #org-token-panel,
+html[data-theme="light"] .org-token-panel {
+  background: #eef6f1;
+  border: 1px solid #92c4a9;
+  border-radius: 8px;
+  padding: 8px;
+  margin-top: 8px;
+}
+
+/* Organization cards and department rows. */
+html[data-theme="light"] .org-card {
+  border-color: #cfdde5;
+  background: #f8fbfc;
+}
+html[data-theme="light"] .org-card-title {
+  background: #e7f0f5;
+  border-color: #a9c4d0;
+  color: #1b3442;
+}
+html[data-theme="light"] .org-card-title:hover {
+  background: #d8e7ef;
+}
+html[data-theme="light"] .org-card small {
+  color: #5a6f7d;
+}
+html[data-theme="light"] .org-dept {
+  border-color: #cfdde5;
+  background: #eef4f7;
+}
+html[data-theme="light"] .org-dept small {
+  color: #5d7280;
+}
+html[data-theme="light"] .org-dept .org-link {
+  background: #1f7a6b;
+  border-color: #186255;
+  color: #ffffff;
+}
+html[data-theme="light"] .org-dept .org-link:hover {
+  background: #196558;
+}
+html[data-theme="light"] .org-manager {
+  color: #1c6357;
+}
+html[data-theme="light"] .org-head-name {
+  color: #2b4a58;
+}
+html[data-theme="light"] .org-head-missing,
+html[data-theme="light"] .org-manager-missing {
+  color: #8a5a16;
+}
+
+/* Entries, member rows and meetings. */
+html[data-theme="light"] .entry {
+  background: #eef4f7;
+  color: #1d2f3a;
+}
+html[data-theme="light"] .entry small {
+  color: #5a6f7d;
+}
+html[data-theme="light"] .entry p {
+  color: #334c59;
+}
+html[data-theme="light"] .org-room {
+  border-color: #a9c4d0;
+  background: #e7f1f6;
+  color: #24424f;
+}
+html[data-theme="light"] .org-room small {
+  color: #5d7280;
+}
+html[data-theme="light"] .org-meeting .meeting-turn {
+  border-inline-start-color: #8fb3ba;
+}
+html[data-theme="light"] .org-empty {
+  border-color: #c3d3dc;
+  background: #f8fbfc;
+  color: #5d7280;
+}
+html[data-theme="light"] #org-notice {
+  color: #334c59;
+}
+html[data-theme="light"] #org-notice.error {
+  color: #b23b1e;
+}
+
+/* Action links and buttons. */
+html[data-theme="light"] .org-manager-link {
+  border-color: #b9ccd7;
+  background: #eef4f7;
+  color: #1d3644;
+}
+html[data-theme="light"] .org-manager-link:hover {
+  background: #dfeaf0;
+}
+html[data-theme="light"] .org-person a.org-studio-link,
+html[data-theme="light"] .org-manager a.org-studio-link {
+  border-color: #186255;
+  background: #1f7a6b;
+  color: #ffffff;
+}
+html[data-theme="light"] .org-person a.org-studio-link:hover,
+html[data-theme="light"] .org-manager a.org-studio-link:hover {
+  background: #196558;
+}
+html[data-theme="light"] .org-person a.org-office-link,
+html[data-theme="light"] .org-manager a.org-manager-link {
+  border-color: #b9ccd7;
+  background: #eef4f7;
+  color: #1d3644;
+}
+html[data-theme="light"] .org-person a.org-office-link:hover,
+html[data-theme="light"] .org-manager a.org-manager-link:hover {
+  background: #dfeaf0;
+}
+/* The dedicated-office "Enter 3D Studio" link carries an inline dark style in JS. */
+html[data-theme="light"] .office-actions a[data-enter-office3d] {
+  border-color: #186255 !important;
+  background: #1f7a6b !important;
+  color: #ffffff !important;
+}
+html[data-theme="light"] .office-actions a[data-enter-office3d]:hover {
+  background: #196558 !important;
+}

@@ -1,0 +1,230 @@
+/* Day (light) theme for the 3D staff overview.
+ * Every rule is scoped to html[data-theme="light"] so the original dark styles
+ * stay untouched; the theme is toggled at runtime by campus-overview.js and
+ * ui-boot.js. The 3D canvas is transparent (WebGL alpha), so the lighter
+ * `.ov-scene` backdrop gives the campus a daytime sky. */
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #eef3f6;
+  --panel: #ffffff;
+  --panel-2: #e9f0f4;
+  --line: #c3d3dc;
+  --ink: #13222c;
+  --muted: #556b7a;
+  --accent: #0f7c69;
+  --teal: #1f7a6c;
+  --amber: #b36a0d;
+  --amber-deep: #7a4c12;
+  --danger: #b23b2a;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+html[data-theme="light"] body {
+  background: radial-gradient(120% 90% at 50% 0%, #f5f9fb 0%, #eaf1f5 58%, #dfe8ee 100%);
+  color: var(--ink);
+}
+
+html[data-theme="light"] code { color: #2c6d60; }
+html[data-theme="light"] button:focus-visible,
+html[data-theme="light"] a:focus-visible,
+html[data-theme="light"] canvas:focus-visible { outline-color: #0f7c69; }
+
+/* ---- Top bar -------------------------------------------------------------- */
+html[data-theme="light"] .ov-top { background: rgba(255, 255, 255, .94); border-bottom-color: var(--line); }
+html[data-theme="light"] .ov-back,
+html[data-theme="light"] .ov-org-link { color: #175c55; border-color: #a9c4d0; background: #f3f8fa; }
+html[data-theme="light"] .ov-back:hover,
+html[data-theme="light"] .ov-org-link:hover { background: #e3eff4; }
+html[data-theme="light"] #ov-connection { color: #2f6a58; }
+html[data-theme="light"] .ov-updated { color: #5b7281; }
+html[data-theme="light"] .ov-head-btn { border-color: #9fb9c7; background: #f4f8fa; color: #1c303c; }
+html[data-theme="light"] .ov-head-btn:hover { background: #e1edf3; }
+html[data-theme="light"] .ov-head-btn[aria-pressed="false"] { border-color: #c08a3c; background: #fdf1da; color: #7a4a10; }
+html[data-theme="light"] #ov-prompts-link { border-color: #c08a3c; background: #fdf1da; color: #7a4a10; }
+html[data-theme="light"] #ov-prompts-link:hover { background: #f8e6c2; }
+html[data-theme="light"] .ov-count-badge { color: #fff; }
+
+/* ---- Floor navigation & quick roster -------------------------------------- */
+html[data-theme="light"] .ov-floor-nav { border-color: var(--line); background: rgba(255, 255, 255, .85); }
+html[data-theme="light"] .ov-quick-label { color: #45606f; }
+html[data-theme="light"] .ov-quick-member { border-color: #a9c4d0; background: #f5f9fb; color: #1c303c; }
+html[data-theme="light"] .ov-quick-member:hover,
+html[data-theme="light"] .ov-quick-member:focus-visible { background: #e3eff4; border-color: #5aa999; }
+html[data-theme="light"] .ov-quick-member.is-selected { border-color: #2f8d7a; background: #d6efe8; color: #123c35; }
+html[data-theme="light"] .ov-floor-btn { border-color: #a9c4d0; background: #f4f8fa; color: #1c303c; }
+html[data-theme="light"] .ov-floor-btn strong { color: #8a5410; }
+html[data-theme="light"] .ov-floor-btn em { color: #5b7281; }
+html[data-theme="light"] .ov-floor-btn:hover { background: #e1edf3; border-color: #7ea9b8; }
+html[data-theme="light"] .ov-floor-btn.is-active { border-color: #2f8d7a; background: #d6efe8; color: #123c35; box-shadow: 0 0 0 2px rgba(47, 141, 122, .14); }
+html[data-theme="light"] .ov-floor-btn.is-active strong { color: #7a4a10; }
+
+/* ---- Navigation pane ------------------------------------------------------ */
+html[data-theme="light"] .ov-nav,
+html[data-theme="light"] .ov-detail { background: rgba(255, 255, 255, .92); }
+html[data-theme="light"] .ov-side h3 { color: #34505f; }
+html[data-theme="light"] .ov-nav-floor { border-color: #d3e0e7; background: #f1f6f9; }
+html[data-theme="light"] .ov-nav-floor-btn { border-color: #7fb5ac; background: #e6f3f0; }
+html[data-theme="light"] .ov-nav-floor-note { color: #5b7281; }
+html[data-theme="light"] .ov-nav-floor-link { border-color: #8fb9c4; background: #e8f2f6; color: #1c3a44; }
+html[data-theme="light"] .ov-nav-manager { border-left-color: #c08a3c; background: #fdf3e2; color: #7a4a10; }
+html[data-theme="light"] .ov-nav-manager.is-vacant { color: #5b6f7c; background: #f1f6f9; border-left-color: #9fb3bf; }
+html[data-theme="light"] .ov-nav-manager a { color: #146356; }
+html[data-theme="light"] .ov-nav-manager a:hover { color: #0b3d36; }
+html[data-theme="light"] .ov-home-btn,
+html[data-theme="light"] .ov-nav-btn,
+html[data-theme="light"] .ov-roster-item,
+html[data-theme="light"] .ov-scene-tools button { border-color: #a9c4d0; background: #f4f8fa; color: #1c303c; }
+html[data-theme="light"] .ov-home-btn:hover,
+html[data-theme="light"] .ov-nav-btn:hover,
+html[data-theme="light"] .ov-roster-item:hover,
+html[data-theme="light"] .ov-scene-tools button:hover { background: #e1edf3; }
+html[data-theme="light"] .ov-home-btn { border-color: #7fb5ac; background: #e6f3f0; color: #17493f; }
+html[data-theme="light"] .ov-home-btn.is-active { background: #2f8d7a; border-color: #2f8d7a; color: #ffffff; }
+html[data-theme="light"] .ov-nav-summary .talent-count { color: #9a5a0c; }
+html[data-theme="light"] .ov-nav-group-title { color: #5b7281; }
+html[data-theme="light"] .ov-nav-btn .nav-count { color: #5b7281; }
+html[data-theme="light"] .ov-nav-btn.is-sub { background: #f1f6f9; }
+html[data-theme="light"] .ov-nav-btn.is-active { border-color: #2f8d7a; background: #d6efe8; color: #123c35; }
+html[data-theme="light"] .ov-nav-btn.is-talent { border-color: #c08a3c; background: #fdf1da; color: #7a4a10; }
+html[data-theme="light"] .ov-nav-btn.is-talent .nav-count { color: #9a5a0c; }
+html[data-theme="light"] .ov-nav-btn.is-talent.is-active { border-color: #b06f12; background: #f8e2b8; color: #6b3f0a; }
+html[data-theme="light"] .ov-nav-btn.is-meeting { background: #eef4f7; }
+html[data-theme="light"] .ov-legend { border-top-color: #d3e0e7; color: #42596a; }
+html[data-theme="light"] .ov-legend .ov-legend-note { color: #9a5a0c; }
+html[data-theme="light"] .dot { box-shadow: 0 0 0 2px #eef3f6; }
+
+/* ---- Finder, badges, banners ---------------------------------------------- */
+html[data-theme="light"] .ov-finder-panel { border-color: #b6ccd7; background: #ffffff; box-shadow: 0 14px 36px rgba(23, 43, 58, .18); }
+html[data-theme="light"] .ov-finder-label { color: #42596a; }
+html[data-theme="light"] .ov-finder-panel input { border-color: #a9c4d0; background: #ffffff; color: #13222c; }
+html[data-theme="light"] .ov-finder-result { border-color: #cfdde5; background: #f7fafc; color: #13222c; }
+html[data-theme="light"] .ov-finder-result small { color: #5b7281; }
+html[data-theme="light"] .ov-finder-result.is-active,
+html[data-theme="light"] .ov-finder-result:hover { border-color: #5aa999; background: #e0f1ec; }
+html[data-theme="light"] .ov-finder-note { color: #5b7281; }
+html[data-theme="light"] .ov-badge { border-color: #9fb9c7; background: #eef4f7; color: #2c4656; }
+html[data-theme="light"] .ov-badge.is-demo { background: #fdf1da; border-color: #c08a3c; color: #7a4a10; }
+html[data-theme="light"] .ov-badge.is-real { background: #dff3ea; border-color: #6bb295; color: #1d5a44; }
+html[data-theme="light"] .ov-badge.is-unconfigured { background: #fbe9ef; border-color: #c98a9d; color: #7a3348; }
+html[data-theme="light"] .ov-banner { border-color: #a9c4d0; background: #f4f8fa; color: #1c303c; }
+html[data-theme="light"] .ov-banner.is-demo,
+html[data-theme="light"] .ov-banner.is-warning { border-color: #c08a3c; background: #fdf3e2; color: #7a4a10; }
+html[data-theme="light"] .ov-banner.is-error { border-color: #c98a7a; background: #fbe9e4; color: #8a2f1f; }
+html[data-theme="light"] .ov-prompt-banner { border-color: #c08a3c; background: #fdf1da; color: #7a4a10; }
+html[data-theme="light"] .ov-prompt-banner a { color: #0f6f8f; }
+
+/* ---- Meeting links --------------------------------------------------------- */
+html[data-theme="light"] .ov-meeting-links { border-color: #b6ccd7; background: #f1f7f9; }
+html[data-theme="light"] .ov-meeting-links h3 { color: #2c5a5a; }
+html[data-theme="light"] .ov-meeting-link,
+html[data-theme="light"] .ov-meeting-room-links a { border-color: #8fb9c4; background: #e8f2f6; color: #1c3a44; }
+html[data-theme="light"] .ov-meeting-link { background: #d6efe8; border-color: #7fb5ac; }
+html[data-theme="light"] .ov-meeting-link:hover,
+html[data-theme="light"] .ov-meeting-room-links a:hover { background: #c7e6dd; }
+
+/* ---- 3D stage & floating controls ----------------------------------------- */
+html[data-theme="light"] .ov-scene {
+  border-color: var(--line);
+  background: radial-gradient(ellipse at 50% 8%, #e3eff6 0%, #cfe1ec 42%, #bcd2e0 100%);
+  box-shadow: inset 0 0 80px rgba(120, 150, 170, .22);
+}
+html[data-theme="light"] .ov-panel-toggle { border-color: #a9c4d0; background: rgba(255, 255, 255, .9); color: #1c303c; }
+html[data-theme="light"] .ov-panel-toggle:hover { background: #e1edf3; }
+html[data-theme="light"] .ov-panel-toggle[aria-expanded="false"] { border-color: #c08a3c; background: #fdf1da; color: #7a4a10; }
+html[data-theme="light"] .ov-scene-tools button { background: rgba(255, 255, 255, .9); border-color: #a9c4d0; color: #1c303c; }
+html[data-theme="light"] .ov-scene-hint { background: rgba(255, 255, 255, .82); color: #2c4656; }
+
+/* ---- Overlays (loading / error) ------------------------------------------- */
+html[data-theme="light"] .ov-overlay { background: rgba(244, 249, 251, .88); }
+html[data-theme="light"] .ov-overlay-card { border-color: #b6ccd7; background: #ffffff; box-shadow: 0 14px 40px rgba(23, 43, 58, .18); }
+html[data-theme="light"] .ov-overlay-card.is-error { border-color: #c98a7a; }
+html[data-theme="light"] .ov-overlay-card p { color: #42596a; }
+html[data-theme="light"] .ov-spinner { border-color: #cfe0e8; border-top-color: #2f8d7a; }
+html[data-theme="light"] .ov-progress { background: #dbe7ed; }
+html[data-theme="light"] .ov-scope-title { color: #1c303c; }
+
+/* ---- Buttons ---------------------------------------------------------------- */
+html[data-theme="light"] .ov-primary { border-color: #2f8d7a; background: #1f8a74; color: #ffffff; }
+html[data-theme="light"] .ov-primary:hover { background: #187563; }
+html[data-theme="light"] .ov-secondary { border-color: #a9c4d0; background: #f4f8fa; color: #1c303c; }
+html[data-theme="light"] .ov-secondary:hover { background: #e1edf3; }
+
+/* ---- Member details & roster ---------------------------------------------- */
+html[data-theme="light"] .ov-detail .ov-card { border-color: #d3e0e7; background: #f7fafc; }
+html[data-theme="light"] .ov-selected-name { color: #13222c; }
+html[data-theme="light"] .ov-selected-meta { color: #42596a; }
+html[data-theme="light"] .ov-selected-badge { border-color: #c08a3c; background: #fdf1da; color: #7a4a10; }
+html[data-theme="light"] .ov-selected-badge.is-employee { border-color: #6bb295; background: #dff3ea; color: #1d5a44; }
+html[data-theme="light"] .ov-key { color: #146356; }
+html[data-theme="light"] .ov-count { color: #9a5a0c; }
+html[data-theme="light"] .ov-roster-item small { color: #5b7281; }
+html[data-theme="light"] .ov-roster-item.is-talent { background: #fdf6e8; }
+html[data-theme="light"] .ov-roster-item.is-talent small { color: #8a5a18; }
+html[data-theme="light"] .ov-roster-item.is-selected { border-color: #2f8d7a; background: #d6efe8; }
+html[data-theme="light"] .ov-roster-item.is-talent.is-selected { border-color: #b06f12; background: #f8e2b8; }
+html[data-theme="light"] .status-pill { border-color: #a9c4d0; }
+html[data-theme="light"] .status-pill.is-online { border-color: #4f9c8c; background: #dff3ea; color: #1d5a44; }
+html[data-theme="light"] .status-pill.is-busy { border-color: #6f9bd0; background: #e2edfb; color: #1f4a82; }
+html[data-theme="light"] .status-pill.is-uncertain { border-color: #c08a3c; background: #fdf1da; color: #7a4a10; }
+html[data-theme="light"] .status-pill.is-offline { border-color: #9fb3bf; background: #eef3f6; color: #40525f; }
+html[data-theme="light"] .status-pill.is-disabled { border-color: #c08a9a; background: #fbe9ef; color: #7a3348; }
+html[data-theme="light"] .status-pill.is-talent { border-color: #c08a3c; background: #fdf1da; color: #7a4a10; }
+html[data-theme="light"] .ov-empty { border-color: #b6ccd7; color: #556b7a; }
+html[data-theme="light"] .ov-footnote { color: #6b8090; }
+
+/* ---- Operations panel ------------------------------------------------------ */
+html[data-theme="light"] .ov-panel-target { border-bottom-color: #d3e0e7; }
+html[data-theme="light"] .ov-demo-tag { border-color: #c08a3c; background: #fdf1da; color: #7a4a10; }
+html[data-theme="light"] .ov-panel-tabs [data-panel-view] { border-color: #a9c4d0; background: #f4f8fa; color: #1c303c; }
+html[data-theme="light"] .ov-panel-tabs [data-panel-view]:hover { background: #e1edf3; }
+html[data-theme="light"] .ov-panel-tabs [data-panel-view].is-active { border-color: #2f8d7a; box-shadow: 0 0 0 2px rgba(47, 141, 122, .18); background: #dff1ec; color: #123c35; }
+html[data-theme="light"] .ov-panel-cta .ov-member-profile { color: #2c4656; }
+html[data-theme="light"] .ov-section h3 { color: #1c303c; }
+html[data-theme="light"] .ov-hint { color: #556b7a; }
+html[data-theme="light"] .ov-warn { border-color: #c08a3c; background: #fdf3e2; color: #7a4a10; }
+html[data-theme="light"] .ov-block { border-color: #c98a7a; background: #fbe9e4; color: #8a2f1f; }
+html[data-theme="light"] .ov-ok { border-color: #6bb295; background: #dff3ea; color: #1d5a44; }
+html[data-theme="light"] .ov-operator { border-color: #cfdde5; background: #f1f6f9; }
+html[data-theme="light"] .ov-operator label { color: #34505f; }
+html[data-theme="light"] .ov-operator-row button,
+html[data-theme="light"] .ov-panel-body button.ov-secondary { border-color: #a9c4d0; background: #f4f8fa; color: #1c303c; }
+html[data-theme="light"] .ov-operator-row button:hover,
+html[data-theme="light"] .ov-panel-body button.ov-secondary:hover { background: #e1edf3; }
+html[data-theme="light"] .ov-panel-body button.ov-primary { border-color: #2f8d7a; background: #1f8a74; color: #ffffff; }
+html[data-theme="light"] .ov-panel-body button.ov-primary:hover { background: #187563; }
+html[data-theme="light"] .ov-panel-body input,
+html[data-theme="light"] .ov-panel-body textarea,
+html[data-theme="light"] .ov-panel-body select { border-color: #a9c4d0; background: #ffffff; color: #13222c; }
+html[data-theme="light"] .ov-panel-body label { color: #34505f; }
+html[data-theme="light"] .ov-result { border-color: #b6ccd7; background: #f4f8fa; color: #1c303c; }
+html[data-theme="light"] .ov-result.is-success { border-color: #6bb295; background: #dff3ea; color: #1d5a44; }
+html[data-theme="light"] .ov-result.is-warning { border-color: #c08a3c; background: #fdf3e2; color: #7a4a10; }
+html[data-theme="light"] .ov-result.is-error { border-color: #c98a7a; background: #fbe9e4; color: #8a2f1f; }
+html[data-theme="light"] .ov-task-item { border-color: #d3e0e7; background: #f7fafc; }
+html[data-theme="light"] .ov-task-item small { color: #5b7281; }
+html[data-theme="light"] .ov-chat-steps { color: #42596a; }
+html[data-theme="light"] .ov-inline-btn { border-color: #a9c4d0; background: #f4f8fa; color: #1c303c; }
+html[data-theme="light"] .ov-inline-btn:hover { background: #e1edf3; }
+html[data-theme="light"] .ov-chat-optional { border-top-color: rgba(19, 40, 55, .14); }
+html[data-theme="light"] .ov-chat-optional > summary { color: #556b7a; }
+
+/* ---- Assistant message modal ---------------------------------------------- */
+html[data-theme="light"] .ov-cloud-modal { background: rgba(23, 43, 58, .38); }
+html[data-theme="light"] .ov-cloud-dialog { border-color: #b6ccd7; background: #ffffff; color: #13222c; box-shadow: 0 18px 60px rgba(23, 43, 58, .25); }
+html[data-theme="light"] .ov-cloud-kicker { color: #4f7f8f; }
+html[data-theme="light"] .ov-cloud-close { border-color: #a9c4d0; background: #f4f8fa; color: #1c303c; }
+html[data-theme="light"] .ov-cloud-close:hover { background: #e1edf3; }
+html[data-theme="light"] .ov-cloud-status { border-color: #b6ccd7; background: #eef4f7; color: #2c4656; }
+html[data-theme="light"] .ov-cloud-status.is-ready { border-color: #6bb295; color: #1d5a44; }
+html[data-theme="light"] .ov-cloud-status.is-login_required { border-color: #c08a3c; color: #7a4a10; }
+html[data-theme="light"] .ov-cloud-status.is-unbound { border-color: #9fb3bf; color: #40525f; }
+html[data-theme="light"] .ov-cloud-fulltext { border-color: #d3e0e7; background: #f7fafc; color: #13222c; }
+html[data-theme="light"] .ov-cloud-meta { color: #42596a; }
+html[data-theme="light"] .ov-cloud-meta strong { color: #13222c; }
+html[data-theme="light"] .ov-cloud-assistant { border-top-color: #d3e0e7; }
+html[data-theme="light"] .ov-cloud-badge { border-color: #b6ccd7; background: #eef4f7; color: #2c4656; }
+html[data-theme="light"] .ov-cloud-summary.is-ready .ov-cloud-badge { border-color: #6bb295; color: #1d5a44; }
+html[data-theme="light"] .ov-cloud-summary.is-login_required .ov-cloud-badge { border-color: #c08a3c; color: #7a4a10; }
+html[data-theme="light"] .ov-cloud-preview { border-color: #d3e0e7; background: #f7fafc; color: #13222c; }

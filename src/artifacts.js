@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { now, uid, isPathInside } from './util.js';
 import { artifactKind, resolveWithinRoot } from './workspace.js';
@@ -59,7 +60,7 @@ export function openArtifactDownload(db, artifactId) {
     if (checked.absPath !== absPath || current.dev !== stat.dev || current.ino !== stat.ino) {
       throw new Error('artifact changed during download validation');
     }
-    if (process.platform === 'linux') {
+    if (os.type() === 'Linux') {
       const openedPath = fs.realpathSync.native('/proc/self/fd/' + fd);
       const task = db.prepare('SELECT workspace FROM tasks WHERE id = ?').get(artifact.task_id);
       resolveWithinRoot(task.workspace, openedPath);

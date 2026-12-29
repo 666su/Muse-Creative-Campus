@@ -21,21 +21,11 @@ import {
 } from './three-extra.js';
 import { mat, addSoft, addSphere, addCyl, addTube, addBox } from './kit.js';
 import { makeBlobTexture } from './textures.js';
+import { resolveOfficeLayout } from './office-layouts.js';
 
 /* --------------------------------------------------------------------------
-   Spots + nav graph
+   State -> spot mapping (spots + nav graph come from the room layout)
    -------------------------------------------------------------------------- */
-
-const SPOTS = {
-  desk: { x: 2.1, z: -2.18, yaw: Math.PI, seatY: 0.22, kind: 'seat', approach: 'deskApproach', approachYaw: Math.PI },
-  sofa: { x: -4.03, z: 2.0, yaw: Math.PI / 2, seatY: 0.25, kind: 'seat', approach: 'sofaApproach', approachYaw: Math.PI / 2 },
-  pouf: { x: 2.8, z: 2.95, yaw: 1.9, seatY: -0.06, kind: 'seat', approach: 'poufApproach', approachYaw: 1.9 },
-  bed: { x: -3.38, z: -1.98, yaw: 0, seatY: 1.2, kind: 'bed', approach: 'bedApproach', approachYaw: Math.PI },
-  window: { x: 0.95, z: -2.5, yaw: Math.PI, kind: 'stand', node: 'window' },
-  celebrate: { x: -0.65, z: 1.65, yaw: 0.5, kind: 'stand', node: 'celebrate' },
-  center: { x: -0.45, z: 0.35, yaw: 0.3, kind: 'stand', node: 'center' },
-  corridor: { x: -0.3, z: -0.3, yaw: 0.6, kind: 'stand', node: 'corridor' },
-};
 
 const STATE_SPOT = {
   work: 'desk',
@@ -49,84 +39,10 @@ const STATE_SPOT = {
 
 export const MUSE_STATES = Object.keys(STATE_SPOT);
 
-const NODES = {
-  center: [-0.45, 0.35],
-  corridor: [-0.3, -0.3],
-  deskFront: [1.05, -0.35],
-  right: [2.35, 0.25],
-  rugTop: [0.45, 0.9],
-  leftTop: [-1.1, 0.1],
-  bedFoot: [-2.7, -0.3],
-  sofaApproach: [-3.35, 2.0],
-  rugCenter: [-0.9, 1.05],
-  rugFrontL: [-1.0, 2.95],
-  rugFrontR: [0.85, 2.9],
-  poufApproach: [2.1, 2.2],
-  cabinetFront: [3.65, 0.95],
-  deskApproach: [2.05, -1.05],
-  window: [0.95, -2.5],
-  bedApproach: [-2.0, -0.35],
-  celebrate: [-0.65, 1.65],
-};
-
-// Obstacles are already inflated by the Muse's body radius (~0.28 m).
-const BOX_OBSTACLES = [
-  { x0: -4.78, x1: -2.1, z0: -4.0, z1: -0.62 }, // bed
-  { x0: -2.12, x1: -1.05, z0: -4.0, z1: -3.0 }, // nightstand
-  { x0: -1.22, x1: 0.72, z0: -4.0, z1: -2.88 }, // bookcase
-  { x0: 1.28, x1: 3.82, z0: -4.0, z1: -2.42 }, // desk
-  { x0: 1.55, x1: 2.62, z0: -2.52, z1: -1.42 }, // desk chair
-  { x0: -5.0, x1: -3.55, z0: 0.15, z1: 3.85 }, // sofa
-  { x0: 3.05, x1: 5.0, z0: 1.65, z1: 3.45 }, // record cabinet
-];
-const CIRCLE_OBSTACLES = [
-  { x: -2.15, z: 2.0, r: 1.0 }, // coffee table
-  { x: 2.8, z: 2.95, r: 0.74 }, // pouf
-  { x: 0.45, z: 3.62, r: 0.52 }, // front plant
-  { x: -4.45, z: 0.12, r: 0.45 }, // floor lamp
-  { x: 4.55, z: 0.3, r: 0.62 }, // right plant
-];
-
-function insideObstacle(x, z) {
-  for (const b of BOX_OBSTACLES) {
-    if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) return true;
-  }
-  for (const c of CIRCLE_OBSTACLES) {
-    const dx = x - c.x;
-    const dz = z - c.z;
-    if (dx * dx + dz * dz < c.r * c.r) return true;
-  }
-  return false;
-}
-
-function segmentClear(a, b) {
-  const steps = 48;
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    const x = lerp(a[0], b[0], t);
-    const z = lerp(a[1], b[1], t);
-    if (insideObstacle(x, z)) return false;
-  }
-  return true;
-}
-
-const nodeIds = Object.keys(NODES);
-const graph = {};
-for (const id of nodeIds) graph[id] = [];
-for (let i = 0; i < nodeIds.length; i++) {
-  for (let j = i + 1; j < nodeIds.length; j++) {
-    const a = nodeIds[i];
-    const b = nodeIds[j];
-    if (segmentClear(NODES[a], NODES[b])) {
-      const d = Math.hypot(NODES[a][0] - NODES[b][0], NODES[a][1] - NODES[b][1]);
-      graph[a].push([b, d]);
-      graph[b].push([a, d]);
-    }
-  }
-}
-
-function findRoute(from, to) {
+function findRoute(graph, from, to) {
   if (from === to) return [];
+  const nodeIds = Object.keys(graph);
+  if (!nodeIds.includes(from) || !nodeIds.includes(to)) return null;
   const dist = {};
   const prev = {};
   const visited = new Set();
@@ -372,7 +288,14 @@ function buildCharacter() {
    -------------------------------------------------------------------------- */
 
 export function createMuse(scene, options = {}) {
-  const { reducedMotion = false, initialState = 'idle', onStateChange = () => {}, studio = 10 } = options;
+  const {
+    reducedMotion = false, initialState = 'idle', onStateChange = () => {}, studio = 10,
+    layout = null, layoutKey = 'classic',
+  } = options;
+  const resolvedLayout = layout && layout.muse ? layout : resolveOfficeLayout(layoutKey);
+  const SPOTS = resolvedLayout.muse.spots;
+  const NODES = resolvedLayout.muse.nodes;
+  const graph = resolvedLayout.muse.graph;
   const C = buildCharacter();
   const { root, rig, head, armL, armR, legL, legR, eyeL, eyeR, smile, mouthOpen, book, pageFlipPivot } = C;
   scene.add(root);
@@ -549,7 +472,7 @@ export function createMuse(scene, options = {}) {
   function startRoute(fromNode, toSpotKey) {
     const spot = SPOTS[toSpotKey];
     const toNode = anchorForSpot(toSpotKey);
-    const route = findRoute(fromNode, toNode);
+    const route = findRoute(graph, fromNode, toNode);
     if (route === null) {
       // Should not happen with the hand-tuned graph, but never trap the Muse.
       state.route = [];
@@ -606,7 +529,7 @@ export function createMuse(scene, options = {}) {
       state.phase = 'bedExit';
       state.phaseTime = 0;
       state.transitionSpotKey = state.currentSpotKey;
-      state.transitionFrom = { x: spot.x, z: spot.z, y: spot.seatY, yaw: 0 };
+      state.transitionFrom = { x: spot.x, z: spot.z, y: spot.seatY, yaw: spot.yaw };
       const ap = NODES[spot.approach];
       state.transitionTo = { x: ap[0], z: ap[1], y: 0, yaw: spot.approachYaw };
     } else {
@@ -760,7 +683,7 @@ export function createMuse(scene, options = {}) {
       state.phaseTime = 0;
       state.transitionSpotKey = state.targetSpotKey;
       state.transitionFrom = { x: ap[0], z: ap[1], y: 0, yaw: spot.approachYaw };
-      state.transitionTo = { x: spot.x, z: spot.z, y: spot.seatY, yaw: 0 };
+      state.transitionTo = { x: spot.x, z: spot.z, y: spot.seatY, yaw: spot.yaw };
     } else {
       root.position.set(spot.x, 0, spot.z);
       root.rotation.x = 0;
@@ -1189,6 +1112,7 @@ export function createMuse(scene, options = {}) {
     }
 
     updateConfetti(dt);
+
   }
 
   // initial state

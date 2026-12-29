@@ -540,11 +540,18 @@ test('shared meeting rooms HTTP: public occupancy, token permissions, idempotent
       [org.chair, org.a1.id, '纪要：确认排期，直属今天下午交付二次剪辑'],
     ];
     await runTurn(...expectedTurns[0]);
+    // The office scheduler's background tick may legally create the next
+    // turn's internal job (waiting -> queued) before this read. Advance the
+    // scheduler explicitly so the assertion is deterministic; the next turn
+    // must still have no speech and must be queued, not running or finished.
+    app.scheduler.sweep();
     const afterOpening = await detailFor(org.bEmployee.workerToken, created.json.id);
     assert.equal(afterOpening.status, 200);
     assert.equal(afterOpening.json.meeting.turns[0].text, expectedTurns[0][2]);
-    assert.equal(afterOpening.json.meeting.turns[1].text, '', 'no fake speech before real completion');
-    assert.equal(afterOpening.json.meeting.turns[1].state, 'waiting');
+    const nextTurn = afterOpening.json.meeting.turns[1];
+    assert.equal(nextTurn.text, '', 'no fake speech before real completion');
+    assert.equal(nextTurn.state, 'queued');
+    assert.ok(nextTurn.jobId, 'next turn has a queued internal job');
     for (const turn of expectedTurns.slice(1)) await runTurn(...turn);
     app.scheduler.sweep();
     const finished = await detailFor(org.bEmployee.workerToken, created.json.id);

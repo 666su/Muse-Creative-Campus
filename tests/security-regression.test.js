@@ -32,11 +32,20 @@ test('artifact validates a regular file and refuses symlink replacement', async 
   const [artifact] = replaceArtifacts(app.db,task.id,task.workspace,[{relPath:'file.txt',size:6}]);
   const opened = openArtifactDownload(app.db, artifact.id);
   try { assert.equal(fs.readFileSync(opened.fd,'utf8'),'inside'); } finally { fs.closeSync(opened.fd); }
-  const outside=path.join(base,'outside.txt'); fs.writeFileSync(outside,'outside');
+  const outside = path.join(base, 'outside');
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'file.txt'), 'outside');
   fs.unlinkSync(file);
-  try { fs.symlinkSync(outside,file,'file'); } catch(err) { if (process.platform==='win32' && ['EPERM','EACCES'].includes(err.code)) { t.skip('Windows symlink privileges unavailable'); return; } throw err; }
-  assert.throws(()=>resolveArtifactDownload(app.db,artifact.id),/symbolic link|escapes/);
-  assert.throws(()=>openArtifactDownload(app.db,artifact.id),/symbolic link|escapes/);
+  let replaced = artifact;
+  try {
+    fs.symlinkSync(path.join(outside, 'file.txt'), file, 'file');
+  } catch (error) {
+    if (os.type() !== 'Windows_NT' || !['EPERM', 'EACCES'].includes(error.code)) throw error;
+    fs.symlinkSync(outside, path.join(task.workspace, 'linked'), 'junction');
+    [replaced] = replaceArtifacts(app.db, task.id, task.workspace, [{ relPath: 'linked/file.txt' }]);
+  }
+  assert.throws(() => resolveArtifactDownload(app.db, replaced.id), /symbolic link|escapes/);
+  assert.throws(() => openArtifactDownload(app.db, replaced.id), /symbolic link|escapes/);
 });
 test('dependencies block scheduling until successful, invalid IDs rejected', async t => {
   const {app} = await fixture(t);

@@ -236,7 +236,7 @@ test('org detail API -> single-member 3D office identity for two offices, hire s
     assert.match(officeHtml, /data-office-entry="true"/);
     assert.match(officeHtml, /id="officeDoorplate"/);
     assert.match(officeHtml, /id="officeFailure"/);
-    assert.match(officeHtml, /src="\/src\/main\.js"/);
+    assert.match(officeHtml, /src="\/src\/main\.js(?:\?[^"]*)?"/);
     assert.doesNotMatch(officeHtml, /data-studio="10"/);
     assert.match(officeCss, /office-doorplate/);
     assert.match(officeCss, /office-failure/);

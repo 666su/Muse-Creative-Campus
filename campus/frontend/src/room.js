@@ -40,6 +40,8 @@ import {
   mat,
 } from './kit.js';
 import { buildFurniture } from './furniture.js';
+import { buildThemeDecor } from './office-decor.js';
+import { BASE_LAYOUT, resolveOfficeLayout } from './office-layouts.js';
 
 export { THREE };
 
@@ -47,45 +49,7 @@ export { THREE };
    Layout shared with the Muse character & UI
    -------------------------------------------------------------------------- */
 
-export const LAYOUT = {
-  room: { x0: -5.05, x1: 5.05, z0: -4.05, z1: 4.05, wallH: 5.25, wallT: 0.28 },
-  window: { x0: 0.75, x1: 4.55, y0: 0.22, y1: 4.55, centerX: 2.65, centerY: 2.385 },
-  curtain: {
-    rodY: 4.72,
-    z: -3.66,
-    width: 1.86,
-    height: 4.46,
-    bottom: 0.16,
-    closedLeft: 1.72,
-    closedRight: 3.58,
-    openLeft: 0.58,
-    openRight: 4.72,
-    openScale: 0.34,
-  },
-  desk: { x: 2.55, z: -3.05, topY: 1.19 },
-  chair: { x: 2.05, z: -1.95, seatY: 0.64 },
-  sofa: { x: -4.25, z: 2.0, seatY: 0.69 },
-  bed: { x: -3.38, z: -2.33, topY: 0.95, sleepZ: -1.98, sleepY: 1.2 },
-  pouf: { x: 2.8, z: 2.95, seatY: 0.34 },
-  turntable: { x: 4.0, z: 2.55, rot: -0.6 },
-  floorLamp: { x: -4.45, z: 0.12 },
-  coffeeTable: { x: -2.15, z: 2.0 },
-  rug: { x: -2.35, z: 1.95, w: 4.2, d: 3.7 },
-  nightstand: { x: -1.55, z: -3.45, topY: 0.9 },
-  bookshelf: { x: -0.25, z: -3.45 },
-  plant: { x: 4.55, z: 0.3 },
-  plant2: { x: 0.45, z: 3.58 },
-  // Character destinations (x, z, yaw) — yaw 0 faces +Z, +π/2 faces +X.
-  spots: {
-    desk: { x: 2.05, z: -2.02, yaw: Math.PI, seatY: 0.22, kind: 'seat' },
-    sofa: { x: -4.03, z: 2.0, yaw: Math.PI / 2, seatY: 0.25, kind: 'seat' },
-    pouf: { x: 2.8, z: 2.95, yaw: 1.9, seatY: -0.06, kind: 'seat' },
-    bed: { x: -3.38, z: -1.98, yaw: Math.PI, seatY: 1.2, kind: 'bed' },
-    window: { x: 0.95, z: -2.5, yaw: Math.PI, kind: 'stand' },
-    celebrate: { x: -0.65, z: 1.65, yaw: 0.5, kind: 'stand' },
-    center: { x: -0.45, z: 0.35, yaw: 0.3, kind: 'stand' },
-  },
-};
+export const LAYOUT = BASE_LAYOUT;
 
 const WEATHER_ENV = {
   sunny: { sun: 1.0, hemi: 1.0, fill: 1.0 },
@@ -326,42 +290,66 @@ function makeSnowMesh() {
    -------------------------------------------------------------------------- */
 
 export async function createRoom(scene, options = {}) {
-  const { renderer, reducedMotion = false, studioName = 'Muse 10' } = options;
+  const { renderer, reducedMotion = false, studioName = 'Muse 10', appearance = null } = options;
+  const L = options.layout || resolveOfficeLayout(appearance && appearance.layout);
+  const T = appearance && typeof appearance === 'object' ? appearance : null;
+  const pick = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+  const wallColor = pick(T?.wall, PALETTE.wall);
+  const wallShadeColor = pick(T?.wallShade, 0xe8d8c2);
+  const trimColor = pick(T?.trim, PALETTE.trim);
+  const wood = {
+    oak: pick(T?.wood?.oak, PALETTE.oak),
+    oakLight: pick(T?.wood?.oakLight, PALETTE.oakLight),
+    oakDark: pick(T?.wood?.oakDark, PALETTE.oakDark),
+    walnut: pick(T?.wood?.walnut, PALETTE.walnut),
+    walnutDark: pick(T?.wood?.walnutDark, PALETTE.walnutDark),
+  };
+  const accent = pick(T?.accent, PALETTE.rust);
+  const accentDeep = pick(T?.accentDeep, PALETTE.rustDeep);
+  const sageColor = pick(T?.soft?.cushionC, PALETTE.sage);
+  const mustardColor = pick(T?.soft?.cushionA, PALETTE.mustard);
+  const brassColor = pick(T?.brass, PALETTE.brass);
+  const darkColor = pick(T?.dark, 0x2e2723);
+  const floorTrim = pick(T?.floor?.trim, 0x8f6748);
+  const floorTrimDark = pick(T?.floor?.trimDark, 0x7f5a3f);
+  const curtainOptions = T ? { color: T.curtain, pattern: T.curtainPattern } : {};
+  const rattanOptions = T ? { color: T.rattan } : {};
   const root = new THREE.Group();
   root.name = 'muse-studio-room';
   scene.add(root);
 
   const lampShades = [];
   const blobTex = makeBlobTexture();
-  const floorTex = makeFloorTexture();
-  const rugTex = makeRugTexture();
-  const curtainTex = makeCurtainTexture();
-  const rattanTex = makeRattanTexture();
-  const artSunrise = makeArtTexture('sunrise');
-  const artBotanical = makeArtTexture('botanical');
-  const artBalance = makeArtTexture('balance');
-  const artMoon = makeArtTexture('moon');
-  const artWaves = makeArtTexture('waves');
+  const floorTex = makeFloorTexture(T?.floor || {});
+  const rugTex = makeRugTexture(T?.rug || {});
+  const curtainTex = makeCurtainTexture(curtainOptions);
+  const rattanTex = makeRattanTexture(rattanOptions);
+  const artSet = Array.isArray(T?.art) && T.art.length >= 5
+    ? T.art.slice(0, 5)
+    : ['sunrise', 'botanical', 'balance', 'moon', 'waves'];
+  const artKinds = new Set([...artSet, 'sunrise', 'balance', 'moon']);
+  const artTextures = {};
+  for (const kind of artKinds) artTextures[kind] = makeArtTexture(kind);
 
   /* ---------------- materials ------------------------------------------- */
   const M = {
-    wall: mat(PALETTE.wall, { roughness: 0.96 }),
-    wallShade: mat(0xe8d8c2, { roughness: 0.94 }),
-    trim: mat(PALETTE.trim, { roughness: 0.82 }),
-    oak: mat(PALETTE.oak, { roughness: 0.72 }),
-    oakLight: mat(PALETTE.oakLight, { roughness: 0.7 }),
-    oakDark: mat(PALETTE.oakDark, { roughness: 0.7 }),
-    walnut: mat(PALETTE.walnut, { roughness: 0.68 }),
-    walnutDark: mat(PALETTE.walnutDark, { roughness: 0.68 }),
+    wall: mat(wallColor, { roughness: 0.96 }),
+    wallShade: mat(wallShadeColor, { roughness: 0.94 }),
+    trim: mat(trimColor, { roughness: 0.82 }),
+    oak: mat(wood.oak, { roughness: 0.72 }),
+    oakLight: mat(wood.oakLight, { roughness: 0.7 }),
+    oakDark: mat(wood.oakDark, { roughness: 0.7 }),
+    walnut: mat(wood.walnut, { roughness: 0.68 }),
+    walnutDark: mat(wood.walnutDark, { roughness: 0.68 }),
     cream: mat(0xf6eddd, { roughness: 0.94 }),
     creamDeep: mat(0xe9dac3, { roughness: 0.92 }),
-    rust: mat(PALETTE.rust, { roughness: 0.9 }),
-    rustDeep: mat(PALETTE.rustDeep, { roughness: 0.86 }),
-    sage: mat(PALETTE.sage, { roughness: 0.92 }),
-    sageDeep: mat(PALETTE.sageDeep, { roughness: 0.9 }),
-    mustard: mat(PALETTE.mustard, { roughness: 0.88 }),
-    brass: mat(PALETTE.brass, { metalness: 0.68, roughness: 0.34 }),
-    dark: mat(0x2e2723, { roughness: 0.6 }),
+    rust: mat(accent, { roughness: 0.9 }),
+    rustDeep: mat(accentDeep, { roughness: 0.86 }),
+    sage: mat(sageColor, { roughness: 0.92 }),
+    sageDeep: mat(pick(T?.soft?.cushionC, PALETTE.sageDeep), { roughness: 0.9 }),
+    mustard: mat(mustardColor, { roughness: 0.88 }),
+    brass: mat(brassColor, { metalness: 0.68, roughness: 0.34 }),
+    dark: mat(darkColor, { roughness: 0.6 }),
     rattan: new THREE.MeshStandardMaterial({ map: rattanTex, roughness: 0.92, color: 0xffffff }),
     curtain: new THREE.MeshStandardMaterial({
       map: curtainTex,
@@ -382,17 +370,17 @@ export async function createRoom(scene, options = {}) {
   };
 
   /* ---------------- floor ----------------------------------------------- */
-  addBox(root, 10.24, 0.32, 8.24, mat(0x8f6748, { roughness: 0.82 }), 0, -0.17, 0, {
+  addBox(root, 10.24, 0.32, 8.24, mat(floorTrim, { roughness: 0.82 }), 0, -0.17, 0, {
     cast: false,
     receive: true,
   });
   // floor trim along the cut-away edges
-  addBox(root, 10.28, 0.12, 0.1, mat(0x7f5a3f, { roughness: 0.75 }), 0, 0.0, 4.11, { cast: false });
-  addBox(root, 0.1, 0.12, 8.26, mat(0x7f5a3f, { roughness: 0.75 }), 5.11, 0.0, 0, { cast: false });
+  addBox(root, 10.28, 0.12, 0.1, mat(floorTrimDark, { roughness: 0.75 }), 0, 0.0, 4.11, { cast: false });
+  addBox(root, 0.1, 0.12, 8.26, mat(floorTrimDark, { roughness: 0.75 }), 5.11, 0.0, 0, { cast: false });
   addPlane(root, 10.1, 8.1, M.floor, 0, 0.002, 0, { rx: -Math.PI / 2, cast: false, receive: true });
 
   /* ---------------- walls ----------------------------------------------- */
-  const W = LAYOUT.window;
+  const W = L.window;
   const backZ = -4.05;
   const backDepth = 0.28;
   const innerZ = backZ + backDepth / 2; // -3.91
@@ -419,13 +407,17 @@ export async function createRoom(scene, options = {}) {
   addBox(root, 0.06, 5.25, 0.07, M.trim, 5.19, 2.625, -2.43, { cast: false });
   addBox(root, 0.05, 0.16, 1.62, M.trim, 5.2, 0.08, -3.24, { cast: false });
 
-  // wainscot paneling + chair rail + baseboard (back wall left of window)
+  // wainscot paneling + chair rail + baseboard (back wall solid side of window)
   const panelBackZ = innerZ + 0.012;
-  addBox(root, 5.8, 0.94, 0.022, M.wallShade, -2.15, 0.65, panelBackZ, { cast: false });
-  for (let x = -4.82; x <= 0.5; x += 0.56) {
+  const panelStart = W.centerX > 0 ? -4.82 : W.x1 + 0.15;
+  const panelEnd = W.centerX > 0 ? W.x0 - 0.15 : 4.82;
+  const panelWidth = panelEnd - panelStart;
+  const panelCenter = (panelStart + panelEnd) / 2;
+  addBox(root, panelWidth, 0.94, 0.022, M.wallShade, panelCenter, 0.65, panelBackZ, { cast: false });
+  for (let x = panelStart; x <= panelEnd + 0.01; x += 0.56) {
     addBox(root, 0.042, 0.94, 0.03, M.trim, x, 0.65, panelBackZ + 0.018, { cast: false });
   }
-  addBox(root, 5.8, 0.075, 0.07, M.trim, -2.15, 1.16, innerZ + 0.035, { cast: false });
+  addBox(root, panelWidth, 0.075, 0.07, M.trim, panelCenter, 1.16, innerZ + 0.035, { cast: false });
   addBox(root, 10.1, 0.16, 0.055, M.trim, 0, 0.08, innerZ + 0.0275, { cast: false });
   // crown molding
   addBox(root, 10.1, 0.15, 0.14, M.trim, 0, 5.17, innerZ + 0.06, { cast: false });
@@ -446,7 +438,7 @@ export async function createRoom(scene, options = {}) {
   // The sky is a canvas "view" sitting just outside the window opening. The
   // wall, frame and curtains crop it naturally from every orbit angle, so it
   // never floats above the diorama in panorama / top-down views.
-  addPlane(root, 4.9, 4.7, skyMat, 2.45, 2.35, -4.38, { cast: false, receive: false });
+  addPlane(root, 4.9, 4.7, skyMat, W.centerX, 2.35, -4.38, { cast: false, receive: false });
 
   const outside = new THREE.Group();
   root.add(outside);
@@ -486,8 +478,8 @@ export async function createRoom(scene, options = {}) {
   addBox(root, winW + 0.26, 0.13, 0.2, frameMat, W.centerX, W.y1 + 0.055, frameZ);
   addBox(root, winW + 0.26, 0.11, 0.2, frameMat, W.centerX, W.y0 - 0.045, frameZ);
   addBox(root, 4.16, 0.08, 0.34, M.oakDark, W.centerX, W.y0 - 0.055, -3.79);
-  addBox(root, 0.055, winH, 0.1, frameMat, 2.02, winCY, -3.99);
-  addBox(root, 0.055, winH, 0.1, frameMat, 3.28, winCY, -3.99);
+  addBox(root, 0.055, winH, 0.1, frameMat, W.x0 + winW / 3, winCY, -3.99);
+  addBox(root, 0.055, winH, 0.1, frameMat, W.x0 + (winW * 2) / 3, winCY, -3.99);
   addBox(root, winW, 0.055, 0.1, frameMat, W.centerX, 2.72, -3.99);
   // glass
   const glassMat = basic(0xd6ebf6, {
@@ -504,7 +496,7 @@ export async function createRoom(scene, options = {}) {
   });
 
   /* ---------------- curtains -------------------------------------------- */
-  const C = LAYOUT.curtain;
+  const C = L.curtain;
   const curtainGeo = curtainGeometry(C.width, C.height, 6, 0.085, 48, 10);
   const curtainL = new THREE.Mesh(curtainGeo, M.curtain);
   curtainL.position.set(C.openLeft, C.bottom, C.z);
@@ -539,14 +531,15 @@ export async function createRoom(scene, options = {}) {
   }
   // rod + finials + brackets
   addCyl(root, 0.035, 0.035, 4.96, M.brass, W.centerX, C.rodY, -3.7, { rz: Math.PI / 2, seg: 14 });
-  addSphere(root, 0.085, M.brass, 0.17, C.rodY, -3.7, { ws: 12, hs: 10 });
-  addSphere(root, 0.085, M.brass, 5.13, C.rodY, -3.7, { ws: 12, hs: 10 });
-  addBox(root, 0.07, 0.07, 0.2, M.brass, 0.52, C.rodY, -3.8);
-  addBox(root, 0.07, 0.07, 0.2, M.brass, 4.78, C.rodY, -3.8);
+  addSphere(root, 0.085, M.brass, W.centerX - 2.48, C.rodY, -3.7, { ws: 12, hs: 10 });
+  addSphere(root, 0.085, M.brass, W.centerX + 2.48, C.rodY, -3.7, { ws: 12, hs: 10 });
+  addBox(root, 0.07, 0.07, 0.2, M.brass, W.centerX - 2.13, C.rodY, -3.8);
+  addBox(root, 0.07, 0.07, 0.2, M.brass, W.centerX + 2.13, C.rodY, -3.8);
 
   /* ---------------- rug ------------------------------------------------ */
-  addPlane(root, LAYOUT.rug.w, LAYOUT.rug.d, M.rug, LAYOUT.rug.x, 0.013, LAYOUT.rug.z, {
+  addPlane(root, L.rug.w, L.rug.d, M.rug, L.rug.x, 0.013, L.rug.z, {
     rx: -Math.PI / 2,
+    rz: L.rug.rot || 0,
     cast: false,
     receive: true,
   });
@@ -557,7 +550,7 @@ export async function createRoom(scene, options = {}) {
   const ambient = new THREE.AmbientLight(0xfff1df, 0.2);
   root.add(ambient);
   const sun = new THREE.DirectionalLight(0xffd7a8, 2.8);
-  sun.position.set(7.6, 9.8, 6.4);
+  sun.position.set(W.centerX > 0 ? 7.6 : -7.6, 9.8, 6.4);
   sun.target.position.set(-0.4, 0.5, -0.6);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -585,29 +578,47 @@ export async function createRoom(scene, options = {}) {
 
   // warm practical lights (all controlled by the lamp toggle)
   const floorLampLight = new THREE.PointLight(0xffb36b, 0, 10, 2);
-  floorLampLight.position.set(-4.2, 2.05, 0.38);
+  floorLampLight.position.set(L.floorLamp.x + 0.25, 2.05, L.floorLamp.z + 0.26);
   root.add(floorLampLight);
   const bedLampLight = new THREE.PointLight(0xffb36b, 0, 6.5, 2);
-  bedLampLight.position.set(-1.72, 1.55, -3.15);
+  bedLampLight.position.set(L.nightstand.x - 0.17, 1.55, L.nightstand.z + 0.3);
   root.add(bedLampLight);
   const pendantLight = new THREE.PointLight(0xffbe7a, 0, 8.5, 2);
-  pendantLight.position.set(-1.95, 3.62, 1.65);
+  pendantLight.position.set(L.pendant.x, 3.62, L.pendant.z);
   root.add(pendantLight);
 
   /* ---------------- furniture & props ---------------------------------- */
   const loadModel = makeModelLoader();
   const props = await buildFurniture({
     root,
-    LAYOUT,
+    LAYOUT: L,
+    layout: L,
     M,
     blobTex,
     loadModel,
     lampShades,
     rattanTex,
-    artTextures: { sunrise: artSunrise, botanical: artBotanical, balance: artBalance, moon: artMoon, waves: artWaves },
+    artTextures,
+    artSet,
+    theme: T,
     studioName,
     frameMat,
   });
+
+  if (T && typeof buildThemeDecor === 'function') {
+    buildThemeDecor({
+      root,
+      LAYOUT: L,
+      layout: L,
+      M,
+      theme: T,
+      artTextures,
+      lampShades,
+      blobTex,
+      addBlob,
+      mat,
+    });
+  }
 
   /* ---------------- weather particles ---------------------------------- */
   const rain = makeRainMesh();
@@ -632,15 +643,15 @@ export async function createRoom(scene, options = {}) {
   };
 
   const col = {
-    sunDay: new THREE.Color(0xffd7a8),
+    sunDay: new THREE.Color(pick(T?.mood?.sun, 0xffd7a8)),
     sunNight: new THREE.Color(0x95a9e4),
-    hemiSkyDay: new THREE.Color(0xfff1df),
+    hemiSkyDay: new THREE.Color(pick(T?.mood?.hemiSky, 0xfff1df)),
     hemiSkyNight: new THREE.Color(0x3e4d79),
-    hemiGroundDay: new THREE.Color(0x9a7556),
+    hemiGroundDay: new THREE.Color(pick(T?.mood?.hemiGround, 0x9a7556)),
     hemiGroundNight: new THREE.Color(0x1d2130),
-    fillDay: new THREE.Color(0xfff2e3),
+    fillDay: new THREE.Color(pick(T?.mood?.fill, 0xfff2e3)),
     fillNight: new THREE.Color(0x5a6fa6),
-    bgDay: new THREE.Color(0xe9d6c0),
+    bgDay: new THREE.Color(pick(T?.mood?.bg, 0xe9d6c0)),
     bgNight: new THREE.Color(0x151a29),
     outDay: {
       hedge: new THREE.Color(0x58765e),
@@ -716,8 +727,9 @@ export async function createRoom(scene, options = {}) {
   /* ---------------- public API ----------------------------------------- */
   const api = {
     root,
-    layout: LAYOUT,
+    layout: L,
     props,
+    theme: T,
     interactables: [],
     env,
     get time() {

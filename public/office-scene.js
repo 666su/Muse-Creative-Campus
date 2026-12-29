@@ -4,6 +4,7 @@ import {
   Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, RepeatWrapping,
   Scene, SphereGeometry, SRGBColorSpace, Vector3, WebGLRenderer, loadAvatar, loadClipSet,
 } from './vendor/office-three.js';
+import { TOWER_FLOOR_HEIGHT, towerFloorBases, towerShellBounds } from './office-geometry.js';
 
 const assets = new URL('./assets/rocketbox/', import.meta.url).href;
 const furnitureBase = new URL('./assets/furniture/', import.meta.url).href;
@@ -33,6 +34,19 @@ const FURNITURE = {
   plant: { file: 'pottedPlant.glb', targetHeight: 1.05 },
 };
 const roomCarpetColors = [0x4b6764, 0x4f6076, 0x746857, 0x56647a, 0x6b5b68, 0x4d6a72];
+const IDLE_CLIPS = ['idle', 'idle_breathe', 'idle_look_around'];
+
+function hashText(text) {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+const unitHash = text => hashText(text) / 4294967296;
+const clampValue = (value, min, max) => Math.max(min, Math.min(max, value));
 
 function woodTexture() {
   const canvas = document.createElement('canvas');
@@ -241,6 +255,14 @@ export function createOfficeScene(canvas, invalidate) {
   const floorWood = new MeshStandardMaterial({ map: floorMap, roughness: .62 });
   const frame = material(0x2b3a42, .52, { metalness: .15 });
   const frameDark = material(0x1b262d, .65);
+  const towerMetal = material(0x26333b, .42, { metalness: .35 });
+  const towerChrome = material(0xa8bcc3, .28, { metalness: .55 });
+  const plazaStone = material(0x9aa4a4, .82);
+  const plazaDark = material(0x52636b, .78);
+  const facadeGlass = new MeshStandardMaterial({ color: 0xa8d7e0, transparent: true, opacity: .075, roughness: .06, metalness: .12, side: DoubleSide, depthWrite: false });
+  const facadeGlassWarm = new MeshStandardMaterial({ color: 0xf1d698, transparent: true, opacity: .065, roughness: .12, side: DoubleSide, depthWrite: false });
+  const roofGreen = material(0x587b5e, .9);
+  const soil = material(0x4b3c31, .95);
   const wood = material(0x9c6a45, .62);
   const woodLight = material(0xc79a6e, .58);
   const wall = material(0xe7e2d7, .9);
@@ -273,6 +295,12 @@ export function createOfficeScene(canvas, invalidate) {
   const staticWorld = new Group();
   const staff = new Group();
   world.add(staticWorld, staff);
+  // Builders write into `layer`: one child group per stacked floor, or the
+  // static world for site/roof pieces. `floorBases` is presentation-only.
+  let layer = staticWorld;
+  let floorLayers = new Map();
+  let floorBases = new Map();
+  let elevatorCars = [];
   const people = new Map();
   const prototypes = new Map();
   const clips = new Map();
@@ -313,19 +341,19 @@ export function createOfficeScene(canvas, invalidate) {
     if (!texture) return;
     const material = new MeshBasicMaterial({ map: texture, side: DoubleSide });
     const frameDepth = .12;
-    mesh(staticWorld, box, frameDark, sign.x, sign.y, sign.z, sign.width + .26, sign.height + .18, frameDepth);
+    mesh(layer, box, frameDark, sign.x, sign.y, sign.z, sign.width + .26, sign.height + .18, frameDepth);
     // Text is readable from BOTH sides: front plane faces +Z, back plane is
     // rotated 180 degrees so a camera on either side sees a proper sign face
     // instead of the dark frame back.
     const front = new Mesh(plane, material);
     front.position.set(sign.x, sign.y, sign.z + frameDepth / 2 + .008);
     front.scale.set(sign.width, sign.height, 1);
-    staticWorld.add(front);
+    layer.add(front);
     const back = new Mesh(plane, material);
     back.position.set(sign.x, sign.y, sign.z - frameDepth / 2 - .008);
     back.scale.set(sign.width, sign.height, 1);
     back.rotation.y = Math.PI;
-    staticWorld.add(back);
+    layer.add(back);
     signSurfaces.push({ material, texture });
   }
 
@@ -338,7 +366,7 @@ export function createOfficeScene(canvas, invalidate) {
   }
 
   function addShadow(x, z, w, d) {
-    const item = mesh(staticWorld, plane, shadow, x, .065, z, w, d, 1);
+    const item = mesh(layer, plane, shadow, x, .065, z, w, d, 1);
     item.rotation.x = -Math.PI / 2;
     return item;
   }
@@ -397,16 +425,16 @@ export function createOfficeScene(canvas, invalidate) {
     item.position.set(x, 0, z);
     item.rotation.y = rotation;
     if (scale !== 1) item.scale.setScalar(scale);
-    staticWorld.add(item);
+    layer.add(item);
     return true;
   }
 
   function plantFallback(x, z, scale = 1) {
-    mesh(staticWorld, cylinder, white, x, .24 * scale, z, .55 * scale, .48 * scale, .55 * scale);
-    mesh(staticWorld, cylinder, wood, x, .66 * scale, z, .075 * scale, .74 * scale, .075 * scale);
+    mesh(layer, cylinder, white, x, .24 * scale, z, .55 * scale, .48 * scale, .55 * scale);
+    mesh(layer, cylinder, wood, x, .66 * scale, z, .075 * scale, .74 * scale, .075 * scale);
     for (let i = 0; i < 6; i++) {
       const angle = i * 2.4;
-      const item = mesh(staticWorld, leaf, plantLeaves, x + Math.sin(angle) * .30 * scale,
+      const item = mesh(layer, leaf, plantLeaves, x + Math.sin(angle) * .30 * scale,
         .74 * scale + i * .105 * scale, z + Math.cos(angle) * .30 * scale,
         .30 * scale, .57 * scale, .16 * scale);
       item.rotation.set(.65, angle, .5);
@@ -419,59 +447,59 @@ export function createOfficeScene(canvas, invalidate) {
 
   function addLamp(x, z) {
     if (!placeFurniture('lamp', x, z)) {
-      mesh(staticWorld, cylinder, metal, x, .75, z, .12, 1.5, .12);
-      mesh(staticWorld, cylinder, warmGlow, x, 1.56, z, .34, .34, .34);
-      mesh(staticWorld, cylinder, frameDark, x, .04, z, .52, .08, .52);
+      mesh(layer, cylinder, metal, x, .75, z, .12, 1.5, .12);
+      mesh(layer, cylinder, warmGlow, x, 1.56, z, .34, .34, .34);
+      mesh(layer, cylinder, frameDark, x, .04, z, .52, .08, .52);
     }
   }
 
   function addChair(x, z, rotation) {
     if (!placeFurniture('chair', x, z, rotation)) {
-      const seat = mesh(staticWorld, box, fabric, x, .42, z, .46, .12, .44);
+      const seat = mesh(layer, box, fabric, x, .42, z, .46, .12, .44);
       seat.rotation.y = rotation;
-      const back = mesh(staticWorld, box, fabric, x - Math.sin(rotation) * .24, .73, z - Math.cos(rotation) * .24, .46, .44, .09);
+      const back = mesh(layer, box, fabric, x - Math.sin(rotation) * .24, .73, z - Math.cos(rotation) * .24, .46, .44, .09);
       back.rotation.y = rotation;
-      mesh(staticWorld, cylinder, metal, x, .21, z, .08, .42, .08);
+      mesh(layer, cylinder, metal, x, .21, z, .08, .42, .08);
     }
   }
 
   function buildLobby() {
     addShadow(0, -5.7, 9.2, 4.4);
-    mesh(staticWorld, box, carpetMaterials[4], 0, .03, -5.7, 9.6, .035, 4.8);
+    mesh(layer, box, carpetMaterials[4], 0, .03, -5.7, 9.6, .035, 4.8);
     addShadow(6.2, -3.3, 4.6, 4.9);
-    mesh(staticWorld, box, carpetMaterials[1], 6.2, .034, -3.3, 4.6, .035, 4.9);
+    mesh(layer, box, carpetMaterials[1], 6.2, .034, -3.3, 4.6, .035, 4.9);
 
     // Lobby back wall with a centred brand screen, wood accents and a glass side wall.
-    mesh(staticWorld, box, wallWarm, 0, 1.45, -9.93, 18, 2.9, .15);
-    mesh(staticWorld, box, wood, 0, .38, -9.82, 18, .76, .07);
-    mesh(staticWorld, box, frameDark, 0, .79, -9.78, 18, .07, .08);
-    mesh(staticWorld, box, frameDark, 0, 2.76, -9.82, 18, .08, .10);
+    mesh(layer, box, wallWarm, 0, 1.45, -9.93, 18, 2.9, .15);
+    mesh(layer, box, wood, 0, .38, -9.82, 18, .76, .07);
+    mesh(layer, box, frameDark, 0, .79, -9.78, 18, .07, .08);
+    mesh(layer, box, frameDark, 0, 2.76, -9.82, 18, .08, .10);
     for (const x of [-7.2, -5.7, 5.7, 7.2]) {
-      mesh(staticWorld, box, wood, x, 1.52, -9.8, .34, 2.4, .07);
+      mesh(layer, box, wood, x, 1.52, -9.8, .34, 2.4, .07);
     }
-    mesh(staticWorld, box, frameDark, 0, 1.83, -9.76, 5.46, 2.10, .13);
-    mesh(staticWorld, box, screenGlow, 0, 1.83, -9.68, 5.18, 1.82, .04);
+    mesh(layer, box, frameDark, 0, 1.83, -9.76, 5.46, 2.10, .13);
+    mesh(layer, box, screenGlow, 0, 1.83, -9.68, 5.18, 1.82, .04);
     for (const angle of [-1, 1]) {
-      const side = mesh(staticWorld, box, glass, angle * 9, 1.42, -5, .06, 2.7, 10);
+      const side = mesh(layer, box, glass, angle * 9, 1.42, -5, .06, 2.7, 10);
       side.material = glass;
     }
     for (const z of [-10, -6.67, -3.33, 0]) {
       for (const x of [-9, 9]) {
-        mesh(staticWorld, box, frame, x, 1.42, z, .09, 2.78, .09);
+        mesh(layer, box, frame, x, 1.42, z, .09, 2.78, .09);
       }
     }
     for (const x of [-9, 9]) {
-      mesh(staticWorld, box, frame, x, 2.74, -5, .12, .08, 10);
-      mesh(staticWorld, box, frame, x, .08, -5, .12, .08, 10);
+      mesh(layer, box, frame, x, 2.74, -5, .12, .08, 10);
+      mesh(layer, box, frame, x, .08, -5, .12, .08, 10);
     }
-    mesh(staticWorld, box, white, 0, 3.07, -9.86, 18, .18, .28);
-    mesh(staticWorld, box, warmGlow, 0, 3.02, -9.72, 18, .035, .035);
+    mesh(layer, box, white, 0, 3.07, -9.86, 18, .18, .28);
+    mesh(layer, box, warmGlow, 0, 3.02, -9.72, 18, .035, .035);
 
     // Meeting table and chairs.
-    mesh(staticWorld, box, wood, 0, .78, -5.7, 5.4, .13, 2.1);
-    mesh(staticWorld, box, woodLight, 0, .86, -5.7, 5.42, .035, 2.12);
+    mesh(layer, box, wood, 0, .78, -5.7, 5.4, .13, 2.1);
+    mesh(layer, box, woodLight, 0, .86, -5.7, 5.42, .035, 2.12);
     for (const x of [-1.9, 0, 1.9]) {
-      mesh(staticWorld, box, frameDark, x, .39, -5.7, .22, .78, .62);
+      mesh(layer, box, frameDark, x, .39, -5.7, .22, .78, .62);
       addShadow(x, -5.7, 1.2, .95);
     }
     addChair(-3.08, -5.7, Math.PI / 2);
@@ -479,44 +507,44 @@ export function createOfficeScene(canvas, invalidate) {
     for (const x of [-1.65, 0, 1.65]) addChair(x, -4.18, Math.PI);
     for (const x of [-1.15, 1.15]) addChair(x, -7.22, 0);
     // A few objects on the meeting table.
-    mesh(staticWorld, box, frameDark, -.7, .95, -5.7, .08, .16, .08);
-    mesh(staticWorld, box, monitor, -.7, 1.04, -5.7, .58, .35, .035);
-    mesh(staticWorld, box, white, .95, .89, -5.7, .42, .02, .28);
+    mesh(layer, box, frameDark, -.7, .95, -5.7, .08, .16, .08);
+    mesh(layer, box, monitor, -.7, 1.04, -5.7, .58, .35, .035);
+    mesh(layer, box, white, .95, .89, -5.7, .42, .02, .28);
 
     // Right-hand lounge corner.
     if (!placeFurniture('sofa', 7.25, -3.3, -Math.PI / 2)) {
-      const sofa = mesh(staticWorld, box, fabricBlue, 7.25, .45, -3.3, 2.2, .62, .86);
-      mesh(staticWorld, box, fabricBlue, 7.68, .78, -3.3, .16, .5, 2.2);
+      const sofa = mesh(layer, box, fabricBlue, 7.25, .45, -3.3, 2.2, .62, .86);
+      mesh(layer, box, fabricBlue, 7.68, .78, -3.3, .16, .5, 2.2);
     }
-    mesh(staticWorld, box, woodLight, 5.45, .40, -3.3, 1.25, .08, .78);
-    mesh(staticWorld, box, frameDark, 5.45, .21, -3.3, .65, .38, .56);
-    mesh(staticWorld, box, white, 5.45, .51, -3.3, .5, .05, .32);
+    mesh(layer, box, woodLight, 5.45, .40, -3.3, 1.25, .08, .78);
+    mesh(layer, box, frameDark, 5.45, .21, -3.3, .65, .38, .56);
+    mesh(layer, box, white, 5.45, .51, -3.3, .5, .05, .32);
     addLamp(8.25, -1.35);
     addPlant(8.2, -5.35, 1.15);
     if (!placeFurniture('bookcase', 8.36, -7.85, -Math.PI / 2)) {
-      mesh(staticWorld, box, wood, 8.36, .7, -7.85, .28, 1.35, 1.15);
+      mesh(layer, box, wood, 8.36, .7, -7.85, .28, 1.35, 1.15);
     }
 
     // Left-hand reading / storage corner.
     if (!placeFurniture('bookcase', -8.36, -3.05, Math.PI / 2)) {
-      mesh(staticWorld, box, wood, -8.36, .7, -3.05, .28, 1.35, 1.15);
+      mesh(layer, box, wood, -8.36, .7, -3.05, .28, 1.35, 1.15);
     }
     if (!placeFurniture('bookcase', -8.36, -5.6, Math.PI / 2)) {
-      mesh(staticWorld, box, wood, -8.36, .7, -5.6, .28, 1.35, 1.15);
+      mesh(layer, box, wood, -8.36, .7, -5.6, .28, 1.35, 1.15);
     }
     addLamp(-7.9, -1.15);
     addPlant(-8.15, -8.35, 1.15);
     // Low credenza / reception piece near the entrance.
-    mesh(staticWorld, box, wood, -5.1, .46, -1.25, 2.4, .76, .62);
-    mesh(staticWorld, box, frameDark, -5.1, .88, -1.25, 2.46, .06, .68);
+    mesh(layer, box, wood, -5.1, .46, -1.25, 2.4, .76, .62);
+    mesh(layer, box, frameDark, -5.1, .88, -1.25, 2.46, .06, .68);
     addPlant(-3.75, -1.25, .92);
     // Public-floor wayfinding: shared meeting room + shared account-station entrance.
     addSignBoard({ kicker: '1F', title: '共享会议区', subtitle: 'shared-a / shared-b', x: 0, y: 3.36, z: -9.55, width: 7.4, height: 1.15 }, 'public');
-    mesh(staticWorld, box, frameDark, 4.55, .45, -8.62, 2.7, .9, .5);
-    mesh(staticWorld, box, woodLight, 4.55, .92, -8.62, 2.8, .07, .58);
+    mesh(layer, box, frameDark, 4.55, .45, -8.62, 2.7, .9, .5);
+    mesh(layer, box, woodLight, 4.55, .92, -8.62, 2.8, .07, .58);
     addSignBoard({ kicker: '1F', title: '共享账号站', subtitle: '公共账号入口', x: 4.55, y: 1.66, z: -8.56, width: 2.9, height: .98 }, 'public');
     // Runner between the lobby and the department rooms.
-    mesh(staticWorld, box, carpetMaterials[0], 0, .032, 1.65, 2.35, .03, 2.55);
+    mesh(layer, box, carpetMaterials[0], 0, .032, 1.65, 2.35, .03, 2.55);
     addPlant(-8.2, .9, .95);
     addPlant(8.2, .9, .95);
   }
@@ -525,55 +553,71 @@ export function createOfficeScene(canvas, invalidate) {
     const halfWidth = room.width / 2, halfDepth = room.depth / 2;
     const back = room.z - halfDepth, front = room.z + halfDepth;
     addShadow(room.x, room.z, room.width * .94, room.depth * .88);
-    mesh(staticWorld, box, talentCarpet, room.x, .028, room.z, room.width - .42, .04, room.depth - .42);
-    mesh(staticWorld, box, frameDark, room.x, .045, room.z, room.width - .34, .022, room.depth - .34);
-    mesh(staticWorld, box, talentCarpet, room.x, .056, room.z, room.width - .48, .024, room.depth - .48);
+    mesh(layer, box, talentCarpet, room.x, .028, room.z, room.width - .42, .04, room.depth - .42);
+    mesh(layer, box, frameDark, room.x, .045, room.z, room.width - .34, .022, room.depth - .34);
+    mesh(layer, box, talentCarpet, room.x, .056, room.z, room.width - .48, .024, room.depth - .48);
     for (const side of [-1, 1]) {
-      mesh(staticWorld, box, wallWarm, room.x + side * halfWidth, .52, room.z, .14, 1.04, room.depth);
-      mesh(staticWorld, box, wood, room.x + side * halfWidth, 1.08, room.z, .22, .08, room.depth);
-      mesh(staticWorld, box, frameDark, room.x + side * halfWidth, .05, room.z, .2, .1, room.depth);
+      mesh(layer, box, wallWarm, room.x + side * halfWidth, .52, room.z, .14, 1.04, room.depth);
+      mesh(layer, box, wood, room.x + side * halfWidth, 1.08, room.z, .22, .08, room.depth);
+      mesh(layer, box, frameDark, room.x + side * halfWidth, .05, room.z, .2, .1, room.depth);
     }
-    mesh(staticWorld, box, wallWarm, room.x, .55, back, room.width, 1.1, .16);
-    mesh(staticWorld, box, wood, room.x, 1.14, back + .07, room.width, .08, .12);
-    mesh(staticWorld, box, frameDark, room.x, 2.45, back, room.width, .22, .18);
+    mesh(layer, box, wallWarm, room.x, .55, back, room.width, 1.1, .16);
+    mesh(layer, box, wood, room.x, 1.14, back + .07, room.width, .08, .12);
+    mesh(layer, box, frameDark, room.x, 2.45, back, room.width, .22, .18);
     addSignBoard(room.sign || {
       kicker: '1F', title: '人才市场', subtitle: `${room.count} 位待聘（非在岗）`,
       x: room.x, y: 3.35, z: back + .36, width: Math.min(18, room.width * .56), height: 1.35,
     }, 'public');
     const doorWidth = Math.min(14, room.width * .35);
-    mesh(staticWorld, box, wood, room.x, .09, front - .35, doorWidth, .1, .28);
-    mesh(staticWorld, box, talentGlow, room.x, .155, front - .35, doorWidth * .82, .025, .08);
+    mesh(layer, box, wood, room.x, .09, front - .35, doorWidth, .1, .28);
+    mesh(layer, box, talentGlow, room.x, .155, front - .35, doorWidth * .82, .025, .08);
     addPlant(room.x - halfWidth + .9, front - .8, 1.05);
     addPlant(room.x + halfWidth - .9, front - .8, 1.05);
+    // A small waiting lounge at the front of the hall keeps a sparse talent
+    // pool from reading as an empty parking lot, without inventing candidates.
+    const poolRows = Math.max(1, Math.ceil((room.count || 0) / 12));
+    if (room.depth - poolRows * 2 > 4) {
+      for (const side of [-1, 1]) {
+        const lx = room.x + side * (halfWidth - 3.6);
+        const lz = front - 1.25;
+        if (!placeFurniture('sofa', lx, lz, Math.PI, .78)) {
+          mesh(layer, box, fabricBlue, lx, .43, lz, 1.7, .55, .78);
+          mesh(layer, box, fabricBlue, lx, .74, lz + .34, 1.7, .42, .16);
+        }
+        mesh(layer, box, woodLight, lx, .42, lz - .92, 1.25, .08, .66);
+        mesh(layer, box, frameDark, lx, .21, lz - .92, .55, .40, .45);
+        mesh(layer, box, white, lx, .49, lz - .92, .40, .035, .26);
+      }
+    }
   }
 
   function buildManagerRoom(room) {
     const halfWidth = room.width / 2, halfDepth = room.depth / 2;
     const back = room.z - halfDepth, front = room.z + halfDepth;
     addShadow(room.x, room.z, room.width * .86, room.depth * .82);
-    mesh(staticWorld, box, carpetMaterials[2], room.x, .028, room.z, room.width - .36, .04, room.depth - .36);
-    mesh(staticWorld, box, frameDark, room.x, .045, room.z, room.width - .28, .022, room.depth - .28);
-    mesh(staticWorld, box, carpetMaterials[2], room.x, .056, room.z, room.width - .42, .024, room.depth - .42);
+    mesh(layer, box, carpetMaterials[2], room.x, .028, room.z, room.width - .36, .04, room.depth - .36);
+    mesh(layer, box, frameDark, room.x, .045, room.z, room.width - .28, .022, room.depth - .28);
+    mesh(layer, box, carpetMaterials[2], room.x, .056, room.z, room.width - .42, .024, room.depth - .42);
     // Solid warm back wall with wood panelling distinguishes the manager room.
-    mesh(staticWorld, box, wallWarm, room.x, .55, back, room.width, 1.1, .16);
-    mesh(staticWorld, box, wood, room.x, 1.14, back + .07, room.width, .08, .12);
-    mesh(staticWorld, box, wallWarm, room.x, 1.94, back, room.width, 1.5, .12);
-    mesh(staticWorld, box, frameDark, room.x, 2.72, back + .02, room.width, .08, .13);
+    mesh(layer, box, wallWarm, room.x, .55, back, room.width, 1.1, .16);
+    mesh(layer, box, wood, room.x, 1.14, back + .07, room.width, .08, .12);
+    mesh(layer, box, wallWarm, room.x, 1.94, back, room.width, 1.5, .12);
+    mesh(layer, box, frameDark, room.x, 2.72, back + .02, room.width, .08, .13);
     for (const side of [-1, 1]) {
-      mesh(staticWorld, box, wallWarm, room.x + side * halfWidth, .58, room.z, .14, 1.16, room.depth);
-      mesh(staticWorld, box, wood, room.x + side * halfWidth, 1.18, room.z, .22, .08, room.depth);
-      mesh(staticWorld, box, frameDark, room.x + side * halfWidth, .05, room.z, .2, .1, room.depth);
-      mesh(staticWorld, box, wood, room.x + side * (halfWidth - .82), 1.42, back + .16, .36, 2.2, .12);
+      mesh(layer, box, wallWarm, room.x + side * halfWidth, .58, room.z, .14, 1.16, room.depth);
+      mesh(layer, box, wood, room.x + side * halfWidth, 1.18, room.z, .22, .08, room.depth);
+      mesh(layer, box, frameDark, room.x + side * halfWidth, .05, room.z, .2, .1, room.depth);
+      mesh(layer, box, wood, room.x + side * (halfWidth - .82), 1.42, back + .16, .36, 2.2, .12);
     }
     // Front portal door frames the separate personal-office destination.
     const doorWidth = Math.min(2.8, room.width * .44);
-    mesh(staticWorld, box, frameDark, room.x, 1.25, front - .12, doorWidth + .32, 2.5, .2);
-    mesh(staticWorld, box, wood, room.x, 1.22, front - .01, doorWidth, 2.24, .16);
-    mesh(staticWorld, box, warmGlow, room.x, 1.34, front + .09, doorWidth * .55, .08, .05);
-    mesh(staticWorld, box, wood, room.x, .78, room.z - .35, Math.min(4.1, room.width - 2.1), .13, 1.6);
-    mesh(staticWorld, box, woodLight, room.x, .86, room.z - .35, Math.min(4.18, room.width - 2.02), .035, 1.68);
-    mesh(staticWorld, box, frameDark, room.x - 1.1, .39, room.z - .35, .26, .78, 1.1);
-    mesh(staticWorld, box, frameDark, room.x + 1.1, .39, room.z - .35, .26, .78, 1.1);
+    mesh(layer, box, frameDark, room.x, 1.25, front - .12, doorWidth + .32, 2.5, .2);
+    mesh(layer, box, wood, room.x, 1.22, front - .01, doorWidth, 2.24, .16);
+    mesh(layer, box, warmGlow, room.x, 1.34, front + .09, doorWidth * .55, .08, .05);
+    mesh(layer, box, wood, room.x, .78, room.z - .35, Math.min(4.1, room.width - 2.1), .13, 1.6);
+    mesh(layer, box, woodLight, room.x, .86, room.z - .35, Math.min(4.18, room.width - 2.02), .035, 1.68);
+    mesh(layer, box, frameDark, room.x - 1.1, .39, room.z - .35, .26, .78, 1.1);
+    mesh(layer, box, frameDark, room.x + 1.1, .39, room.z - .35, .26, .78, 1.1);
     addChair(room.x, room.z + .95, Math.PI);
     addLamp(room.x - halfWidth + .72, room.z - halfDepth + .82);
     addPlant(room.x + halfWidth - .72, room.z - halfDepth + .82, 1.05);
@@ -588,44 +632,44 @@ export function createOfficeScene(canvas, invalidate) {
     const halfWidth = room.width / 2, halfDepth = room.depth / 2;
     const back = room.z - halfDepth, front = room.z + halfDepth;
     const carpet = carpetMaterials[(room.carpetIndex ?? index) % carpetMaterials.length];
-    mesh(staticWorld, box, carpet, room.x, .028, room.z, room.width - .42, .04, room.depth - .42);
-    mesh(staticWorld, box, frameDark, room.x, .045, room.z, room.width - .34, .022, room.depth - .34);
-    mesh(staticWorld, box, carpet, room.x, .056, room.z, room.width - .48, .024, room.depth - .48);
+    mesh(layer, box, carpet, room.x, .028, room.z, room.width - .42, .04, room.depth - .42);
+    mesh(layer, box, frameDark, room.x, .045, room.z, room.width - .34, .022, room.depth - .34);
+    mesh(layer, box, carpet, room.x, .056, room.z, room.width - .48, .024, room.depth - .48);
 
     // Back window wall.
-    mesh(staticWorld, box, wallWarm, room.x, .42, back, room.width, .84, .14);
-    mesh(staticWorld, box, wood, room.x, .88, back + .07, room.width, .08, .12);
-    mesh(staticWorld, box, wall, room.x, 2.77, back, room.width, .28, .14);
-    mesh(staticWorld, box, glass, room.x, 1.82, back + .02, room.width - .12, 1.76, .04);
+    mesh(layer, box, wallWarm, room.x, .42, back, room.width, .84, .14);
+    mesh(layer, box, wood, room.x, .88, back + .07, room.width, .08, .12);
+    mesh(layer, box, wall, room.x, 2.77, back, room.width, .28, .14);
+    mesh(layer, box, glass, room.x, 1.82, back + .02, room.width - .12, 1.76, .04);
     const bays = Math.max(3, Math.round(room.width / 2.25));
     for (let bay = 0; bay <= bays; bay++) {
       const x = room.x - room.width / 2 + bay * (room.width / bays);
-      mesh(staticWorld, box, frameDark, x, 1.82, back + .06, .065, 1.82, .09);
+      mesh(layer, box, frameDark, x, 1.82, back + .06, .065, 1.82, .09);
     }
-    mesh(staticWorld, box, frameDark, room.x, 2.70, back + .06, room.width, .065, .09);
-    mesh(staticWorld, box, frameDark, room.x, .93, back + .06, room.width, .065, .09);
+    mesh(layer, box, frameDark, room.x, 2.70, back + .06, room.width, .065, .09);
+    mesh(layer, box, frameDark, room.x, .93, back + .06, room.width, .065, .09);
 
     // Low side partitions keep the room open to the camera while defining its edge.
     for (const side of [-1, 1]) {
-      mesh(staticWorld, box, wall, room.x + side * halfWidth, .62, room.z, .13, 1.24, room.depth);
-      mesh(staticWorld, box, wood, room.x + side * halfWidth, 1.27, room.z, .21, .07, room.depth);
-      mesh(staticWorld, box, frameDark, room.x + side * halfWidth, .05, room.z, .2, .1, room.depth);
+      mesh(layer, box, wall, room.x + side * halfWidth, .62, room.z, .13, 1.24, room.depth);
+      mesh(layer, box, wood, room.x + side * halfWidth, 1.27, room.z, .21, .07, room.depth);
+      mesh(layer, box, frameDark, room.x + side * halfWidth, .05, room.z, .2, .1, room.depth);
     }
     // Whiteboard on the back wall, clear of the desks.
     const boardX = room.x + room.width / 2 - 2.2;
-    mesh(staticWorld, box, frameDark, boardX, 1.74, back + .12, 2.5, 1.24, .06);
-    mesh(staticWorld, box, white, boardX, 1.74, back + .16, 2.32, 1.06, .02);
-    mesh(staticWorld, box, frame, boardX, 2.39, back + .18, 2.38, .04, .04);
+    mesh(layer, box, frameDark, boardX, 1.74, back + .12, 2.5, 1.24, .06);
+    mesh(layer, box, white, boardX, 1.74, back + .16, 2.32, 1.06, .02);
+    mesh(layer, box, frame, boardX, 2.39, back + .18, 2.38, .04, .04);
     // A slim shelf with a small plant or lamp at the front edge.
     const shelfX = room.x - room.width / 2 + 1.05;
-    mesh(staticWorld, box, wood, shelfX, .72, front - .46, 1.65, .08, .52);
-    mesh(staticWorld, box, wood, shelfX, .37, front - .28, .08, .68, .08);
-    mesh(staticWorld, box, wood, shelfX, .37, front - .66, .08, .68, .08);
+    mesh(layer, box, wood, shelfX, .72, front - .46, 1.65, .08, .52);
+    mesh(layer, box, wood, shelfX, .37, front - .28, .08, .68, .08);
+    mesh(layer, box, wood, shelfX, .37, front - .66, .08, .68, .08);
     addLamp(room.x - halfWidth + .62, front - .78);
     addPlant(room.x + halfWidth - .62, front - .78, 1.18);
     if (index % 2 === 0) addPlant(room.x + halfWidth - .62, back + .68, 1.0);
     if (!placeFurniture('bookcase', room.x - halfWidth + .52, back + 3.2, Math.PI / 2)) {
-      mesh(staticWorld, box, wood, room.x - halfWidth + .52, .68, back + 3.2, .7, 1.35, 1.25);
+      mesh(layer, box, wood, room.x - halfWidth + .52, .68, back + 3.2, .7, 1.35, 1.25);
     }
     addSignBoard(room.sign || {
       kicker: room.floorCode || '', title: room.name, subtitle: '',
@@ -637,43 +681,233 @@ export function createOfficeScene(canvas, invalidate) {
   function buildFlexZone(x, z, index) {
     const palette = index % 2 === 0 ? carpetMaterials[2] : carpetMaterials[5];
     addShadow(x, z, 8.6, 5.8);
-    mesh(staticWorld, box, palette, x, .032, z, 8.8, .035, 5.8);
+    mesh(layer, box, palette, x, .032, z, 8.8, .035, 5.8);
     if (!placeFurniture('sofa', x - 2.1, z + 1.65, 0)) {
-      mesh(staticWorld, box, fabricBlue, x - 2.1, .45, z + 1.65, 2.2, .62, .86);
+      mesh(layer, box, fabricBlue, x - 2.1, .45, z + 1.65, 2.2, .62, .86);
     }
     if (!placeFurniture('sofa', x - 2.1, z - 1.55, Math.PI)) {
-      mesh(staticWorld, box, fabricBlue, x - 2.1, .45, z - 1.55, 2.2, .62, .86);
+      mesh(layer, box, fabricBlue, x - 2.1, .45, z - 1.55, 2.2, .62, .86);
     }
-    mesh(staticWorld, box, woodLight, x - 2.1, .40, z + .05, 1.8, .08, .8);
-    mesh(staticWorld, box, frameDark, x - 2.1, .21, z + .05, .9, .38, .55);
-    mesh(staticWorld, box, white, x - 2.1, .51, z + .05, .65, .05, .32);
+    mesh(layer, box, woodLight, x - 2.1, .40, z + .05, 1.8, .08, .8);
+    mesh(layer, box, frameDark, x - 2.1, .21, z + .05, .9, .38, .55);
+    mesh(layer, box, white, x - 2.1, .51, z + .05, .65, .05, .32);
     if (!placeFurniture('bookcase', x + 3.0, z - 1.85, -Math.PI / 2)) {
-      mesh(staticWorld, box, wood, x + 3.0, .68, z - 1.85, .7, 1.35, 1.25);
+      mesh(layer, box, wood, x + 3.0, .68, z - 1.85, .7, 1.35, 1.25);
     }
     addLamp(x + 3.25, z + 1.95);
     addPlant(x + 3.1, z + .7, 1.15);
     addPlant(x + .1, z - 2.25, 1.05);
   }
 
-  function addInstanced(geometry, surface, transforms, colors = null) {
-    if (!transforms.length) return null;
-    const mesh = new InstancedMesh(geometry, surface, transforms.length);
-    const dummy = new Group();
-    transforms.forEach((item, index) => {
-      dummy.position.set(item.x, item.y, item.z);
-      dummy.rotation.set(0, item.rotation || 0, 0);
-      dummy.scale.set(item.w, item.h, item.d);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(index, dummy.matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (colors) {
-      colors.forEach((color, index) => mesh.setColorAt(index, new Color(color)));
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  function addTree(x, z, scale = 1) {
+    const y = -.40;
+    mesh(staticWorld, cylinder, soil, x, y + .18 * scale, z, 1.5 * scale, .36 * scale, 1.5 * scale);
+    mesh(staticWorld, cylinder, wood, x, y + 1.35 * scale, z, .17 * scale, 2.7 * scale, .17 * scale);
+    const crown = [
+      [0, 2.55, 0, 1.15], [-.52, 2.25, .12, .78], [.50, 2.30, -.12, .82],
+      [.12, 3.10, .05, .78], [-.15, 2.80, -.38, .72],
+    ];
+    for (const [dx, dy, dz, size] of crown) {
+      mesh(staticWorld, leaf, plantLeaves, x + dx * scale, y + dy * scale, z + dz * scale,
+        size * 1.55 * scale, size * 1.55 * scale, size * 1.55 * scale);
     }
-    staticWorld.add(mesh);
-    instancedMeshes.push(mesh);
-    return mesh;
+  }
+
+  function buildSite(floors) {
+    if (!floors.length) return;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const floor of floors) {
+      minX = Math.min(minX, floor.x - floor.width / 2);
+      maxX = Math.max(maxX, floor.x + floor.width / 2);
+      minZ = Math.min(minZ, floor.z - floor.depth / 2);
+      maxZ = Math.max(maxZ, floor.z + floor.depth / 2);
+    }
+    const cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
+    const siteMinX = minX - 7, siteMaxX = maxX + 7, siteMinZ = minZ - 5, siteMaxZ = maxZ + 8;
+    const siteW = siteMaxX - siteMinX, siteD = siteMaxZ - siteMinZ;
+    layer = staticWorld;
+    // A real ground plane, planting beds and a pedestrian approach make the
+    // tower read as a place rather than a floating stack of floor slabs.
+    mesh(staticWorld, box, plazaStone, cx, -.55, cz, siteW, .30, siteD);
+    mesh(staticWorld, box, plazaDark, cx, -.39, cz, siteW - .8, .025, siteD - .8);
+    mesh(staticWorld, box, plazaDark, cx, -.372, maxZ + 3.0, 7.2, .06, 6.4);
+    for (let i = 0; i < 5; i++) {
+      mesh(staticWorld, box, plazaStone, cx, -.345 + i * .018, maxZ + 2.3 + i * .32, 7.0 - i * .2, .03, .30);
+    }
+    mesh(staticWorld, box, roofGreen, minX - 3.8, -.32, cz, 3.0, .12, siteD - 5.0);
+    mesh(staticWorld, box, roofGreen, maxX + 3.8, -.32, cz, 3.0, .12, siteD - 5.0);
+    mesh(staticWorld, box, roofGreen, cx, -.32, minZ - 2.5, siteW - 12, .12, 2.8);
+    for (const [x, z, s] of [
+      [minX - 3.6, maxZ - 2.0, 1.15], [minX - 3.6, minZ + 2.2, 1.05],
+      [maxX + 3.6, maxZ - 2.0, 1.1], [maxX + 3.6, minZ + 2.4, 1.0],
+      [minX + 2.4, maxZ + 4.6, .9], [maxX - 2.4, maxZ + 4.6, .95],
+    ]) addTree(x, z, s);
+    for (const x of [cx - 3.6, cx - 1.8, cx + 1.8, cx + 3.6]) {
+      mesh(staticWorld, cylinder, towerChrome, x, -.05, maxZ + 6.2, .12, .66, .12);
+      mesh(staticWorld, cylinder, warmGlow, x, .31, maxZ + 6.2, .10, .04, .10);
+    }
+    // Freestanding monument sign at the approach, plus the tower canopy.
+    addSignBoard({
+      kicker: 'MCC', title: 'MUSE CREATIVE CAMPUS', subtitle: '',
+      x: cx - 6.6, y: .70, z: maxZ + 5.0, width: 5.6, height: .82,
+    }, 'brand');
+    const pub = floors.find(floor => floor.kind === 'public') || (floors.length > 1 ? floors[0] : null);
+    if (!pub) return;
+    const frontZ = pub.z + pub.depth / 2;
+    const canopyW = Math.min(11, pub.width * .38);
+    mesh(staticWorld, box, towerMetal, pub.x, 3.08, frontZ + .55, canopyW, .13, 2.2);
+    mesh(staticWorld, box, glass, pub.x, 3.0, frontZ + .55, canopyW - .2, .04, 2.0);
+    for (const side of [-1, 1]) {
+      mesh(staticWorld, cylinder, towerMetal, pub.x + side * (canopyW / 2 - .25), 1.42, frontZ + 1.35, .12, 2.84, .12);
+    }
+    mesh(staticWorld, box, warmGlow, pub.x, 2.96, frontZ + 1.55, canopyW - .5, .035, .04);
+  }
+
+  function buildTowerShell(floors, bases) {
+    const shell = towerShellBounds(floors);
+    if (!shell) return;
+    const topFloor = floors[floors.length - 1];
+    const { minX, minZ, roofY: topY } = shell;
+    layer = staticWorld;
+    for (const floor of floors) {
+      const baseY = bases.get(floor.id) || 0;
+      const backZ = floor.z - floor.depth / 2 - .16;
+      const glassH = TOWER_FLOOR_HEIGHT - .34;
+      // Full-height curtain wall on the rear and sides; the front stays open
+      // so every stacked floor reads as an accessible cutaway office.
+      mesh(staticWorld, box, facadeGlass, floor.x, baseY + glassH / 2 + .04, backZ, floor.width, glassH, .055);
+      for (const side of [-1, 1]) {
+        mesh(staticWorld, box, facadeGlass, floor.x + side * (floor.width / 2 + .16), baseY + glassH / 2 + .04,
+          floor.z, .055, glassH, floor.depth);
+        mesh(staticWorld, box, facadeGlassWarm, floor.x + side * (floor.width / 2 + .16), baseY + glassH / 2 + .04,
+          floor.z, .025, glassH * .48, floor.depth - 1.2);
+      }
+      for (let x = floor.x - floor.width / 2; x <= floor.x + floor.width / 2 + .01; x += 2.35) {
+        mesh(staticWorld, box, towerMetal, x, baseY + glassH / 2 + .04, backZ + .05, .075, glassH + .10, .13);
+      }
+      for (const side of [-1, 1]) {
+        for (let z = floor.z - floor.depth / 2; z <= floor.z + floor.depth / 2 + .01; z += 2.35) {
+          mesh(staticWorld, box, towerMetal, floor.x + side * (floor.width / 2 + .17), baseY + glassH / 2 + .04,
+            z, .12, glassH + .10, .075);
+        }
+      }
+      // Structural slab bands wrap the visible floor edges.
+      mesh(staticWorld, box, towerMetal, floor.x, baseY + TOWER_FLOOR_HEIGHT - .12, backZ, floor.width + .42, .14, .16);
+      mesh(staticWorld, box, towerMetal, floor.x, baseY + TOWER_FLOOR_HEIGHT - .12, floor.z + floor.depth / 2 + .08,
+        floor.width + .46, .14, .20);
+      for (const side of [-1, 1]) {
+        mesh(staticWorld, box, towerMetal, floor.x + side * (floor.width / 2 + .15), baseY + TOWER_FLOOR_HEIGHT - .12,
+          floor.z, .16, .14, floor.depth + .34);
+        mesh(staticWorld, box, towerMetal, floor.x + side * (floor.width / 2 + .15), baseY + .08, floor.z,
+          .16, .16, floor.depth + .34);
+      }
+      // Linear ceiling light slots under the next slab.
+      for (const offset of [-.30, .30]) {
+        mesh(staticWorld, box, warmGlow, floor.x + offset * floor.width, baseY + TOWER_FLOOR_HEIGHT - .24, floor.z,
+          floor.width * .18, .026, .06);
+      }
+    }
+
+    // Rooftop terrace + mechanical crown.
+    const roof = new Group();
+    roof.name = 'roof-terrace';
+    roof.position.y = topY;
+    staticWorld.add(roof);
+    layer = roof;
+    mesh(roof, box, base, topFloor.x, -.18, topFloor.z, topFloor.width + .52, .36, topFloor.depth + .52);
+    mesh(roof, box, plazaStone, topFloor.x, .02, topFloor.z, topFloor.width + .10, .06, topFloor.depth + .10);
+    mesh(roof, box, roofGreen, topFloor.x - topFloor.width * .16, .07, topFloor.z - topFloor.depth * .08,
+      topFloor.width * .38, .08, topFloor.depth * .54);
+    addPlant(topFloor.x - topFloor.width * .25, topFloor.z - topFloor.depth * .15, 1.3);
+    addPlant(topFloor.x - topFloor.width * .07, topFloor.z - topFloor.depth * .12, 1.15);
+    addPlant(topFloor.x + topFloor.width * .18, topFloor.z + topFloor.depth * .12, 1.25);
+    // Pergola with slender posts and a planted green roof.
+    const px = topFloor.x - topFloor.width * .32, pz = topFloor.z + topFloor.depth * .18;
+    for (const dx of [-1.3, 1.3]) for (const dz of [-.9, .9]) {
+      mesh(roof, box, towerMetal, px + dx, .82, pz + dz, .10, 1.64, .10);
+    }
+    mesh(roof, box, roofGreen, px, 1.67, pz, 3.3, .10, 2.4);
+    for (let i = -3; i <= 3; i++) mesh(roof, box, towerMetal, px + i * .46, 1.74, pz, .07, .07, 2.5);
+    addSignBoard({
+      kicker: 'MUSE', title: 'CREATIVE CAMPUS', subtitle: 'ROOFTOP COMMONS',
+      x: topFloor.x + topFloor.width * .18, y: 1.62, z: topFloor.z - topFloor.depth / 2 + .34,
+      width: 7.4, height: .78,
+    }, 'brand');
+    layer = staticWorld;
+
+    // Glass elevator shaft on the far side, with a moving cabin.
+    const ex = minX - 2.15, ez = minZ + 1.65;
+    const shaftH = topY + .55;
+    mesh(staticWorld, box, plazaDark, ex, .10, ez, 3.55, .20, 2.75);
+    mesh(staticWorld, box, facadeGlass, ex, shaftH / 2, ez, 3.10, shaftH, 2.10);
+    for (const dx of [-1.55, 1.55]) for (const dz of [-1.05, 1.05]) {
+      mesh(staticWorld, box, towerMetal, ex + dx, shaftH / 2, ez + dz, .13, shaftH, .13);
+    }
+    for (const z of [ez - 1.05, ez + 1.05]) {
+      mesh(staticWorld, box, towerMetal, ex, shaftH - .12, z, 3.2, .14, .14);
+      mesh(staticWorld, box, towerMetal, ex, .15, z, 3.2, .16, .16);
+    }
+    for (let i = 1; i < floors.length; i++) {
+      mesh(staticWorld, box, towerMetal, ex, i * TOWER_FLOOR_HEIGHT - .10, ez, 3.25, .14, 2.2);
+    }
+    for (const floor of floors) {
+      const y = bases.get(floor.id) || 0;
+      // Connect the shaft to the building with a landing and handrails.
+      mesh(staticWorld, box, plazaStone, minX - .38, y + .035, ez, 1.1, .13, 1.76);
+      for (const side of [-1, 1]) {
+        const z = ez + side * .85;
+        mesh(staticWorld, box, facadeGlass, minX - .39, y + .40, z, 1.06, .60, .035);
+        mesh(staticWorld, box, towerChrome, minX - .39, y + .71, z, 1.11, .045, .042);
+      }
+    }
+    mesh(staticWorld, box, warmGlow, ex, shaftH + .25, ez, 1.9, .07, .07);
+    const car = new Group();
+    car.name = 'glass-elevator';
+    car.userData.animated = true;
+    car.position.set(ex, 0, ez);
+    mesh(car, box, towerMetal, 0, 1.1, 0, 2.1, .12, 1.55);
+    mesh(car, box, towerMetal, 0, 3.1, 0, 2.1, .12, 1.55);
+    mesh(car, box, facadeGlassWarm, 0, 2.1, 0, 1.85, 1.85, 1.35);
+    mesh(car, box, warmGlow, 0, 2.85, 0, 1.5, .04, .95);
+    for (const dx of [-.98, .98]) {
+      mesh(car, box, towerChrome, dx, 2.1, .70, .07, 1.9, .07);
+    }
+    staticWorld.add(car);
+    elevatorCars.push(car);
+  }
+
+  function addInstanced(geometry, surface, transforms, colors = null) {
+    if (!transforms.length) return [];
+    // A single instanced mesh cannot span floor groups with different Y
+    // offsets, so batch by parent layer. The returned groups carry their
+    // source items so callers can still address marker colours by member id.
+    const groups = new Map();
+    transforms.forEach((item, index) => {
+      const target = item.layer || layer || staticWorld;
+      if (!groups.has(target)) groups.set(target, []);
+      groups.get(target).push({ item, color: colors ? colors[index] : null });
+    });
+    const batches = [];
+    const dummy = new Group();
+    for (const [target, entries] of groups) {
+      const instance = new InstancedMesh(geometry, surface, entries.length);
+      entries.forEach(({ item }, index) => {
+        dummy.position.set(item.x, item.y, item.z);
+        dummy.rotation.set(0, item.rotation || 0, 0);
+        dummy.scale.set(item.w, item.h, item.d);
+        dummy.updateMatrix();
+        instance.setMatrixAt(index, dummy.matrix);
+      });
+      instance.instanceMatrix.needsUpdate = true;
+      if (colors) {
+        entries.forEach(({ color }, index) => instance.setColorAt(index, new Color(color)));
+        if (instance.instanceColor) instance.instanceColor.needsUpdate = true;
+      }
+      target.add(instance);
+      instancedMeshes.push(instance);
+      batches.push({ mesh: instance, items: entries.map(entry => entry.item) });
+    }
+    return batches;
   }
 
   function build(layout, avatarIds, overview) {
@@ -701,8 +935,11 @@ export function createOfficeScene(canvas, invalidate) {
     staticWorld.clear();
 
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    if (Array.isArray(layout.floors) && layout.floors.length) {
-      for (const floor of layout.floors) {
+    const visibleFloors = (Array.isArray(layout.floors) ? layout.floors : [])
+      .slice()
+      .sort((a, b) => (a.level ?? a.index ?? 0) - (b.level ?? b.index ?? 0));
+    if (visibleFloors.length) {
+      for (const floor of visibleFloors) {
         minX = Math.min(minX, floor.x - floor.width / 2); maxX = Math.max(maxX, floor.x + floor.width / 2);
         minZ = Math.min(minZ, floor.z - floor.depth / 2); maxZ = Math.max(maxZ, floor.z + floor.depth / 2);
       }
@@ -719,43 +956,70 @@ export function createOfficeScene(canvas, invalidate) {
     const spanX = maxX - minX + 2.6, spanZ = maxZ - minZ + 2.6;
     const cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
     floorMap.repeat.set(Math.max(1, spanX / 5.5), Math.max(1, spanZ / 5.5));
-    if (Array.isArray(layout.floors) && layout.floors.length) {
-      for (const floor of layout.floors) {
+    floorBases = towerFloorBases(visibleFloors);
+    floorLayers = new Map();
+    elevatorCars = [];
+    for (const floor of visibleFloors) {
+      const floorGroup = new Group();
+      floorGroup.name = `floor:${floor.id}`;
+      floorGroup.position.y = floorBases.get(floor.id) || 0;
+      staticWorld.add(floorGroup);
+      floorLayers.set(floor.id, floorGroup);
+    }
+    layer = staticWorld;
+    if (visibleFloors.length) {
+      for (const floor of visibleFloors) {
+        layer = floorLayers.get(floor.id) || staticWorld;
         const slabMap = floorMap.clone();
         slabMap.needsUpdate = true;
         slabMap.repeat.set(Math.max(1, floor.width / 5.5), Math.max(1, floor.depth / 5.5));
         const slabMaterial = floorWood.clone();
         slabMaterial.map = slabMap;
         floorSlabMaterials.push({ material: slabMaterial, map: slabMap });
-        mesh(staticWorld, box, base, floor.x, -.30, floor.z, floor.width + .5, .52, floor.depth + .5);
-        mesh(staticWorld, box, slabMaterial, floor.x, -.06, floor.z, floor.width, .12, floor.depth);
-        mesh(staticWorld, box, wood, floor.x, -.015, floor.z - floor.depth / 2 - .11, floor.width + .36, .10, .22);
-        mesh(staticWorld, box, wood, floor.x, -.015, floor.z + floor.depth / 2 + .11, floor.width + .36, .10, .22);
-        mesh(staticWorld, box, wood, floor.x - floor.width / 2 - .11, -.015, floor.z, .22, .10, floor.depth + .36);
-        mesh(staticWorld, box, wood, floor.x + floor.width / 2 + .11, -.015, floor.z, .22, .10, floor.depth + .36);
+        const trim = visibleFloors.length > 1 ? towerMetal : wood;
+        mesh(layer, box, base, floor.x, -.30, floor.z, floor.width + .5, .52, floor.depth + .5);
+        mesh(layer, box, slabMaterial, floor.x, -.06, floor.z, floor.width, .12, floor.depth);
+        mesh(layer, box, trim, floor.x, -.015, floor.z - floor.depth / 2 - .11, floor.width + .36, .10, .22);
+        mesh(layer, box, trim, floor.x, -.015, floor.z + floor.depth / 2 + .11, floor.width + .36, .10, .22);
+        mesh(layer, box, trim, floor.x - floor.width / 2 - .11, -.015, floor.z, .22, .10, floor.depth + .36);
+        mesh(layer, box, trim, floor.x + floor.width / 2 + .11, -.015, floor.z, .22, .10, floor.depth + .36);
       }
     } else {
-      mesh(staticWorld, box, base, cx, -.30, cz, spanX + .5, .52, spanZ + .5);
-      mesh(staticWorld, box, floorWood, cx, -.06, cz, spanX, .12, spanZ);
+      layer = staticWorld;
+      mesh(layer, box, base, cx, -.30, cz, spanX + .5, .52, spanZ + .5);
+      mesh(layer, box, floorWood, cx, -.06, cz, spanX, .12, spanZ);
       // Thin timber edging finishes the slab instead of an exposed grey platform.
-      mesh(staticWorld, box, wood, cx, -.015, minZ - 1.15, spanX + .36, .10, .22);
-      mesh(staticWorld, box, wood, cx, -.015, maxZ + 1.15, spanX + .36, .10, .22);
-      mesh(staticWorld, box, wood, minX - 1.15, -.015, cz, .22, .10, spanZ + .36);
-      mesh(staticWorld, box, wood, maxX + 1.15, -.015, cz, .22, .10, spanZ + .36);
+      mesh(layer, box, wood, cx, -.015, minZ - 1.15, spanX + .36, .10, .22);
+      mesh(layer, box, wood, cx, -.015, maxZ + 1.15, spanX + .36, .10, .22);
+      mesh(layer, box, wood, minX - 1.15, -.015, cz, .22, .10, spanZ + .36);
+      mesh(layer, box, wood, maxX + 1.15, -.015, cz, .22, .10, spanZ + .36);
     }
 
-    if (includeLobby || !layout.rooms.length) buildLobby();
-    layout.rooms.forEach((room, index) => {
-      if (room.kind === 'manager') buildManagerRoom(room);
-      else if (room.kind === 'talent') buildTalentHall(room);
-      else buildRoom(room, index);
-    });
-    if (Array.isArray(layout.floors) && layout.floors.length) {
-      for (const floor of layout.floors) {
+    const publicFloor = visibleFloors.find(floor => floor.kind === 'public') || visibleFloors[0] || null;
+    if (includeLobby || !layout.rooms.length) {
+      layer = publicFloor ? (floorLayers.get(publicFloor.id) || staticWorld) : staticWorld;
+      buildLobby();
+    }
+    if (visibleFloors.length) {
+      for (const floor of visibleFloors) {
+        layer = floorLayers.get(floor.id) || staticWorld;
+        layout.rooms.forEach((room, index) => {
+          if (room.floorId !== floor.id) return;
+          if (room.kind === 'manager') buildManagerRoom(room);
+          else if (room.kind === 'talent') buildTalentHall(room);
+          else buildRoom(room, index);
+        });
         addSignBoard(floor.sign, floor.kind === 'public' ? 'public' : floor.kind === 'direct' ? 'direct' : 'brand');
       }
+    } else {
+      layer = staticWorld;
+      layout.rooms.forEach((room, index) => {
+        if (room.kind === 'manager') buildManagerRoom(room);
+        else if (room.kind === 'talent') buildTalentHall(room);
+        else buildRoom(room, index);
+      });
     }
-    if (layout.rooms.length > 1 && layout.autoFill !== false) {
+    if (!visibleFloors.length && layout.rooms.length > 1 && layout.autoFill !== false) {
       const columns = Math.max(1, Math.ceil(Math.sqrt(layout.rooms.length)));
       const rows = Math.ceil(layout.rooms.length / columns);
       const roomWidth = layout.rooms[0].width, roomDepth = layout.rooms[0].depth, gap = 3, roomTop = 3;
@@ -774,6 +1038,9 @@ export function createOfficeScene(canvas, invalidate) {
         }
       }
     }
+    layer = staticWorld;
+    buildSite(visibleFloors);
+    buildTowerShell(visibleFloors, floorBases);
 
     const detailed = new Set(avatarIds);
     if (!overview && layout.people.length <= 28) {
@@ -791,25 +1058,29 @@ export function createOfficeScene(canvas, invalidate) {
       const talent = isTalentPerson(person);
       const [chairX, chairZ] = personAnchor(person);
       const isDetailed = detailed.has(person.id);
+      const personLayer = visibleFloors.length
+        ? (floorLayers.get(person.floorId) || (publicFloor ? floorLayers.get(publicFloor.id) : null) || staticWorld)
+        : staticWorld;
+      layer = personLayer;
       if (!talent) {
         if (isDetailed) {
           if (placeFurniture('desk', person.x, person.z)) {
-            mesh(staticWorld, box, monitor, person.x + .34, 1.10, person.z - .18, .58, .36, .05);
-            mesh(staticWorld, box, frameDark, person.x + .34, .93, person.z - .18, .08, .12, .08);
-            mesh(staticWorld, box, white, person.x - .32, .865, person.z + .10, .5, .025, .17);
+            mesh(layer, box, monitor, person.x + .34, 1.10, person.z - .18, .58, .36, .05);
+            mesh(layer, box, frameDark, person.x + .34, .93, person.z - .18, .08, .12, .08);
+            mesh(layer, box, white, person.x - .32, .865, person.z + .10, .5, .025, .17);
           } else {
-            simpleDesks.push({ x: person.x, y: .77, z: person.z, w: 1.52, h: .075, d: .72 });
-            simpleDesks.push({ x: person.x, y: .39, z: person.z, w: .96, h: .72, d: .52 });
-            simpleMonitors.push({ x: person.x + .34, y: 1.06, z: person.z - .18, w: .56, h: .34, d: .045 });
+            simpleDesks.push({ x: person.x, y: .77, z: person.z, w: 1.52, h: .075, d: .72, layer: personLayer });
+            simpleDesks.push({ x: person.x, y: .39, z: person.z, w: .96, h: .72, d: .52, layer: personLayer });
+            simpleMonitors.push({ x: person.x + .34, y: 1.06, z: person.z - .18, w: .56, h: .34, d: .045, layer: personLayer });
           }
           if (!placeFurniture('chair', chairX, chairZ, Math.atan2(person.x - chairX, person.z - chairZ))) {
-            simpleChairs.push({ x: chairX, y: .37, z: chairZ, w: .46, h: .5, d: .44, rotation: Math.atan2(person.x - chairX, person.z - chairZ) });
+            simpleChairs.push({ x: chairX, y: .37, z: chairZ, w: .46, h: .5, d: .44, rotation: Math.atan2(person.x - chairX, person.z - chairZ), layer: personLayer });
           }
         } else {
-          simpleDesks.push({ x: person.x, y: .77, z: person.z, w: 1.52, h: .075, d: .72 });
-          simpleDesks.push({ x: person.x, y: .39, z: person.z, w: .96, h: .72, d: .52 });
-          simpleMonitors.push({ x: person.x + .34, y: 1.06, z: person.z - .18, w: .56, h: .34, d: .045 });
-          simpleChairs.push({ x: chairX, y: .37, z: chairZ, w: .46, h: .5, d: .44, rotation: Math.atan2(person.x - chairX, person.z - chairZ) });
+          simpleDesks.push({ x: person.x, y: .77, z: person.z, w: 1.52, h: .075, d: .72, layer: personLayer });
+          simpleDesks.push({ x: person.x, y: .39, z: person.z, w: .96, h: .72, d: .52, layer: personLayer });
+          simpleMonitors.push({ x: person.x + .34, y: 1.06, z: person.z - .18, w: .56, h: .34, d: .045, layer: personLayer });
+          simpleChairs.push({ x: chairX, y: .37, z: chairZ, w: .46, h: .5, d: .44, rotation: Math.atan2(person.x - chairX, person.z - chairZ), layer: personLayer });
         }
       }
       if (!avatarIds.has(person.id)) {
@@ -823,6 +1094,7 @@ export function createOfficeScene(canvas, invalidate) {
           d: talent ? .62 : .52,
           pool: talent,
           color: personMarkerColor(person),
+          layer: personLayer,
         });
         markerColorsList.push(personMarkerColor(person));
       }
@@ -838,24 +1110,34 @@ export function createOfficeScene(canvas, invalidate) {
     if (markers.length) {
       addInstanced(box, instMarkerBase, markers.map(marker => ({
         x: marker.x, y: .075, z: marker.z, w: marker.pool ? .9 : .72, h: .06, d: marker.pool ? .9 : .72,
+        layer: marker.layer,
       })));
       const poolMarkers = markers.filter(marker => marker.pool);
       if (poolMarkers.length) {
         addInstanced(cylinder, talentRing, poolMarkers.map(marker => ({
           x: marker.x, y: .10, z: marker.z, w: 1.06, h: .03, d: 1.06,
+          layer: marker.layer,
         })));
       }
       markerPillars = addInstanced(cylinder, markerMaterial, markers, markerColorsList);
       markerHeads = addInstanced(markerHeadGeometry, markerMaterial, markers.map(marker => {
         const head = marker.pool ? .50 : .42;
-        return { x: marker.x, y: marker.y + marker.h / 2 + .14, z: marker.z, w: head, h: head, d: head };
+        return { id: marker.id, layer: marker.layer, x: marker.x, y: marker.y + marker.h / 2 + .14, z: marker.z, w: head, h: head, d: head };
       }), markerColorsList);
-      markerIndex = new Map(markers.map((marker, index) => [marker.id, index]));
+      const pillarRefs = new Map();
+      for (const batch of markerPillars) batch.items.forEach((item, index) => pillarRefs.set(item.id, { mesh: batch.mesh, index }));
+      const headRefs = new Map();
+      for (const batch of markerHeads) batch.items.forEach((item, index) => headRefs.set(item.id, { mesh: batch.mesh, index }));
+      markerIndex = new Map(markers.map(marker => [marker.id, {
+        pillar: pillarRefs.get(marker.id) || null,
+        head: headRefs.get(marker.id) || null,
+      }]));
       markerPoolCount = poolMarkers.length;
     }
 
     staticWorld.updateMatrixWorld(true);
-    staticWorld.traverse(item => { item.matrixAutoUpdate = false; });
+    staticWorld.traverse(item => { item.matrixAutoUpdate = Boolean(item.userData.animated); });
+    for (const car of elevatorCars) car.matrixAutoUpdate = true;
   }
 
   function provision(person) {
@@ -911,8 +1193,8 @@ export function createOfficeScene(canvas, invalidate) {
   function chooseAvatars(layout, presentation) {
     const overview = presentation?.overview !== false;
     const cap = overview
-      ? Math.min(16, Math.max(0, presentation?.overviewCap ?? 6))
-      : Math.min(16, Math.max(1, presentation?.maxAvatars ?? 16));
+      ? Math.min(48, Math.max(0, presentation?.overviewCap ?? 6))
+      : Math.min(48, Math.max(1, presentation?.maxAvatars ?? 16));
     const selected = presentation?.selected || null;
     const chosen = [];
     const seen = new Set();
@@ -938,13 +1220,16 @@ export function createOfficeScene(canvas, invalidate) {
     const signature = nonAvatars.map(person => `${person.id}:${isTalentPerson(person) ? 'talent' : person.status}`).join('|');
     if (signature === markerStateSignature) return;
     markerStateSignature = signature;
-    nonAvatars.forEach((person, index) => {
+    nonAvatars.forEach(person => {
+      const ref = markerIndex.get(person.id);
+      if (!ref) return;
       const color = new Color(personMarkerColor(person));
-      markerPillars.setColorAt(index, color);
-      markerHeads?.setColorAt(index, color);
+      ref.pillar?.mesh.setColorAt(ref.pillar.index, color);
+      ref.head?.mesh.setColorAt(ref.head.index, color);
     });
-    if (markerPillars.instanceColor) markerPillars.instanceColor.needsUpdate = true;
-    if (markerHeads?.instanceColor) markerHeads.instanceColor.needsUpdate = true;
+    for (const batch of [...markerPillars, ...(markerHeads || [])]) {
+      if (batch.mesh.instanceColor) batch.mesh.instanceColor.needsUpdate = true;
+    }
   }
 
   loadFurniture();
@@ -961,20 +1246,161 @@ export function createOfficeScene(canvas, invalidate) {
       previousTime = now;
       let avatars = 0;
       let animatedAvatars = 0;
+      const timeNow = now / 1000;
       for (const person of layout.people) {
         if (!avatarIds.has(person.id)) continue;
         const actor = people.get(person.id) ?? provision(person);
         const { group, lamp, avatar, animator } = actor;
         const [x, z] = personAnchor(person);
+        const baseY = floorBases.get(person.floorId) ?? 0;
+        const room = layout.roomById?.get?.(person.roomId)
+          || (layout.rooms || []).find(item => item.id === person.roomId)
+          || null;
+        const homeKey = `${x.toFixed(2)}:${z.toFixed(2)}:${baseY.toFixed(2)}:${room?.id || ''}:${isTalentPerson(person) ? 't' : 's'}`;
+        if (actor.homeKey !== homeKey) {
+          actor.homeKey = homeKey;
+          actor.home = { x, z };
+          actor.pos = { x, z };
+          actor.target = null;
+          actor.moving = false;
+          actor.destination = 'seated';
+          actor.walkCount = 0;
+          actor.restUntil = timeNow + (isTalentPerson(person) ? 1.2 : 6.0) + unitHash(person.id) * 9.0;
+          actor.idleIndex = -1;
+          actor.idlePose = 'idle';
+          actor.breakPose = 'idle_breathe';
+          actor.idleUntil = 0;
+          actor.pose = null;
+        }
+        // Keep people on their assigned chair/standing spot. Random breaks
+        // walked straight through desks and chairs in the compact floor plan,
+        // so the office now reads as people working at their stations.
+        const canWander = false;
+        const bounds = canWander ? {
+          minX: room.x - room.width / 2 + .7,
+          maxX: room.x + room.width / 2 - .7,
+          minZ: room.z - room.depth / 2 + .7,
+          maxZ: room.z + room.depth / 2 - .7,
+        } : null;
+        const walkable = Boolean(bounds && bounds.maxX > bounds.minX && bounds.maxZ > bounds.minZ);
+        if (walkable) {
+          if (actor.moving && actor.target) {
+            const dx = actor.target.x - actor.pos.x;
+            const dz = actor.target.z - actor.pos.z;
+            const distance = Math.hypot(dx, dz);
+            const walkSpeed = actor.clips?.info?.('walk')?.speed || 1.2;
+            const step = reducedMotion ? 0 : delta * walkSpeed;
+            if (distance <= Math.max(step, .02)) {
+              actor.pos.x = actor.target.x;
+              actor.pos.z = actor.target.z;
+              actor.moving = false;
+              actor.target = null;
+              if (actor.destination === 'home') {
+                actor.destination = 'seated';
+                actor.restUntil = timeNow + 9 + unitHash(`${person.id}:seat:${actor.walkCount}`) * 12;
+              } else if (actor.destination === 'break') {
+                const breakClips = ['idle_breathe', 'idle_look_around', 'phone_talk', 'drink', 'yawn'];
+                actor.breakPose = breakClips[Math.floor(unitHash(`${person.id}:break:${actor.walkCount}`) * breakClips.length)];
+                actor.restUntil = timeNow + 3.5 + unitHash(`${person.id}:pause:${actor.walkCount}`) * 5.5;
+              } else {
+                actor.restUntil = timeNow + 2.4 + unitHash(`${person.id}:rest:${actor.walkCount}`) * 4.2;
+              }
+              actor.idleIndex = -1;
+            } else {
+              actor.pos.x += (dx / distance) * step;
+              actor.pos.z += (dz / distance) * step;
+            }
+          } else if (!reducedMotion && timeNow >= actor.restUntil) {
+            if (isTalentPerson(person)) {
+              // Candidates chat and move around the open Talent Market hall.
+              const radius = 3.2;
+              const centerX = clampValue(actor.home.x, bounds.minX, bounds.maxX);
+              const centerZ = clampValue(actor.home.z, bounds.minZ, bounds.maxZ);
+              const angle = unitHash(`${person.id}:angle:${actor.walkCount}`) * Math.PI * 2;
+              const reach = radius * (.35 + unitHash(`${person.id}:reach:${actor.walkCount}`) * .65);
+              const targetX = clampValue(centerX + Math.sin(angle) * reach, bounds.minX, bounds.maxX);
+              const targetZ = clampValue(centerZ + Math.cos(angle) * reach, bounds.minZ, bounds.maxZ);
+              if (Math.hypot(targetX - actor.pos.x, targetZ - actor.pos.z) > .2) {
+                actor.target = { x: targetX, z: targetZ };
+                actor.moving = true;
+                actor.destination = 'talent';
+                actor.walkCount += 1;
+              } else {
+                actor.restUntil = timeNow + 2;
+              }
+            } else {
+              // Staff mostly stay seated at their desks. Every so often they
+              // take a short break inside the room, then walk back and sit down.
+              const away = Math.hypot(actor.pos.x - actor.home.x, actor.pos.z - actor.home.z) > .18;
+              if (away) {
+                actor.target = { x: actor.home.x, z: actor.home.z };
+                actor.moving = true;
+                actor.destination = 'home';
+                actor.walkCount += 1;
+              } else {
+                const angle = unitHash(`${person.id}:break-angle:${actor.walkCount}`) * Math.PI * 2;
+                const reach = 1.2 + unitHash(`${person.id}:break-reach:${actor.walkCount}`) * 1.5;
+                const targetX = clampValue(actor.home.x + Math.sin(angle) * reach, bounds.minX, bounds.maxX);
+                const targetZ = clampValue(actor.home.z + Math.cos(angle) * reach, bounds.minZ, bounds.maxZ);
+                if (Math.hypot(targetX - actor.pos.x, targetZ - actor.pos.z) > .25) {
+                  actor.target = { x: targetX, z: targetZ };
+                  actor.moving = true;
+                  actor.destination = 'break';
+                  actor.walkCount += 1;
+                } else {
+                  actor.restUntil = timeNow + 3;
+                }
+              }
+            }
+          }
+        }
+        const px = actor.pos.x;
+        const pz = actor.pos.z;
         const yaw = person.walking ? Math.atan2(person.walkX - x, person.walkZ - z)
-          : person.meeting ? Math.atan2(-x, -5.7 - z) : Math.PI - .38;
-        group.position.set(x, 0, z);
+          : actor.moving && actor.target ? Math.atan2(actor.target.x - px, actor.target.z - pz)
+          : person.meeting ? Math.atan2(-x, -5.7 - z)
+          : isTalentPerson(person) ? Math.PI - .38 : Math.atan2(person.x - x, person.z - z);
+        group.position.set(px, baseY, pz);
         group.rotation.y = yaw;
         lamp.material = statusMaterials.get(person.status) ?? statusMaterials.get('offline');
         if (avatar) avatars++;
         if (!animator) continue;
         animatedAvatars++;
-        const pose = person.walking ? 'walk' : person.meeting ? person.speaking ? 'talk' : 'listen' : 'idle';
+        let pose;
+        if (person.walking || actor.moving) pose = 'walk';
+        else if (person.meeting) pose = person.speaking ? 'sit_table_idle' : 'sit_chair_idle';
+        else if (isTalentPerson(person)) {
+          if (actor.idleIndex < 0 || timeNow >= actor.idleUntil) {
+            actor.idleIndex = (actor.idleIndex + 1) % 4;
+            actor.idlePose = ['idle_breathe', 'idle_look_around', 'talk', 'phone_talk'][actor.idleIndex];
+            actor.idleUntil = timeNow + 4.0 + unitHash(`${person.id}:talent:${actor.idleIndex}`) * 4.5;
+          }
+          pose = actor.idlePose;
+        } else {
+          const atHome = Math.hypot(px - x, pz - z) < .16;
+          if (atHome) {
+            const working = ['busy', 'running', 'leased', 'queued'].includes(person.status);
+            const ready = person.status === 'ready';
+            if (working) pose = 'sit_table_idle';
+            else if (ready) {
+              if (actor.idleIndex < 0 || timeNow >= actor.idleUntil) {
+                actor.idleIndex = (actor.idleIndex + 1) % 2;
+                actor.idlePose = actor.idleIndex === 0 ? 'sit_table_idle' : 'sit_chair_idle';
+                actor.idleUntil = timeNow + 8 + unitHash(`${person.id}:ready:${actor.idleIndex}`) * 8;
+              }
+              pose = actor.idlePose;
+            } else {
+              pose = 'sit_chair_idle';
+            }
+          } else {
+            if (actor.idleIndex < 0 || timeNow >= actor.idleUntil) {
+              actor.idleIndex = 0;
+              actor.idlePose = actor.breakPose || 'idle_breathe';
+              actor.idleUntil = timeNow + 3 + unitHash(`${person.id}:break-idle`) * 3;
+            }
+            pose = actor.idlePose;
+          }
+        }
         if (actor.pose !== pose) {
           actor.pose = pose;
           const clip = actor.clips.clipFor(pose, avatar);
@@ -984,6 +1410,12 @@ export function createOfficeScene(canvas, invalidate) {
           }
         }
         if (!reducedMotion) animator.update(delta);
+      }
+      const floorCount = Math.max(1, (layout.floors || []).length);
+      const liftTravel = Math.max(0, (floorCount - 1) * TOWER_FLOOR_HEIGHT);
+      for (const car of elevatorCars) {
+        car.position.y = (.5 + .5 * Math.sin(timeNow * .24)) * liftTravel;
+        car.updateMatrix();
       }
       canvas.dataset.avatarCount = String(avatars);
       canvas.dataset.animatedAvatarCount = String(animatedAvatars);
