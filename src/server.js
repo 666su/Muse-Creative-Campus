@@ -9,6 +9,10 @@ import { claimVaultKeyFile, releaseVaultKeyFile } from './vault.js';
 import { TaskEngine } from './task-engine.js';
 import { OfficeScheduler } from './office-scheduler.js';
 import { createOfficeRoutes } from './office-routes.js';
+import {
+  ensureArtifactSchema, artifactRoot, sweepExpiredArtifacts,
+  receiveArtifact, openArtifactForDownload, finishArtifactDownload, listAccessibleArtifacts,
+} from './office-artifacts.js';
 import { createOfficeAdapter } from '../campus/backend/src/office.js';
 import { createOfficeOrgRoutes } from './office-org-routes.js';
 import { PLATFORMS } from './platforms.js';
@@ -118,6 +122,14 @@ export async function createApp(options = {}) {
   engine.start();
   office = new OfficeScheduler(db, options.officeOptions);
   office.start();
+  ensureArtifactSchema(db);
+  const artifactsDir = artifactRoot(dataDir);
+  const artifactSweep = () => {
+    try { sweepExpiredArtifacts(db, artifactsDir, Date.now()); } catch { /* ignore maintenance errors */ }
+  };
+  artifactSweep();
+  const artifactTimer = setInterval(artifactSweep, 60000);
+  artifactTimer.unref?.();
 
   const officeRoutes = createOfficeRoutes(office);
   const officeSource = options.officeSource || process.env.CAMPUS_ORG_SOURCE || 'unconfigured';
@@ -394,6 +406,47 @@ export async function createApp(options = {}) {
         req.on('close', () => sseClients.delete(res));
         return;
       }
+      if (pathname === '/api/office/worker/connector/artifacts' && method === 'POST') {
+        const actor = office.authenticate(req.headers.authorization);
+        const query = Object.fromEntries(url.searchParams.entries());
+        const meta = await receiveArtifact({ req, office, dataDir, actor, query });
+        return sendJson(res, 201, meta);
+      }
+      if (pathname === '/api/office/worker/connector/artifacts' && method === 'GET') {
+        const actor = office.authenticate(req.headers.authorization);
+        const query = Object.fromEntries(url.searchParams.entries());
+        return sendJson(res, 200, { artifacts: listAccessibleArtifacts(office, actor, query) });
+      }
+      if (pathname.startsWith('/api/office/worker/connector/artifacts/') && method === 'GET') {
+        const actor = office.authenticate(req.headers.authorization);
+        const id = decodeURIComponent(pathname.slice('/api/office/worker/connector/artifacts/'.length));
+        const artifact = openArtifactForDownload({ office, dataDir, actor, id });
+        const stream = fs.createReadStream(artifact.absPath);
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': artifact.size,
+          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(artifact.filename)}`,
+          'X-Artifact-Id': artifact.row.id,
+          'X-Artifact-Sha256': artifact.row.sha256,
+          ...(artifact.row.task_id ? { 'X-Artifact-Task-Id': artifact.row.task_id } : {}),
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'no-store',
+        });
+        let completed = false;
+        res.on('finish', () => {
+          if (completed) return;
+          completed = true;
+          try {
+            finishArtifactDownload({
+              office, dataDir, row: artifact.row, actor, deleteAfterSend: artifact.deleteAfterSend,
+            });
+          } catch { /* ignore completion maintenance errors */ }
+        });
+        stream.on('error', () => res.destroy());
+        res.on('close', () => stream.destroy());
+        stream.pipe(res);
+        return;
+      }
       if (pathname.startsWith('/api/')) {
         // Worker bearer tokens are independently scoped. They never authorize legacy or owner APIs.
         const workerRoute = pathname.startsWith('/api/office/worker/');
@@ -455,7 +508,7 @@ export async function createApp(options = {}) {
       if (method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
       return serveStatic(req, res, pathname);
     } catch (err) {
-      const status = [400,401,403,404,409].includes(err?.status) ? err.status : /not found/i.test(String(err?.message)) ? 404 : 400;
+      const status = [400,401,403,404,409,411,413,415,500].includes(err?.status) ? err.status : /not found/i.test(String(err?.message)) ? 404 : 400;
       return sendJson(res, status, { error: String(err?.message || err) });
     }
   });
@@ -474,6 +527,7 @@ export async function createApp(options = {}) {
       try {
         await step(() => office.stop());
         await step(() => clearInterval(heartbeat));
+        await step(() => clearInterval(artifactTimer));
         for (const res of sseClients) { try { res.end(); } catch { /* ignore */ } }
         sseClients.clear();
         await step(() => engine.shutdown());

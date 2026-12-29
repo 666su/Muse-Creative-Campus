@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "MCC Office",
-    "version": "0.6.2",
-    "description": "Claim and complete an office task assigned to the connected account, and let manager-role accounts read their managed scope, create ordinary tasks within it, cancel tasks that are still queued, and dismiss employees in their managed departments back to the talent pool. Cloud-connector task leases renew automatically while the assigned member remains employed; no manual renewal call is needed. Disabling the member or returning them to the talent pool stops renewal and cancels their active connector task. 0.6.2 keeps every 0.6.0 operation, the 0.6.1 pull-based inbox messaging actions, and makes an active assignment resumable: claimOfficeTask returns the same job with its prompt and lease fields when the original connector still owns it, so a worker that lost local context can recover without creating a second task. A task created with createManagedOfficeTask is a queued task and is not an inbox message; it does not interrupt or wake a running employee. Existing queued tasks are not migrated or cancelled by these message actions. The API does not access Meta account credentials or manage approval settings."
+    "version": "0.7.0",
+    "description": "Claim and complete an office task assigned to the connected account, and let manager-role accounts read their managed scope, create ordinary tasks within it, cancel tasks that are still queued, and dismiss employees in their managed departments back to the talent pool. Cloud-connector task leases renew automatically while the assigned member remains employed; no manual renewal call is needed. Disabling the member or returning them to the talent pool stops renewal and cancels their active connector task. 0.6.2 keeps every 0.6.0 operation, the 0.6.1 pull-based inbox messaging actions, and makes an active assignment resumable: claimOfficeTask returns the same job with its prompt and lease fields when the original connector still owns it, so a worker that lost local context can recover without creating a second task. 0.7.0 adds an isolated shared artifact relay: employees upload delivery files to MCC, authorized managers receive them by artifact ID, and the relay deletes a file after a manager receives it or at its expiry time. A task created with createManagedOfficeTask is a queued task and is not an inbox message; it does not interrupt or wake a running employee. Existing queued tasks are not migrated or cancelled by these message actions. The API does not access Meta account credentials or manage approval settings."
   },
   "servers": [{ "url": "/" }],
   "security": [{ "mccWorkerToken": [] }],
@@ -353,6 +353,77 @@
           "404": { "description": "Message not found for this member" }
         }
       }
+    },
+    "/api/office/worker/connector/artifacts": {
+      "get": {
+        "operationId": "listOfficeArtifacts",
+        "summary": "List shared delivery artifacts the caller may receive",
+        "description": "Read only. Returns only non-expired, non-deleted artifacts the authenticated member may access: their own uploads, artifacts attached to tasks they requested/claimed/targeted, or (for unbound uploads) uploads by employees they manage. Use taskId to filter a specific task. Each item includes id, filename, size, sha256, uploaderId, taskId, timestamps and download URL; verify sha256 before relying on the content.",
+        "parameters": [
+          { "name": "taskId", "in": "query", "required": false, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Artifacts visible to this member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["artifacts"],
+                  "properties": {
+                    "artifacts": { "type": "array", "items": { "$ref": "#/components/schemas/ArtifactMetadata" } }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Invalid member token" }
+        }
+      },
+      "post": {
+        "operationId": "uploadOfficeArtifact",
+        "summary": "Upload a delivery file to the MCC shared relay",
+        "description": "Write. Send the raw file bytes as application/octet-stream with a positive Content-Length (max 200 MiB by default). Query name is the display filename; taskId is optional and binds the file to a task only when the caller is its requester, assignee or target. Every upload gets a new UUID and an isolated stored file; same filenames never overwrite each other. The returned relay URL should be used in task results/messages instead of a muse.ai/files link, because another Muse account cannot download that account's private file link. The file is deleted after a successful download by an authorized non-uploader (for example the dispatching manager), or when expiresAt is reached (24 hours by default).",
+        "parameters": [
+          { "name": "name", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "taskId", "in": "query", "required": false, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Artifact stored",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArtifactMetadata" } } }
+          },
+          "400": { "description": "Malformed or incomplete upload" },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "Task is not visible to this member" },
+          "404": { "description": "Task not found" },
+          "411": { "description": "Content-Length required" },
+          "413": { "description": "File too large" }
+        }
+      }
+    },
+    "/api/office/worker/connector/artifacts/{id}": {
+      "get": {
+        "operationId": "downloadOfficeArtifact",
+        "summary": "Download a delivery file from the MCC shared relay",
+        "description": "Read only. Streams the raw file to an authorized caller: the uploader, a participant/requester of the bound task, or the manager of an unbound uploader. Other managers cannot read task-bound uploads. Response headers X-Artifact-Id, X-Artifact-Sha256 and X-Artifact-Task-Id identify the exact artifact. After a successful download by a non-uploader the relay deletes the file automatically; the uploader's own download keeps it until expiresAt. An expired or already received artifact returns 404.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Artifact bytes",
+            "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "Artifact is outside this member's scope" },
+          "404": { "description": "Artifact not found, expired, or already received" }
+        }
+      }
     }
   },
   "components": {
@@ -364,6 +435,23 @@
       }
     },
     "schemas": {
+      "ArtifactMetadata": {
+        "type": "object",
+        "required": ["id", "filename", "size", "sha256", "createdAt", "expiresAt", "url"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "uploaderId": { "type": "string", "format": "uuid" },
+          "taskId": { "type": "string", "format": "uuid", "nullable": true },
+          "filename": { "type": "string" },
+          "size": { "type": "integer", "minimum": 0 },
+          "sha256": { "type": "string" },
+          "createdAt": { "type": "integer" },
+          "expiresAt": { "type": "integer" },
+          "downloadedAt": { "type": "integer", "nullable": true },
+          "downloadedBy": { "type": "string", "format": "uuid", "nullable": true },
+          "url": { "type": "string" }
+        }
+      },
       "Assignment": {
         "type": "object",
         "nullable": true,

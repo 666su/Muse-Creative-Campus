@@ -807,3 +807,12 @@
 - **验证**　调度测试 33/33、相关根套件 19/19、部署脚本测试 5/5 通过。生产部署 0.6.2（备份后缀 `.bak-20261229-195116`），公开规格返回 0.6.2 / 9 路径；真实 token 调 `claimOfficeTask` 对 Muse 15/16/17 均返回 `state=running`、`resumed=true` 和对应任务的 prompt/leaseId/leaseVersion。
 - **现场结果**　Muse 15/16/17 已刷新连接器到 0.6.2 并恢复同一任务（未新建第二份）。Muse 16 的 10 号任务已 `succeeded` 并回传实际 MP4 下载链接；Muse 15 的 09 号、Muse 17 的 08 号仍在生成/回执中。临时 Electron 已退出、自动审批配置已恢复，真实桌面保持运行。
 - **更新记录**　用户可见变更汇总见 [更新记录-Muse连接器0.6.1-0.6.2-2026-12-29.md](更新记录-Muse连接器0.6.1-0.6.2-2026-12-29.md)。
+
+## 2026-12-29 · 0.7.0 VPS 共享交付中转与跨账号取件
+
+- **分工**　项目作者指出 Muse 不能直接下载另一个 Muse 上传的 `muse.ai/files/...` 链接，要求增加 VPS 中转，经理收到后自动删除或定时删除，并强调多经理并发时不能下错文件。DSH 实现、测试、部署并实测；Codex 未参与。
+- **改动文件**　`src/office-artifacts.js`（新增：隔离存储、访问控制、自动删除、TTL 清理）、`src/server.js`（原始字节上传/下载/列表路由）、`public/mcc-office-connector.openapi.json`（0.7.0，新增 `listOfficeArtifacts`、`uploadOfficeArtifact`、`downloadOfficeArtifact`）、`tests/office-artifacts.test.js`、`tests/office-scheduler.test.js`、`scripts/deploy-office-connector-0.6.1.mjs`、`docs/更新记录-Muse连接器0.6.1-0.6.2-2026-12-29.md` 与本日志。Nginx `mcc` vhost 新增中转上传精确路由（200 MiB、关闭请求缓冲、延长超时）。
+- **隔离规则**　每个上传独立 UUID 落盘，同名不覆盖；绑定任务的文件仅上传者、该任务派发经理/领取人/目标成员可访问，同部门其他经理不能下载；未绑定任务的文件仅上传者和其所属部门经理可访问；非上传者下载成功即标记接收并在响应结束后删除，重复下载 404；未领取文件 24 小时 TTL 定时清理；响应头提供 artifact id / sha256 / taskId 供核对。
+- **验证**　`tests/office-artifacts.test.js` 通过（同名并发上传、跨经理/跨员工 403、上传者下载不删除、经理下载后自动删除、TTL 清理、未认证 401）；调度测试 33/33；部署脚本测试 5/5；生产规格 0.7.0 / 11 路径 / 13 操作。真实文件实测：Muse 15 的 09 成片（7,726,691 字节）与 Muse 16 的 10 成片（1,765,053 字节）上传中转，`douyin` 更新连接器到 0.7.0 后列出并下载，大小与 sha256 均一致，第二次下载 404（已自动删除）。
+- **双向消息**　确认并说明 `sendOfficeMessage` 对经理↔本部门员工为双向权限，员工可向经理提问/回复；`douyin` ↔ Muse 16 双向收发已验证。
+- **备份**　生产部署备份后缀 `.bak-20261229-202135`、`.bak-20261229-202251`。

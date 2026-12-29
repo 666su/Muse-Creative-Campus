@@ -1118,12 +1118,12 @@ test('unreadOnly drains oldest unread beyond the newest 100 inbox messages',()=>
  assert.throws(()=>o.listMessages(e.id,{unreadOnly:'maybe'}),/invalid unreadOnly/);
 }));
 
-test('connector OpenAPI 0.6.2 preserves all 7 live 0.6.0 operations and adds 3 inbox actions',()=>{
+test('connector OpenAPI 0.7.0 preserves all 7 live 0.6.0 operations and adds inbox and artifact actions',()=>{
  const testDir=path.dirname(fileURLToPath(import.meta.url));
  const live=JSON.parse(fs.readFileSync(path.join(testDir,'fixtures','office-connector-live-v0.6.0.json'),'utf8'));
  const candidate=JSON.parse(fs.readFileSync(path.join(testDir,'..','public','mcc-office-connector.openapi.json'),'utf8'));
  assert.equal(live.info.version,'0.6.0');
-  assert.equal(candidate.info.version,'0.6.2');
+  assert.equal(candidate.info.version,'0.7.0');
  const expectedLive={
   '/api/office/worker/self':{get:'checkOfficeConnectorIdentity'},
   '/api/office/worker/connector/claim':{post:'claimOfficeTask'},
@@ -1155,14 +1155,16 @@ test('connector OpenAPI 0.6.2 preserves all 7 live 0.6.0 operations and adds 3 i
  const newOps={
   '/api/office/worker/connector/messages':{get:'readOfficeMessages',post:'sendOfficeMessage'},
   '/api/office/worker/connector/messages/{id}/read':{post:'markOfficeMessageRead'},
+  '/api/office/worker/connector/artifacts':{get:'listOfficeArtifacts',post:'uploadOfficeArtifact'},
+  '/api/office/worker/connector/artifacts/{id}':{get:'downloadOfficeArtifact'},
  };
  for(const [p,methods] of Object.entries(newOps)){
   for(const [m,operationId] of Object.entries(methods)){
    assert.equal(candidate.paths[p]?.[m]?.operationId,operationId);
   }
  }
- assert.equal(Object.keys(candidate.paths).length,9);
- assert.equal(Object.values(candidate.paths).reduce((n,item)=>n+Object.keys(item).length,0),10);
+ assert.equal(Object.keys(candidate.paths).length,11);
+ assert.equal(Object.values(candidate.paths).reduce((n,item)=>n+Object.keys(item).length,0),13);
  for(const p of Object.keys(live.paths))assert.ok(candidate.paths[p],`missing live path ${p}`);
  assert.match(candidate.info.description,/queued task and is not an inbox message/i);
  assert.match(candidate.info.description,/not migrated or cancelled/i);

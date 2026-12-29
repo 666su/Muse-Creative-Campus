@@ -1,6 +1,38 @@
-# Muse 连接器 0.6.1 / 0.6.2 更新记录
+# Muse 连接器 0.6.1 / 0.6.2 / 0.7.0 更新记录
 
 日期：2026-12-29（北京时间）。本记录对应 `manager-dispatch-connector-inbox` 分支。
+
+## 0.7.0 · VPS 共享交付中转（跨 Muse 账号取件）
+
+### 解决的问题
+
+- 员工 Muse 上传后返回的 `https://muse.ai/files/...` 链接绑定上传者账号，经理的 Muse 账号没有权限，无法直接下载员工成片。
+- 新增 MCC VPS 交付中转：员工先把文件上传到 MCC，经理凭权限按 artifact ID 下载。
+
+### 接口
+
+- `POST /api/office/worker/connector/artifacts?name=<文件名>&taskId=<可选任务ID>`
+  - `application/octet-stream` 原始字节，必须有正整数 `Content-Length`
+  - 默认单文件上限 200 MiB，可通过 `MCC_ARTIFACT_MAX_BYTES` 调整
+  - 返回 `id`、`filename`、`size`、`sha256`、`taskId`、`uploaderId`、`createdAt`、`expiresAt`、`url`
+- `GET /api/office/worker/connector/artifacts?taskId=<可选>`：列出当前成员有权访问、未过期未删除的中转文件
+- `GET /api/office/worker/connector/artifacts/{id}`：下载原始文件，响应头带 `X-Artifact-Id`、`X-Artifact-Sha256`、`X-Artifact-Task-Id`
+
+### 隔离、防串单与清理
+
+- 每次上传生成独立 UUID，文件按 UUID 存储，同名文件不会覆盖或串件。
+- 绑定任务的文件只允许上传者、该任务的派发经理、领取人和目标成员访问；同部门其他经理也不能下载或消费另一个经理派发的任务成片。
+- 未绑定任务的文件仅上传者和上传者所属部门经理可访问。
+- 经理（非上传者）成功下载后，文件立即标记为已接收并在响应结束后删除；重复下载返回 404，不会重复取件或误删其他经理的文件。
+- 未被领取的文件默认 24 小时后由定时清理删除（`MCC_ARTIFACT_TTL_MS` 可调整）；已标记接收的残留文件也会被清理。
+- 上传时核对 `Content-Length`，下载时核对文件大小并给出 sha256 供经理验收。
+
+### 验证
+
+- 新增隔离测试：同名文件并发上传、跨经理/跨员工 403、上传者下载不删除、经理下载后自动删除、TTL 清理、未认证 401。
+- 线上实测：员工上传 09/10 成片 → `douyin` 列出并下载 → 大小与 sha256 均一致 → 第二次下载 404（已自动删除）。
+- 测试：`tests/office-artifacts.test.js` 通过；调度测试 33/33；部署脚本测试 5/5。
+- 生产部署备份后缀 `.bak-20261229-202135`、`.bak-20261229-202251`；Nginx 上传路径 `client_max_body_size 200m`，流式写入磁盘。
 
 ## 0.6.2 · 修复 activeJobId 悬空，可恢复同一任务
 
@@ -51,3 +83,9 @@
 - 消息为拉取式，服务端不会主动推送或强插入已有云对话；运行中的 Muse 需要按计划任务提示词主动调用 `readOfficeMessages`。
 - 部分 Muse 账号的固定网络节点可能临时不可用，需要重试或在账号管理切换节点。
 - 真实视频生成受 Muse 订阅/配额限制；MCC 侧可恢复任务并记录回执，但不能替代 Muse 侧生成权限。
+- 员工端本地 connector helper 需按 0.7.0 刷新并加入 `uploadOfficeArtifact` / `downloadOfficeArtifact` / `listOfficeArtifacts` 命令后，后续交付才会默认走 MCC 中转；`douyin` 已刷新并实测取件成功。
+
+## 双向消息
+
+- `sendOfficeMessage` 对经理↔本部门员工本来就是双向权限：经理可给员工发消息，员工也可给经理发消息、提问或回复；`readOfficeMessages` 双方都可拉取收件箱。
+- 员工遇到模糊指令时可用 `sendOfficeMessage` 向经理追问，再按回复执行；已通过 `douyin` ↔ Muse 16 双向收发验证。
