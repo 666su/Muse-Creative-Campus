@@ -749,3 +749,13 @@
 - **怎么验证**　`node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none tests/office-scheduler.test.js` 25/25 通过；新增覆盖经理撤回本部门排队任务、员工 403、跨部门 403、重复撤回 409。线上规格已更新并确认返回 0.3.0 和 6 条路径；Nginx 为 `/api/office/worker/manager/jobs/` 增加经理撤回专用代理并平滑重载，无凭据请求撤回端点返回 401，未授权的 `/manager/hire` 仍为 404。刷新 `douyin` 的官方 Muse 连接器后，它回报 6 个工具（含 `cancelManagedOfficeTask`，说明仅能撤回排队任务），只读 `getManagerOfficeScope` 返回 200，未出现新审批卡，未调用任何写工具。owner 接口撤回 `e0be95a6-fc45-4db5-a82c-a15057230df2` 返回 `{"state":"cancelled"}`，随后快照确认该任务 `cancelled`；复核时 `Muse 12` 仍在「社交平台运营」、`ready`，人才市场 0 人，`muse15–muse20` 未移动。临时 Electron 已退出，自动审批配置已恢复。
 - **备份与回退**　VPS 规格和 Nginx 备份后缀均为 `.bak-20261229-1420`（三个规格副本与 mcc vhost）。当前分支未合并到主分支。
 - **尚未验收**　经理令牌在线上真实调用 `cancelManagedOfficeTask` 尚未执行（本轮只用隔离测试验证权限，并用 owner 接口完成指定撤回）；运行中/待确认任务的撤回或取消未实现，仍需 owner 对账。
+
+## 2026-12-29 · 云端连接器任务按在岗状态自动续租
+
+- **分工**　项目作者指出 `douyin` 派出的三条视频任务因 10 分钟租约到期悬空，并要求租约在未取消聘用前一直自动续下去、不增加手动续约。DSH 实现、自测并部署；Codex 未参与本轮独立验收。DSH 模型 deepseek-v4-1-flash-261214，推理档位未记录。
+- **用户能感知的变化**　云端连接器任务不再按固定时长过期：只要被指派的成员仍启用且未退回人才市场，调度器自动续租；成员被停用或退回人才市场时停止续租并撤销该成员的活跃连接器任务，旧租约回执被拒绝。没有新增任何手动续约工具或接口。此前已进入 `uncertain` 的连接器任务，在成员仍在岗时自动恢复为 `running`。
+- **现场根因**　15:02 只读快照确认 `douyin` 派给 Muse 15/16/17 的 08/09/10 号三条任务在领取约 10 分钟后变为 `uncertain`，三条「T台走秀统一模板补充说明」排队任务被堵。15:07 部署后快照确认三条任务恢复为 `running`（事件 `job.resumed`），三名成员状态 `running`，三条补充说明仍排队等待其当前任务完成；调度器 `running/health=ok`。
+- **改动文件**　`src/office-cloud-connector.js`（租约默认 30 分钟，由调度器自动续）、`src/office-scheduler.js`（在岗自动续租与恢复、停用/退回时撤销连接器任务并递增 lease_version）、`public/mcc-office-connector.openapi.json`（0.3.0 → 0.5.0，仅更新说明，无新增路径）、`tests/office-scheduler.test.js`、本日志。原生 worker 的 90 秒租约与过期拒绝语义未改。
+- **怎么验证**　工作树运行 `node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none tests/office-scheduler.test.js` **27/27** 通过（覆盖在岗跨 30 分钟/2 小时自动续租、已 `uncertain` 的连接器任务自动恢复、停用与退回人才市场撤销任务且旧租约回执被拒）；相关根套件 `office-merge`、`office-organization`、`office-directory`、`office-cross-org-meeting`、`start-campus-env`、`seed-campus-demo` **28/28** 通过；园区后端 5 个测试文件 **21/21** 通过；`node --check` 与线上 OpenAPI JSON 校验通过。HTTPS 规格返回 0.5.0、6 条路径；VPS 服务 `active`，部署文件 SHA-256 与本机暂存副本一致。
+- **备份与回退**　VPS 最终备份后缀 `.bak-20261229-1507`（`src/office-cloud-connector.js`、`src/office-scheduler.js`、`public/mcc-office-connector.openapi.json` 与 `domain-specs` 两份规格副本）；15:02 的中间部署备份 `.bak-20261229-1502` 保留。分支 `manager-dispatch-connector` 提交 `cf1af5d`，尚未合并主分支、未推送。
+- **尚未验收**　三条已恢复任务在真实 Muse 端完成回执或最终产出尚未观察到；未做真实长任务的端到端计时验收。停用/退回目前仍只有 owner 接口，经理连接器没有解聘工具；如需经理直接解聘需另行授权与实现。未运行桌面端构建（本轮未改桌面端）。
