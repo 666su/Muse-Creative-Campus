@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "MCC Office",
-    "version": "0.2.0",
-    "description": "Claim and complete an office task assigned to the connected account, and let manager-role accounts read their managed scope and create ordinary tasks within it. The API does not access Meta account credentials or manage approval settings."
+    "version": "0.3.0",
+    "description": "Claim and complete an office task assigned to the connected account, and let manager-role accounts read their managed scope, create ordinary tasks within it, and cancel tasks that are still queued. The API does not access Meta account credentials or manage approval settings."
   },
   "servers": [{ "url": "/" }],
   "security": [{ "mccWorkerToken": [] }],
@@ -172,6 +172,37 @@
           "401": { "description": "Invalid member token" },
           "403": { "description": "Manager role required, department outside managed scope, target outside department, or owner-only manager_plan requested" },
           "409": { "description": "Department task limit reached, rolling 24-hour limit reached, or request ID reused with different content" }
+        }
+      }
+    },
+    "/api/office/worker/manager/jobs/{id}/cancel": {
+      "post": {
+        "operationId": "cancelManagedOfficeTask",
+        "summary": "Cancel one queued task in a department managed by this manager",
+        "description": "Write. Manager-role accounts only; employees receive 403. Cancels one task in a department the manager is authorized to manage, but only while it is still queued. Use getManagerOfficeScope to find the job id and confirm state=queued. Claimed, running, or uncertain tasks cannot be withdrawn here; they return 409 and require owner reconciliation. The task is marked cancelled and remains in history; it is not deleted. Meeting-turn tasks can only be cancelled through the meeting.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Queued task cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["id", "state"],
+                  "properties": {
+                    "id": { "type": "string", "format": "uuid" },
+                    "state": { "type": "string", "enum": ["cancelled"] }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "Manager role required or department outside managed scope" },
+          "404": { "description": "Job not found" },
+          "409": { "description": "Task is no longer queued, or a meeting-turn task must be cancelled through the meeting" }
         }
       }
     }

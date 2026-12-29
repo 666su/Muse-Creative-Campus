@@ -313,6 +313,7 @@ test('Muse cloud connector completes an authorized meeting without a desktop wor
   assert.equal(operations['/api/office/worker/manager'].get.operationId,'getManagerOfficeScope');
   assert.equal(operations['/api/office/worker/manager/jobs'].post.operationId,'createManagedOfficeTask');
   assert.deepEqual(operations['/api/office/worker/manager/jobs'].post.requestBody.content['application/json'].schema.properties.mode.enum,['task']);
+  assert.equal(operations['/api/office/worker/manager/jobs/{id}/cancel'].post.operationId,'cancelManagedOfficeTask');
  }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}
 });
 
@@ -712,6 +713,18 @@ test('manager connector surface exposes scope-limited dispatch and rejects emplo
   assert.equal(employeeScope.status,403);
   const employeeCreate=await call('POST','/api/office/worker/manager/jobs',{token:employee.workerToken,body:{...task,requestId:randomUUID(),title:'Employee attempt'}});
   assert.equal(employeeCreate.status,403);
+  const employeeCancel=await call('POST','/api/office/worker/manager/jobs/'+created.data.id+'/cancel',{token:employee.workerToken});
+  assert.equal(employeeCancel.status,403);
+  const otherDepartment=(await call('POST','/api/office/departments',{body:{name:'Other manager dispatch fixture'}})).data;
+  const otherTask=await call('POST','/api/office/jobs',{body:{departmentId:otherDepartment.id,requestId:randomUUID(),title:'Other department task',prompt:'Synthetic other department task',priority:1}});
+  assert.equal(otherTask.status,200,otherTask.data.error);
+  const crossDepartmentCancel=await call('POST','/api/office/worker/manager/jobs/'+otherTask.data.id+'/cancel',{token:manager.workerToken});
+  assert.equal(crossDepartmentCancel.status,403);
+  const cancelled=await call('POST','/api/office/worker/manager/jobs/'+created.data.id+'/cancel',{token:manager.workerToken});
+  assert.equal(cancelled.status,200,cancelled.data.error);
+  assert.equal(cancelled.data.state,'cancelled');
+  const cancelAgain=await call('POST','/api/office/worker/manager/jobs/'+created.data.id+'/cancel',{token:manager.workerToken});
+  assert.equal(cancelAgain.status,409);
   const ownerOnlyPlan=await call('POST','/api/office/worker/manager/jobs',{token:manager.workerToken,body:{departmentId:department.id,requestId:randomUUID(),title:'Owner-only plan',prompt:'Not available via manager token',targetMemberId:manager.id,mode:'manager_plan'}});
   assert.equal(ownerOnlyPlan.status,403);
  }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}

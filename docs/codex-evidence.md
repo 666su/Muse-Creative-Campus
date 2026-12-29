@@ -740,3 +740,12 @@
 - **改动文件**　`public/mcc-office-connector.openapi.json` 升到 0.2.0，新增只读 `getManagerOfficeScope` 和本部门普通任务创建 `createManagedOfficeTask`；`tests/office-scheduler.test.js` 增加规格声明、经理可读管理范围并可创建任务、员工调用 403、经理令牌不能创建 owner-only `manager_plan` 的测试。后端经理接口此前已存在，本轮未改后端业务代码。
 - **怎么验证**　在独立工作树运行 `node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none tests/office-scheduler.test.js`，25/25 通过。线上规格已备份并更新，HTTPS `/mcc-office-connector.openapi.json` 返回 0.2.0 及五条路径；Nginx mcc vhost 仅为两个经理端点增加精确代理并平滑重载，无凭据请求为 401，服务未重启。临时打开一个经理账号的官方 Muse 窗口，连接器刷新后显示 5 个工具（含两个新工具），只读 `getManagerOfficeScope` 返回 200 并报告其管理范围；未调用写工具、未创建任务。临时 Electron 已退出，自动审批配置已恢复。
 - **尚未验收**　其余经理账号未刷新连接器；真实经理派工写调用尚未执行（按作者要求由作者发验收任务）。VPS 备份：domain-specs 两个 JSON 的 `.bak-20261229-1323` 与 Nginx vhost 的 `.bak-20261229-1330`。
+
+## 2026-12-29 · 经理撤回排队任务与 Muse 12 任务撤回
+
+- **分工**　项目作者要求先撤回 Muse 12 卡在队列里的任务，再给 MCC 接口增加撤回功能。DSH 用 owner 接口撤回指定任务、在经理连接器工作树补撤回工具、部署线上规格与 Nginx 白名单，并刷新 `douyin` 的官方 Muse 连接器；Codex 未参与本轮独立验收。DSH 模型 deepseek-v4-1-flash-261214，推理档位未记录。
+- **用户能感知的变化**　`Muse 12` 的排队任务「08号何以宁T台走秀生成」已撤回；经理角色现在可从连接器调用 `cancelManagedOfficeTask` 撤回自己管理部门内仍处于 `queued` 的任务。已领取、运行中或待确认的任务不能通过该工具直接撤回。
+- **改动文件**　`public/mcc-office-connector.openapi.json`（0.2.0 → 0.3.0，新增 `POST /api/office/worker/manager/jobs/{id}/cancel` 和 `cancelManagedOfficeTask`）、`tests/office-scheduler.test.js`、本日志。后端 `office-routes.js` / `office-scheduler.js` 已有经理撤回路由和权限校验，本轮未改后端业务代码。
+- **怎么验证**　`node --import ./tests/support/aes-vault-preload.mjs --test --test-isolation=none tests/office-scheduler.test.js` 25/25 通过；新增覆盖经理撤回本部门排队任务、员工 403、跨部门 403、重复撤回 409。线上规格已更新并确认返回 0.3.0 和 6 条路径；Nginx 为 `/api/office/worker/manager/jobs/` 增加经理撤回专用代理并平滑重载，无凭据请求撤回端点返回 401，未授权的 `/manager/hire` 仍为 404。刷新 `douyin` 的官方 Muse 连接器后，它回报 6 个工具（含 `cancelManagedOfficeTask`，说明仅能撤回排队任务），只读 `getManagerOfficeScope` 返回 200，未出现新审批卡，未调用任何写工具。owner 接口撤回 `e0be95a6-fc45-4db5-a82c-a15057230df2` 返回 `{"state":"cancelled"}`，随后快照确认该任务 `cancelled`；复核时 `Muse 12` 仍在「社交平台运营」、`ready`，人才市场 0 人，`muse15–muse20` 未移动。临时 Electron 已退出，自动审批配置已恢复。
+- **备份与回退**　VPS 规格和 Nginx 备份后缀均为 `.bak-20261229-1420`（三个规格副本与 mcc vhost）。当前分支未合并到主分支。
+- **尚未验收**　经理令牌在线上真实调用 `cancelManagedOfficeTask` 尚未执行（本轮只用隔离测试验证权限，并用 owner 接口完成指定撤回）；运行中/待确认任务的撤回或取消未实现，仍需 owner 对账。
