@@ -6,6 +6,8 @@
 
 上游叠号（Multi-Agent Account Manager）提供多账号与浏览器环境管理；Muse Creative Campus 将隔离会话接入新建的五层 3D 园区，以及组织、成员办公室、共享会议和任务协作。新 Electron 应用拥有独立数据目录与发布通道；旧 Tauri 应用单独保留并继续署名。
 
+当前实用部署使用 20 位 Muse，计划扩展；这与公开版 100 位合成演示成员不同。常驻后端与配置好的 Muse 云连接器支持按计划 24/7 接单（仅运行已安装的桌面应用不是常在线承诺），经理与员工在任务进行中可通过连接器主动收发消息；本文不声称当前 20 位规模已完成全时在线验证。
+
 一个本地优先的 Windows 桌面工作台，用来管理多 Muse 账号、组织成员和任务。五层 3D 塔楼把公共层、品牌楼层、集团直属层、成员工位、个人工作室和共享会议室放在同一个入口。点击成员即可查看资料、进入工作室、打开对话或派发任务。
 
 [下载 Windows 安装包](https://github.com/666su/Muse-Creative-Campus/releases/latest) · [GitHub 公开源码](https://github.com/666su/Muse-Creative-Campus) · [更新日志](CHANGELOG.md) · [应用内更新与发版](docs/desktop-updates.md)

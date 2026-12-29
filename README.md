@@ -6,6 +6,8 @@
 
 Upstream 叠号 / Multi-Agent Account Manager provides multi-account and browser-environment management. Muse Creative Campus connects isolated sessions to a new five-floor 3D campus, organization and member offices, shared meeting rooms, and task collaboration. The new Electron app has its own data directory and release channel; the legacy Tauri app is retained separately with attribution.
 
+Practical deployments currently use 20 Muse accounts, with expansion planned, separate from the 100-member synthetic public demo. A resident backend with configured Muse cloud connectors supports scheduled 24/7 task pickup—running the installed desktop app alone is not an always-online promise—and managers and employees can actively send and receive task-time messages through the connector; continuous 24/7 verification at the current 20-account scale is not claimed.
+
 A local-first Windows workspace for teams that run multiple Muse accounts. Open a five-floor 3D campus, find someone by team or workstation, and move from their personal studio to chat or task dispatch. Each linked Muse account has its own isolated Chromium session on your computer.
 
 [Download for Windows](https://github.com/666su/Muse-Creative-Campus/releases/latest) · [Source on GitHub](https://github.com/666su/Muse-Creative-Campus) · [See what changed](CHANGELOG.md) · [Update and release guide](docs/desktop-updates.md)
