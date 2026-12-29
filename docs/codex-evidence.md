@@ -785,3 +785,9 @@
 - **已完成**　`douyin` 的「MCC Office 任务领取」计划任务提示词已更新为 claim/complete 后调用 `readOfficeMessages(unreadOnly=true)`、回复并标记已读；只读核对未读 1 条。Muse 16 计划任务提示词已更新并只读 `readOfficeMessages` HTTP 200、未读 1 条。Muse 17 与 Muse 18 已完成连接器 0.6.1 刷新、计划任务提示词更新和只读 `readOfficeMessages` HTTP 200（未读 0）。Muse 15 连接器已刷新为 10 个工具，但本机 `readOfficeMessages` 仍在代理隧道阶段 30 秒超时，计划任务提示词未更新。
 - **尚未完成**　Muse 19 的刷新尝试被其正在进行的任务/审批阻塞，未确认完成；Muse 12、Muse 20、X、blog、rednote、toutiao 的连接器和计划任务提示词尚未刷新。运行中的云对话不会自动被推送消息；需等各自计划任务下一轮或手动触发才会读取 inbox。Muse 15 的代理隧道超时属于其本机连接环境问题，服务端真实令牌直连正常。
 - **现场收尾**　临时 Electron 已退出（剩余进程 0），自动审批配置已恢复；未修改生产任务、成员或连接器凭据。上述新增刷新仅通过真实 Muse 窗口与连接器操作完成，未新增代码改动。
+
+## 2026-12-29 · 员工消息接入收尾（部分完成）
+
+- **已完成并回读确认**　`douyin`、Muse 12、Muse 16、Muse 17、Muse 18、Muse 19、Muse 20、blog、toutiao 已完成连接器 0.6.1 刷新、计划任务提示词更新为 claim/complete 后读取 inbox 并回复/标记已读，且 `readOfficeMessages` 返回 HTTP 200（多数未读 0；Muse 16 未读 1 后已回复）。
+- **仍未确认**　Muse 3（rednote）窗口在更新连接器过程中关闭/超时，未取得完成回执；Muse 5（X）在用户登录后打开成功，但其正在执行自身任务，更新结果未确认；Muse 15 连接器已刷新为 10 个工具，计划任务更新停留在“Reading scheduling guide”，`readOfficeMessages` 仍在其本机代理隧道阶段 30 秒超时。Muse 15 与 Muse 3/5 需后续重试或由对应 Muse 完成。
+- **收尾**　所有临时 Electron 已退出，自动审批配置已恢复；真实桌面已通过快捷方式重新启动并保持运行。
