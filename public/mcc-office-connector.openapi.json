@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "MCC Office",
-    "version": "0.5.0",
-    "description": "Claim and complete an office task assigned to the connected account, and let manager-role accounts read their managed scope, create ordinary tasks within it, and cancel tasks that are still queued. Cloud-connector task leases renew automatically while the assigned member remains employed; no manual renewal call is needed. Disabling the member or returning them to the talent pool stops renewal and cancels their active connector task. The API does not access Meta account credentials or manage approval settings."
+    "version": "0.6.0",
+    "description": "Claim and complete an office task assigned to the connected account, and let manager-role accounts read their managed scope, create ordinary tasks within it, cancel tasks that are still queued, and dismiss employees in their managed departments back to the talent pool. Cloud-connector task leases renew automatically while the assigned member remains employed; no manual renewal call is needed. Disabling the member or returning them to the talent pool stops renewal and cancels their active connector task. The API does not access Meta account credentials or manage approval settings."
   },
   "servers": [{ "url": "/" }],
   "security": [{ "mccWorkerToken": [] }],
@@ -203,6 +203,41 @@
           "403": { "description": "Manager role required or department outside managed scope" },
           "404": { "description": "Job not found" },
           "409": { "description": "Task is no longer queued, or a meeting-turn task must be cancelled through the meeting" }
+        }
+      }
+    },
+    "/api/office/worker/manager/members/{id}/dismiss": {
+      "post": {
+        "operationId": "dismissManagedMember",
+        "summary": "Dismiss an employee from a managed department back to the talent pool",
+        "description": "Write. Manager-role accounts only; employees receive 403. Dismisses one employee whose home department is managed by this manager back to the talent pool. All unfinished tasks assigned to or targeted at that employee are cancelled (including running and uncertain tasks), pending or active transfers are closed, and the lease version is bumped so stale receipts are rejected. Member identity, worker token and office key are unchanged. Managers cannot dismiss themselves or other managers; a member with an active meeting must wait until it ends. Use getManagerOfficeScope to choose the employee id.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Employee dismissed to the talent pool, or already unassigned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["ok", "id", "inTalentPool"],
+                  "properties": {
+                    "ok": { "type": "boolean" },
+                    "id": { "type": "string", "format": "uuid" },
+                    "departmentId": { "type": "string", "format": "uuid", "nullable": true },
+                    "inTalentPool": { "type": "boolean" },
+                    "cancelledJobs": { "type": "integer" },
+                    "repeated": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Invalid member token" },
+          "403": { "description": "Manager role required or department outside managed scope" },
+          "404": { "description": "Member not found" },
+          "409": { "description": "Member is not an employee, or has an active meeting" }
         }
       }
     }

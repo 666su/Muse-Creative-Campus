@@ -314,6 +314,7 @@ test('Muse cloud connector completes an authorized meeting without a desktop wor
   assert.equal(operations['/api/office/worker/manager/jobs'].post.operationId,'createManagedOfficeTask');
   assert.deepEqual(operations['/api/office/worker/manager/jobs'].post.requestBody.content['application/json'].schema.properties.mode.enum,['task']);
   assert.equal(operations['/api/office/worker/manager/jobs/{id}/cancel'].post.operationId,'cancelManagedOfficeTask');
+  assert.equal(operations['/api/office/worker/manager/members/{id}/dismiss'].post.operationId,'dismissManagedMember');
  }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}
 });
 
@@ -400,6 +401,38 @@ test('disabling or returning a member cancels their active cloud connector task 
   leaseId:next.leaseId,leaseVersion:next.leaseVersion,state:'succeeded',result:'Late result',
  }),/lease mismatch/);
  assert.equal(claimConnectorTask(o,employee.id).state,'idle');
+}));
+
+test('manager dismisses an employee in their managed department, cancels live tasks and closes transfers',()=>fixture(f=>{
+ const o=f.office,a=f.department('Dismiss A'),b=f.department('Dismiss B');
+ const ma=f.member(a.id,'MA','manager'),mb=f.member(b.id,'MB','manager');
+ const e=f.member(a.id,'E'),outsider=f.member(b.id,'Outsider');
+ ready(o,e);
+ const live=o.submit(ma.id,request(a,'Live task',{targetMemberId:e.id}));
+ const queued=o.submit(ma.id,request(a,'Queued task',{targetMemberId:e.id}));
+ const untargeted=o.submit(ma.id,request(a,'Untargeted task'));
+ f.advance(46000);
+ const claimed=claimConnectorTask(o,e.id).job;
+ assert.equal(claimed.id,live.id);
+ const transfer=o.requestTransfer(mb.id,{memberId:e.id,destinationId:b.id,durationMinutes:60,requestId:'loan-dismiss'});
+ assert.throws(()=>o.dismissMember(e.id,outsider.id),/manager role required/);
+ assert.throws(()=>o.dismissMember(mb.id,e.id),/permission/);
+ assert.throws(()=>o.dismissMember(ma.id,ma.id),/only employees/);
+ const dismissed=o.dismissMember(ma.id,e.id);
+ assert.equal(dismissed.inTalentPool,true);
+ assert.equal(dismissed.cancelledJobs,2);
+ const snap=o.snapshot();
+ assert.equal(snap.jobs.find(j=>j.id===live.id).state,'cancelled');
+ assert.equal(snap.jobs.find(j=>j.id===queued.id).state,'cancelled');
+ assert.equal(snap.jobs.find(j=>j.id===untargeted.id).state,'queued');
+ assert.equal(snap.transfers.find(t=>t.id===transfer.id).state,'returned');
+ assert.equal(snap.talentPool.some(m=>m.id===e.id),true);
+ assert.equal(snap.members.some(m=>m.id===e.id),false);
+ assert.throws(()=>completeConnectorTask(o,e.id,claimed.id,{
+  leaseId:claimed.leaseId,leaseVersion:claimed.leaseVersion,state:'succeeded',result:'Late result',
+ }),/lease mismatch/);
+ assert.equal(claimConnectorTask(o,e.id).state,'idle');
+ assert.equal(o.dismissMember(ma.id,e.id).repeated,true);
 }));
 
 test('Muse connector success records only its first receipt for the 10-minute window, then the next task is claimable',async()=>{
@@ -794,6 +827,18 @@ test('manager connector surface exposes scope-limited dispatch and rejects emplo
   assert.equal(cancelled.data.state,'cancelled');
   const cancelAgain=await call('POST','/api/office/worker/manager/jobs/'+created.data.id+'/cancel',{token:manager.workerToken});
   assert.equal(cancelAgain.status,409);
+  const employeeDismiss=await call('POST','/api/office/worker/manager/members/'+employee.id+'/dismiss',{token:employee.workerToken});
+  assert.equal(employeeDismiss.status,403);
+  const dismissed=await call('POST','/api/office/worker/manager/members/'+employee.id+'/dismiss',{token:manager.workerToken});
+  assert.equal(dismissed.status,200,dismissed.data.error);
+  assert.equal(dismissed.data.inTalentPool,true);
+  assert.equal(dismissed.data.cancelledJobs,0);
+  const afterDismiss=await call('GET','/api/office/worker/manager',{token:manager.workerToken});
+  assert.ok(!afterDismiss.data.members.some(m=>m.id===employee.id));
+  assert.ok(afterDismiss.data.talentPool.some(m=>m.id===employee.id));
+  const repeatedDismiss=await call('POST','/api/office/worker/manager/members/'+employee.id+'/dismiss',{token:manager.workerToken});
+  assert.equal(repeatedDismiss.status,200,repeatedDismiss.data.error);
+  assert.equal(repeatedDismiss.data.repeated,true);
   const ownerOnlyPlan=await call('POST','/api/office/worker/manager/jobs',{token:manager.workerToken,body:{departmentId:department.id,requestId:randomUUID(),title:'Owner-only plan',prompt:'Not available via manager token',targetMemberId:manager.id,mode:'manager_plan'}});
   assert.equal(ownerOnlyPlan.status,403);
  }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}

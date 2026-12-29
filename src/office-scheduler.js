@@ -457,6 +457,37 @@ export class OfficeScheduler {
    this.audit(actor,'talent.return',member.id,{fromDepartmentId:from});
    return {ok:true,id:member.id,departmentId:null,inTalentPool:true};
   });}
+  dismissMember(actor,memberId) {return this.tx(()=>{
+   this.sweepLocked();
+   this.manager(actor);
+   const member=this.db.prepare('SELECT * FROM office_members WHERE id=?').get(clip(memberId,'member ID',128));
+   if(!member)fail('member not found',404);
+   if(member.role!=='employee')fail('only employees can be dismissed from a managed department',409);
+   if(memberProviderId(member)!=='muse')fail('only Muse members can be dismissed to the talent pool',409);
+   if(this.isTalentPoolHome(member.home_department))return {ok:true,id:member.id,departmentId:null,inTalentPool:true,repeated:true};
+   if(!this.managedDepartments(actor).some(d=>d.id===member.home_department))fail('department permission denied',403);
+   if(this.db.prepare("SELECT m.id FROM office_meetings m JOIN office_meeting_turns t ON t.meeting_id=m.id WHERE m.state='active' AND t.member_id=? LIMIT 1").get(member.id))fail('member has an active meeting',409);
+   const now=this.clock();
+   const jobs=this.db.prepare("SELECT id FROM office_jobs WHERE (assigned_member=? OR target_member=?) AND state IN ('queued','leased','running','uncertain')").all(member.id,member.id);
+   for(const job of jobs){
+     this.db.prepare("UPDATE office_jobs SET state='cancelled',lease_version=lease_version+1,updated_at=? WHERE id=?").run(now,job.id);
+     this.event(actor,'job.cancelled',job.id);
+   }
+   const transfers=this.db.prepare("SELECT id FROM office_transfers WHERE member_id=? AND state IN ('requested','active')").all(member.id);
+   for(const transfer of transfers){
+     this.db.prepare("UPDATE office_transfers SET state='returned',updated_at=? WHERE id=?").run(now,transfer.id);
+     this.event(actor,'transfer.returned',transfer.id);
+   }
+   const from=member.home_department;
+   const updated=this.db.prepare('UPDATE office_members SET home_department=? WHERE id=? AND home_department=?')
+     .run(this.talentPoolId,member.id,from);
+   if(updated.changes!==1)fail('member assignment changed',409);
+   const removedManager=this.db.prepare('DELETE FROM office_company_managers WHERE member_id=?').run(member.id);
+   if(removedManager.changes)this.event(actor,'company.manager_cleared',member.id);
+   this.event(actor,'talent.dismissed',member.id);
+   this.audit(actor,'talent.dismiss',member.id,{fromDepartmentId:from,cancelledJobs:jobs.map(j=>j.id)});
+   return {ok:true,id:member.id,departmentId:null,inTalentPool:true,cancelledJobs:jobs.length};
+  });}
   addMember(body) {return this.tx(()=>{
    const providerId=normalizedProviderId(body.providerId);
    const uuid=memberAccountUuid(body,providerId);
