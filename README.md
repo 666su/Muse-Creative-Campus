@@ -12,7 +12,7 @@ account station with fixed-egress-IP rules, and an organization layer for teams,
 Built for the **GeeksforGeeks × OpenAI "Build with Codex"** competition. All demo data is clearly labeled
 synthetic — no real accounts, passwords, cookies or tokens live in this repository.
 
-![3D campus overview with synthetic demo data](docs/evidence/floor-fix-2026-12-28/overview-all-desktop-1280x800.png)
+![3D campus overview with synthetic demo data](docs/images/campus-overview-en.png)
 
 *5-floor 3D campus overview — 100 synthetic demo members, labeled demo data.*
 
@@ -135,9 +135,9 @@ track of which account is where. Muse Creative Campus puts all of it in one plac
 
 | Overview | Brand floor |
 | --- | --- |
-| ![Overview](docs/evidence/floor-fix-2026-12-28/overview-all-desktop-1280x800.png) | ![TechCircuit floor](docs/evidence/floor-fix-2026-12-28/techcircuit-desktop-default-1280x800.png) |
+| ![Overview](docs/images/campus-overview-en.png) | ![TechCircuit floor](docs/images/brand-floor-en.png) |
 
-*All screenshots show synthetic demo data (100 demo members, labeled 演示数据（合成）).*
+*All screenshots show synthetic demo data (100 demo members, labeled Demo data (synthetic)).*
 
 ---
 
@@ -269,20 +269,6 @@ node desktop/tests/proxy-paste-e2e.mjs
   projection.
 - No telemetry, no background uploads. Network access is limited to the endpoints you configure (muse.ai for cloud
   windows, your proxy nodes, and the explicit connection-test probe).
-
----
-
-## Competition & Codex Evidence
-
-This repository is an entry for the **GeeksforGeeks × OpenAI "Build with Codex"** competition. The full evidence
-pack — what was built with Codex, what was implemented and self-tested by DSH, and independent Codex verification —
-is recorded in:
-
-- [English competition evidence pack](docs/Build-with-Codex-Evidence.md) · [中文索引](docs/Build-with-Codex-参赛证据包.md)
-- [`docs/codex-evidence.md`](docs/codex-evidence.md) — dated work log with files, commands and results
-- [`AGENTS.md`](AGENTS.md) — repository rules and working agreements
-
-Only real work is recorded there; unverified items are marked as such.
 
 ---
 

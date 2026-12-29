@@ -246,19 +246,6 @@ node desktop/tests/proxy-paste-e2e.mjs
 
 ---
 
-## 比赛与 Codex 证据
-
-本仓库参加 **GeeksforGeeks × OpenAI「Build with Codex」** 比赛。完整证据包——哪些用 Codex 完成、哪些由 DSH 实现与自测、
-Codex 的独立验收——记录在：
-
-- [`docs/Build-with-Codex-参赛证据包.md`](docs/Build-with-Codex-参赛证据包.md) —— 八阶段证据包
-- [`docs/codex-evidence.md`](docs/codex-evidence.md) —— 按日期记录改动文件、命令与结果
-- [`AGENTS.md`](AGENTS.md) —— 仓库规则与协作约定
-
-只记录真实发生的工作；未验证事项明确标注。
-
----
-
 ## 来源与许可
 
 - **项目许可**：[MIT](./LICENSE)。
