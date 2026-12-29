@@ -1,6 +1,6 @@
 # Changelog · 更新日志
 
-## 0.3.1 · Keep real data and remote configuration across updates
+## 0.3.2 · Keep real data and remote configuration across updates
 
 ### Windows desktop
 

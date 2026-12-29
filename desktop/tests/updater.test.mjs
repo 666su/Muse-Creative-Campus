@@ -120,7 +120,7 @@ test('update constants, package version and builder publish config stay pinned t
   });
   assert.equal(expectedUpdateArtifactName('0.3.0'), 'Muse-Creative-Campus-0.3.0-setup.exe');
 
-  assert.equal(pkg.version, '0.3.1');
+  assert.equal(pkg.version, '0.3.2');
   assert.equal(pkg.main, 'desktop/main.mjs');
   assert.equal(pkg.dependencies['electron-updater'], '6.8.11');
   assert.equal(pkg.devDependencies['electron-builder'], '26.18.0');

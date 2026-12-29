@@ -107,7 +107,7 @@ test('main process wires the packaged userData pointer and persisted remote conf
   assert.match(main, /import \{ resolveDesktopUserData \} from '\.\/userdata-path\.mjs'/);
   assert.match(main, /if \(app\.isPackaged\) \{/);
   assert.match(main, /resolveDesktopUserData\(\{/);
-  assert.match(main, /resolveRemoteCampusConfig\(process\.env, undefined, \{ userDataDir \}\)/);
+  assert.match(main, /resolveRemoteCampusConfig\(process\.env, undefined, \{ userDataDir: userData \}\)/);
 });
 
 test('persistence failure never blocks an explicitly configured remote start', (t) => {

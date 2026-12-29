@@ -1,4 +1,4 @@
-// Muse Creative Campus — Electron (Chromium) desktop shell.
+﻿// Muse Creative Campus — Electron (Chromium) desktop shell.
 //
 // Main window: 3D 园区 served by the local campus host.
 // Account manager: add / edit / open / rename / remove Muse accounts.
@@ -681,7 +681,7 @@ async function startCampusChain() {
     accountStationOrigin = '';
   }
   const stationUrl = accountStationOrigin || 'http://127.0.0.1:47820';
-  const remoteConfig = resolveRemoteCampusConfig(process.env, undefined, { userDataDir });
+  const remoteConfig = resolveRemoteCampusConfig(process.env, undefined, { userDataDir: userData });
   if (remoteConfig) {
     // Remote authority mode: no local campus backend, no local OfficeScheduler
     // and no second office.sqlite3 writer. The VPS owner token stays in the
