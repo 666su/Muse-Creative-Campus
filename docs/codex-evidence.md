@@ -816,3 +816,13 @@
 - **验证**　`tests/office-artifacts.test.js` 通过（同名并发上传、跨经理/跨员工 403、上传者下载不删除、经理下载后自动删除、TTL 清理、未认证 401）；调度测试 33/33；部署脚本测试 5/5；生产规格 0.7.0 / 11 路径 / 13 操作。真实文件实测：Muse 15 的 09 成片（7,726,691 字节）与 Muse 16 的 10 成片（1,765,053 字节）上传中转，`douyin` 更新连接器到 0.7.0 后列出并下载，大小与 sha256 均一致，第二次下载 404（已自动删除）。
 - **双向消息**　确认并说明 `sendOfficeMessage` 对经理↔本部门员工为双向权限，员工可向经理提问/回复；`douyin` ↔ Muse 16 双向收发已验证。
 - **备份**　生产部署备份后缀 `.bak-20261229-202135`、`.bak-20261229-202251`。
+
+## 2026-12-29 · 桌面端五项问题收尾：下载位置、后台自动授权、群发与 0.7 全量升级
+
+- **分工**　项目作者要求把下载保存、后台自动授权、下载完整性、全部升级 0.7、群发派活这五项都解决并合并。DSH 实现、安装、现场验证和提交；Codex 未参与本轮独立验收。DSH 模型 deepseek-v4-1-flash-261214，推理档位未记录。共享账号站按作者说明不纳入本轮范围。
+- **桌面端改动**　`desktop/main.mjs`：设置读写兼容 UTF-8 BOM；`will-download` 统一保存到设置目录，同名自动编号，完成后核对大小并检查 MP4 `ftyp` / ZIP `PK` 签名，异常文件删除；新增后台隐藏窗口自动授权（`backgroundAutoApprove`），为全部账号保持隐藏 Muse 窗口并保留自动点击 Allow；新增 `sendCloudChatMessage` 与 `settings:send-group-message` 群发 IPC。`desktop/settings.html` / `settings.js` / `preload-settings.cjs`：新增“下载保存”卡片、后台自动授权开关和“群发 Muse 云端对话”卡片（多选账号、输入内容、发送）。
+- **安装与启动修复**　旧安装包缺少桌面新主进程引用的 `account-station/src` 等相对依赖，且真实 `desktop-settings.json` 被写入了 UTF-8 BOM，导致 `JSON.parse` 失败后自动授权开关被回退为关闭。已将桌面当前实现及 `account-station/src` 相对依赖补入 `app.asar`，安装版启动正常，Host 返回 200；20 个账号的隐藏窗口全部创建。
+- **现场验证**　设置页读取到 20 个账号，`backgroundAutoApprove=true`；在隐藏 Muse 窗口注入无副作用的“Allow once”测试按钮，3 秒内被预加载脚本自动点击；下载目录设为 `D:\Muse下载` 后从隐藏窗口触发真实下载：同名文件生成 `mcc-download-test (1).txt`，无效 MP4 被删除，有效 MP4 保留；设置页群发到 `muse6-douyin` 与 `muse7-TechCircuit`，提示“已发送到 2/2 个账号”，两个对话均出现同一条测试消息。测试下载文件已清理。
+- **0.7 全量升级**　线上 OpenAPI 0.7.0 已上线；19 个账号通过群发收到升级指令并回复“MCC连接器已升级0.7.0”，加上此前已刷新并实测中转下载的 `douyin`，共 20 个账号确认升级。其中一个账号被旧审批卡片阻塞，改为新建 side chat 完成升级，旧审批卡片未代为批准。升级指令未要求领取、创建、取消或回执任务，也未改动计划任务名称与周期。
+- **验证命令**　`node --test desktop/tests/*.test.mjs`：84 pass / 1 skipped / 0 fail（跳过项为本机不存在的兼容启动器测试）；此前连接器相关：`tests/office-artifacts.test.js` 通过、调度测试 33/33、部署脚本测试 5/5。
+- **已知边界**　后台自动授权会为每个账号保持一个隐藏 Muse 窗口，现场 20 个隐藏窗口加主窗口总工作集约 7 GB，已在设置文案中提示占用更多内存；仅对未打开账号需要自动授权时使用。桌面端改动已合入 `manager-dispatch-connector-inbox` 分支并推送。

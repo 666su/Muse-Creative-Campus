@@ -19,7 +19,8 @@ import { createCampusHost } from '../campus/host/server.mjs';
 import { inspectDemoDatabase, seedDemoDatabase } from '../scripts/seed-campus-org-demo.mjs';
 import { resolveRemoteCampusConfig } from './remote-campus.mjs';
 import { AccountStore, normalizeAccountId } from './accounts-store.mjs';
-import { DESKTOP_ACCOUNT_STATION_URL } from './station-endpoint.mjs';
+import { closeAccountStationServer, readOrCreateStationAdminToken, startAccountStationServer } from './account-station-host.mjs';
+import { createStationService } from './station-service.mjs';
 import { attachMinimizeToTray, createTrayController } from './tray.mjs';
 import {
   AUTO_PROXY_PROTOCOL,
@@ -57,10 +58,14 @@ import {
 import { registerCloudAssistantIpc } from './cloud-assistant.mjs';
 import { createHiddenReadOnlyCloudWindow } from './cloud-assistant-window.mjs';
 import { createTaskDeliveryApproval } from './task-delivery-approval.mjs';
+import { createUpdateService, registerUpdateIpc } from './updater.mjs';
+import { createTelegramNotifier, TelegramTokenStore } from './telegram-notify.mjs';
+import { createElectronTelegramTransport } from './telegram-transport.mjs';
 
 const require = createRequire(import.meta.url);
 const electron = require('electron');
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, net, session, shell, safeStorage, webContents } = electron;
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeTheme, net, session, shell, safeStorage, webContents } = electron;
+const { autoUpdater } = require('electron-updater');
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..');
 const CLOUD_URL = resolveCloudUrl(process.env.MUSE_CAMPUS_CLOUD_URL || CLOUD_URL_DEFAULT);
@@ -140,6 +145,8 @@ let settingsWindow = null;
 let trayController = null;
 const cloudWindows = new Map(); // accountId -> BrowserWindow
 const cloudWindowSignatures = new Map(); // accountId -> applied env signature
+const backgroundAutoApproveIds = new Set();
+let backgroundAutoApproveTimer = null;
 const webContentsAccount = new Map(); // webContents.id -> accountId (cloud windows + popups)
 const pendingPromptsByAccount = new Map(); // accountId -> { prompts, updatedAt, senderId }
 const accountErrors = new Map(); // accountId -> last actionable load/setup error
@@ -156,16 +163,94 @@ let adminToken = '';
 let campusHostOrigin = '';
 let backendServer = null;
 let hostServer = null;
-let appSettings = { museAutoApprove: false };
+let stationServer = null;
+let stationService = null;
+let accountStationOrigin = '';
+let updaterService = null;
+let telegramNotifier = null;
+const UI_LANGUAGES = Object.freeze(['zh-CN', 'en']);
+const UI_THEMES = Object.freeze(['dark', 'light']);
+const UI_DEFAULTS = Object.freeze({ language: 'zh-CN', theme: 'dark' });
+const UI_WINDOW_BACKGROUND = Object.freeze({ dark: '#0f1720', light: '#eef3f6' });
+const UI_MENU_LABELS = Object.freeze({
+  'zh-CN': Object.freeze({
+    file: '文件', openCampus: '打开 3D 园区', accounts: '账号管理', settings: '设置', quit: '退出',
+    view: '视图', reload: '重新加载园区', devtools: '切换开发者工具', fullscreen: '全屏',
+  }),
+  en: Object.freeze({
+    file: 'File', openCampus: 'Open 3D Campus', accounts: 'Account Manager', settings: 'Settings', quit: 'Quit',
+    view: 'View', reload: 'Reload Campus', devtools: 'Toggle Developer Tools', fullscreen: 'Fullscreen',
+  }),
+});
+let appSettings = { museAutoApprove: false, backgroundAutoApprove: false, downloadDir: '', language: UI_DEFAULTS.language, theme: UI_DEFAULTS.theme };
 let appSettingsFile = '';
+
+function normalizeUiLanguage(value) {
+  return value === 'en' ? 'en' : 'zh-CN';
+}
+
+function normalizeUiTheme(value) {
+  return value === 'light' ? 'light' : 'dark';
+}
+
+function normalizeTelegramSettings(raw) {
+  return {
+    telegramNotifyEnabled: raw?.telegramNotifyEnabled === true,
+    telegramChatIds: typeof raw?.telegramChatIds === 'string' ? raw.telegramChatIds.slice(0, 1000) : '',
+    telegramApiBase: typeof raw?.telegramApiBase === 'string' ? raw.telegramApiBase.slice(0, 2048) : '',
+    telegramProxyUrl: typeof raw?.telegramProxyUrl === 'string' ? raw.telegramProxyUrl.slice(0, 2048) : '',
+    telegramIncludePreview: raw?.telegramIncludePreview !== false,
+  };
+}
+
+function uiPrefsPayload() {
+  return {
+    language: normalizeUiLanguage(appSettings.language),
+    theme: normalizeUiTheme(appSettings.theme),
+  };
+}
+
+function uiWindowBackground() {
+  return UI_WINDOW_BACKGROUND[appSettings.theme === 'light' ? 'light' : 'dark'];
+}
+
+function uiMenuLabels() {
+  return UI_MENU_LABELS[appSettings.language === 'en' ? 'en' : 'zh-CN'];
+}
+
+function applyNativeUiTheme() {
+  try {
+    nativeTheme.themeSource = appSettings.theme === 'light' ? 'light' : 'dark';
+  } catch { /* ignore */ }
+  const background = uiWindowBackground();
+  for (const win of [mainWindow, accountsWindow, settingsWindow]) {
+    try {
+      if (win && !win.isDestroyed()) win.setBackgroundColor(background);
+    } catch { /* ignore */ }
+  }
+}
 
 function loadAppSettings() {
   appSettingsFile = path.join(app.getPath('userData'), 'desktop-settings.json');
   try {
-    const raw = JSON.parse(fs.readFileSync(appSettingsFile, 'utf8'));
-    appSettings = { museAutoApprove: raw?.museAutoApprove === true };
+    const raw = JSON.parse(fs.readFileSync(appSettingsFile, 'utf8').replace(/^\uFEFF/, ''));
+    appSettings = {
+      museAutoApprove: raw?.museAutoApprove === true,
+      backgroundAutoApprove: raw?.backgroundAutoApprove === true,
+      downloadDir: typeof raw?.downloadDir === 'string' ? raw.downloadDir.trim() : '',
+      language: normalizeUiLanguage(raw?.language),
+      theme: normalizeUiTheme(raw?.theme),
+      ...normalizeTelegramSettings(raw),
+    };
   } catch {
-    appSettings = { museAutoApprove: false };
+    appSettings = {
+      museAutoApprove: false,
+      backgroundAutoApprove: false,
+      downloadDir: '',
+      language: UI_DEFAULTS.language,
+      theme: UI_DEFAULTS.theme,
+      ...normalizeTelegramSettings(null),
+    };
   }
 }
 
@@ -181,6 +266,56 @@ function broadcastAutoApproveSetting() {
   for (const win of cloudWindows.values()) {
     try {
       if (win && !win.isDestroyed()) win.webContents.send('muse:auto-approve', appSettings.museAutoApprove === true);
+    } catch { /* ignore */ }
+  }
+}
+
+function resolvedDownloadDir() {
+  const configured = String(appSettings.downloadDir || '').trim();
+  return configured || app.getPath('downloads');
+}
+
+const downloadSessions = new WeakSet();
+function registerDownloadHandler(ses) {
+  if (!ses || downloadSessions.has(ses)) return;
+  downloadSessions.add(ses);
+  ses.on('will-download', (_event, item) => {
+    try {
+      const dir = resolvedDownloadDir();
+      fs.mkdirSync(dir, { recursive: true });
+      const raw = path.basename(String(item.getFilename() || 'download'));
+      const clean = raw.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 180) || 'download';
+      const ext = path.extname(clean);
+      const base = ext ? clean.slice(0, -ext.length) : clean;
+      let candidate = clean;
+      for (let i = 1; fs.existsSync(path.join(dir, candidate)); i += 1) candidate = `${base} (${i})${ext}`;
+      const savePath = path.join(dir, candidate);
+      item.setSavePath(savePath);
+      item.once('done', (_doneEvent, state) => {
+        try {
+          if (state !== 'completed') { fs.rmSync(savePath, { force: true }); return; }
+          const size = fs.existsSync(savePath) ? fs.statSync(savePath).size : 0;
+          const total = Number(item.getTotalBytes());
+          if (total > 0 && size !== total) { fs.rmSync(savePath, { force: true }); return; }
+          const fd = fs.openSync(savePath, 'r');
+          const head = Buffer.alloc(16);
+          try { fs.readSync(fd, head, 0, 16, 0); } finally { fs.closeSync(fd); }
+          const lower = candidate.toLowerCase();
+          if (lower.endsWith('.mp4') && !head.includes(Buffer.from('ftyp'))) { fs.rmSync(savePath, { force: true }); return; }
+          if (lower.endsWith('.zip') && !(head[0] === 0x50 && head[1] === 0x4b)) { fs.rmSync(savePath, { force: true }); return; }
+        } catch { /* keep completed file if verification cannot run */ }
+      });
+    } catch { /* fall back to Electron default download path */ }
+  });
+}
+
+function broadcastUiPrefs(exceptWebContentsId = null) {
+  const prefs = uiPrefsPayload();
+  for (const win of [mainWindow, accountsWindow, settingsWindow]) {
+    try {
+      if (!win || win.isDestroyed()) continue;
+      if (exceptWebContentsId != null && win.webContents.id === exceptWebContentsId) continue;
+      win.webContents.send('ui:prefs-changed', prefs);
     } catch { /* ignore */ }
   }
 }
@@ -234,6 +369,7 @@ function notifyPromptsChanged() {
       if (target && !target.isDestroyed()) target.webContents.send('prompts:changed', list);
     } catch { /* ignore */ }
   }
+  if (telegramNotifier) void telegramNotifier.sync(list);
 }
 
 function sendToAccountWebContents(accountId, channel, payload) {
@@ -328,6 +464,32 @@ async function startCampusChain() {
   secretStore = new ProxySecretStore(path.join(userData, 'account-proxy-secrets.json'), safeStorage);
   baseCloudUserAgent = stripElectronUserAgent(session.defaultSession.getUserAgent());
   adminToken = readOrCreateAdminToken(userData);
+  // Shared account station control plane: start it in-process so the station
+  // page and the admin console are reachable whenever the desktop app runs.
+  // The admin token and vault key stay in the main process / userData.
+  try {
+    const stationAdminToken = readOrCreateStationAdminToken(userData);
+    const started = await startAccountStationServer({
+      adminToken: stationAdminToken,
+      dataDir: path.join(userData, 'account-station'),
+    });
+    stationServer = started.server;
+    accountStationOrigin = started.origin;
+    stationService = createStationService({
+      controlPlaneUrl: accountStationOrigin,
+      adminToken: stationAdminToken,
+      userData,
+      safeStorage,
+      env: process.env,
+    });
+    await stationService.start();
+    console.log(`[desktop] account station: ${accountStationOrigin}`);
+  } catch (error) {
+    console.error('[desktop] failed to start shared account station:', error?.message || error);
+    stationService = null;
+    accountStationOrigin = '';
+  }
+  const stationUrl = accountStationOrigin || 'http://127.0.0.1:47820';
   const remoteConfig = resolveRemoteCampusConfig(process.env);
   if (remoteConfig) {
     // Remote authority mode: no local campus backend, no local OfficeScheduler
@@ -340,7 +502,7 @@ async function startCampusChain() {
       backendUrl: remoteConfig.backendUrl,
       backendToken: remoteConfig.ownerToken,
       localOperatorToken: adminToken,
-      stationUrl: DESKTOP_ACCOUNT_STATION_URL,
+      stationUrl,
       remoteAuthority: true,
     });
     const remoteHostPort = await listenFirstFree(hostServer, 47962);
@@ -372,7 +534,7 @@ async function startCampusChain() {
     dataDir: dataRoot,
     officeDbPath: officeDb,
     officeSource,
-    accountStationUrl: DESKTOP_ACCOUNT_STATION_URL,
+    accountStationUrl: stationUrl,
     stationCacheMs: 0,
     env: {},
     logRequests: false,
@@ -382,7 +544,7 @@ async function startCampusChain() {
     frontendDir: path.join(APP_ROOT, 'campus', 'frontend'),
     publicDir: path.join(APP_ROOT, 'public'),
     backendUrl: `http://127.0.0.1:${backendPort}`,
-    stationUrl: DESKTOP_ACCOUNT_STATION_URL,
+    stationUrl,
   });
   const hostPort = await listenFirstFree(hostServer, 47962);
   campusHostOrigin = `http://127.0.0.1:${hostPort}`;
@@ -390,6 +552,11 @@ async function startCampusChain() {
 }
 
 function stopCampusChain() {
+  try { stationService?.shutdown?.({ sync: true }); } catch { /* ignore */ }
+  stationService = null;
+  closeAccountStationServer(stationServer);
+  stationServer = null;
+  accountStationOrigin = '';
   for (const srv of [hostServer, backendServer]) {
     try {
       srv?.closeAllConnections?.();
@@ -409,7 +576,7 @@ function createMainWindow() {
     minWidth: 1024,
     minHeight: 680,
     title: 'Muse Creative Campus',
-    backgroundColor: '#0f1720',
+    backgroundColor: uiWindowBackground(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload-campus.cjs'),
@@ -463,7 +630,7 @@ function openAccountsWindow() {
     minWidth: 680,
     minHeight: 520,
     title: '账号管理 · Muse Creative Campus',
-    backgroundColor: '#0f1720',
+    backgroundColor: uiWindowBackground(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload-accounts.cjs'),
@@ -501,7 +668,7 @@ function openSettingsWindow() {
     minWidth: 560,
     minHeight: 440,
     title: '设置 · Muse Creative Campus',
-    backgroundColor: '#0f1720',
+    backgroundColor: uiWindowBackground(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload-settings.cjs'),
@@ -527,6 +694,10 @@ function settingsInfo() {
     campusUrl: campusHostOrigin ? `${campusHostOrigin}/campus-overview.html` : '',
     accounts: accountsStore ? accountsStore.list().length : 0,
     museAutoApprove: appSettings.museAutoApprove === true,
+    backgroundAutoApprove: appSettings.backgroundAutoApprove === true,
+    downloadDir: resolvedDownloadDir(),
+    language: uiPrefsPayload().language,
+    theme: uiPrefsPayload().theme,
   };
 }
 
@@ -704,6 +875,7 @@ function ensureTaskApprovalPreload(ses) {
 }
 
 async function prepareAccountSession(account, ses) {
+  registerDownloadHandler(ses);
   const { network, credentials, autoProtocol } = await resolveAccountNetwork(account);
   let proxyConfig;
   try {
@@ -1050,15 +1222,19 @@ function configureAccountPopup(child, { account, env, network, node, partition, 
   });
 }
 
-async function openAccountWindowLocked(account) {
+async function openAccountWindowLocked(account, options = {}) {
+  const background = options.background === true;
   const fresh = accountsStore?.find(account.id);
   if (!fresh) return { ok: false, reason: 'not_found', error: '账号不存在或已被删除。' };
   account = fresh;
   const signature = accountWindowSignature(account);
   const existing = cloudWindows.get(account.id);
   if (existing && !existing.isDestroyed() && cloudWindowSignatures.get(account.id) === signature && !accountErrors.has(account.id)) {
-    existing.show();
-    existing.focus();
+    if (!background) {
+      backgroundAutoApproveIds.delete(account.id);
+      existing.show();
+      existing.focus();
+    }
     return { ok: true, existing: true, window: existing };
   }
   if (existing && !existing.isDestroyed()) {
@@ -1079,7 +1255,7 @@ async function openAccountWindowLocked(account) {
     return { ok: false, reason: 'open_failed', error: message };
   }
   const { env, network, node } = prepared;
-  const preloadArgs = cloudPreloadArgs(env, account.id);
+  const preloadArgs = cloudPreloadArgs(env, account.id, background ? { taskApproval: false } : {});
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -1087,10 +1263,13 @@ async function openAccountWindowLocked(account) {
     minHeight: 480,
     title: `Muse · ${account.alias}`,
     autoHideMenuBar: true,
+    show: !background,
+    skipTaskbar: background,
     backgroundColor: '#ffffff',
-    webPreferences: popupWebPreferences(partition, preloadArgs),
+    webPreferences: { ...popupWebPreferences(partition, preloadArgs), ...(background ? { backgroundThrottling: false } : {}) },
   });
   cloudWindows.set(account.id, win);
+  if (background) backgroundAutoApproveIds.add(account.id);
   cloudWindowSignatures.set(account.id, signature);
   trackCloudWebContents(win.webContents, account.id);
   if (preloadArgsAllowTaskApproval(preloadArgs)) taskApprovalAllowedWebContents.add(win.webContents);
@@ -1102,7 +1281,9 @@ async function openAccountWindowLocked(account) {
     if (cloudWindows.get(account.id) === win) {
       cloudWindows.delete(account.id);
       cloudWindowSignatures.delete(account.id);
+      backgroundAutoApproveIds.delete(account.id);
       clearAccountPrompts(account.id);
+      if (background && appSettings.museAutoApprove === true && appSettings.backgroundAutoApprove === true) scheduleBackgroundAutoApprove();
     }
   });
   attachAccountLoadErrorHandler(win.webContents, { account, network, node });
@@ -1138,17 +1319,75 @@ async function openAccountWindowLocked(account) {
 // same account can both pass the cloudWindows check while awaiting
 // prepareAccountSession and create two windows. The second caller waits for
 // the first result, then focuses the existing window (same env signature).
-function openAccountWindow(account) {
+function openAccountWindow(account, options = {}) {
   const id = account?.id;
   if (!id) return Promise.resolve({ ok: false, reason: 'not_found', error: '账号不存在或已被删除。' });
   const previous = openQueues.get(id) || Promise.resolve();
-  const run = previous.catch(() => {}).then(() => openAccountWindowLocked(account));
+  const run = previous.catch(() => {}).then(() => openAccountWindowLocked(account, options));
   const tail = run.catch(() => {});
   openQueues.set(id, tail);
   void tail.finally(() => {
     if (openQueues.get(id) === tail) openQueues.delete(id);
   });
   return run;
+}
+
+function scheduleBackgroundAutoApprove(delay = 1500) {
+  if (backgroundAutoApproveTimer) clearTimeout(backgroundAutoApproveTimer);
+  backgroundAutoApproveTimer = setTimeout(() => {
+    backgroundAutoApproveTimer = null;
+    void ensureBackgroundAutoApproveWindows();
+  }, delay);
+  backgroundAutoApproveTimer.unref?.();
+}
+
+async function ensureBackgroundAutoApproveWindows() {
+  if (appSettings.museAutoApprove !== true || appSettings.backgroundAutoApprove !== true) return;
+  if (!accountsStore) return;
+  for (const account of accountsStore.list()) {
+    const existing = cloudWindows.get(account.id);
+    if (existing && !existing.isDestroyed()) continue;
+    try { await openAccountWindow(account, { background: true }); } catch { /* keep trying other accounts */ }
+  }
+}
+
+function stopBackgroundAutoApproveWindows() {
+  for (const id of [...backgroundAutoApproveIds]) {
+    const win = cloudWindows.get(id);
+    try { if (win && !win.isDestroyed()) win.destroy(); } catch { /* ignore */ }
+    backgroundAutoApproveIds.delete(id);
+  }
+}
+
+async function sendCloudChatMessage(account, text) {
+  const opened = await openAccountWindow(account, { background: true });
+  if (!opened.ok) return { ok: false, error: opened.error || 'open_failed' };
+  const wc = opened.window.webContents;
+  const deadline = Date.now() + 45000;
+  let ready = false;
+  while (Date.now() < deadline) {
+    try {
+      ready = await wc.executeJavaScript(`(() => {
+        const ta=[...document.querySelectorAll('textarea,[contenteditable="true"]')].find(e=>e.getClientRects().length>0 && (/Message/i.test(e.getAttribute('aria-label')||'') || /Message/i.test(e.getAttribute('placeholder')||'')));
+        if(!ta) return false;
+        ta.focus();
+        return true;
+      })()`);
+      if (ready) break;
+    } catch { /* page still loading */ }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  if (!ready) return { ok: false, error: 'composer_not_found' };
+  try {
+    wc.insertText(String(text));
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    wc.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: sanitizeErrorText(error?.message || error) };
+  }
 }
 
 function installProxyLoginHandler() {
@@ -1279,7 +1518,45 @@ function isTrustedSettingsSender(event) {
   }
 }
 
+function isTrustedUiPrefsSender(event) {
+  try {
+    if (!event || !event.sender) return false;
+    // The preload reads prefs synchronously at document start, before the
+    // frame URL may be available; the three shell windows are trusted by identity.
+    if (mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) return true;
+    if (accountsWindow && !accountsWindow.isDestroyed() && event.sender === accountsWindow.webContents) return true;
+    if (settingsWindow && !settingsWindow.isDestroyed() && event.sender === settingsWindow.webContents) return true;
+    return isTrustedCampusSender(event) || isAccountsMainFrameSender(event) || isTrustedSettingsSender(event);
+  } catch {
+    return false;
+  }
+}
+
+function updateUiPrefs(patch) {
+  const before = uiPrefsPayload();
+  const next = { ...before };
+  if (patch && typeof patch === 'object') {
+    if (Object.prototype.hasOwnProperty.call(patch, 'language')) next.language = normalizeUiLanguage(patch.language);
+    if (Object.prototype.hasOwnProperty.call(patch, 'theme')) next.theme = normalizeUiTheme(patch.theme);
+  }
+  appSettings = { ...appSettings, language: next.language, theme: next.theme };
+  saveAppSettings();
+  applyNativeUiTheme();
+  return { before, prefs: uiPrefsPayload() };
+}
+
 function registerIpc() {
+  telegramNotifier = createTelegramNotifier({
+    tokenStore: new TelegramTokenStore(
+      path.join(app.getPath('userData'), 'telegram-bot-token.json'),
+      safeStorage,
+    ),
+    getSettings: () => appSettings,
+    saveSettings: () => saveAppSettings(),
+    transport: createElectronTelegramTransport({ net, session, randomUUID }),
+    getCampusUrl: () => (campusHostOrigin ? `${campusHostOrigin}/campus-prompts.html` : ''),
+  });
+
   const taskApproval = createTaskDeliveryApproval({
     app,
     accountsStore,
@@ -1318,6 +1595,52 @@ function registerIpc() {
     }
     return { ok: true, accountId: account.id, alias: account.alias };
   });
+
+  // Shared account station admin / local borrow bridge. Only the trusted
+  // campus renderer may call these; all tokens and proxy secrets stay in the
+  // main process and are never returned except one-time station/member tokens.
+  const stationDenied = (event) => {
+    if (!isTrustedCampusSender(event)) return { ok: false, error: 'untrusted_caller' };
+    if (!stationService) return { ok: false, error: '共享账号站控制面未启动。' };
+    return null;
+  };
+  const stationFailure = (error) => ({
+    ok: false,
+    error: sanitizeErrorText(error?.message || error, [accountStationOrigin]),
+  });
+  const stationHandler = (channel, handler) => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      const denied = stationDenied(event);
+      if (denied) return denied;
+      try {
+        return await handler(event, ...args);
+      } catch (error) {
+        return stationFailure(error);
+      }
+    });
+  };
+  stationHandler('station:overview', () => stationService.overview());
+  stationHandler('station:create', (_event, payload) => stationService.createStation(
+    payload && typeof payload === 'object' ? payload : {},
+  ));
+  stationHandler('station:update', (_event, payload) => stationService.updateStation(
+    String(payload?.id || ''),
+    payload?.patch && typeof payload.patch === 'object' ? payload.patch : {},
+  ));
+  stationHandler('station:rotate-token', (_event, id) => stationService.rotateStationToken(String(id || '')));
+  stationHandler('station:restart-runner', (_event, id) => stationService.restartRunner(String(id || '')));
+  stationHandler('station:create-member', (_event, name) => stationService.createMember(String(name || '')));
+  stationHandler('station:update-member', (_event, payload) => stationService.updateMember(
+    String(payload?.id || ''),
+    payload?.patch && typeof payload.patch === 'object' ? payload.patch : {},
+  ));
+  stationHandler('station:force-release', (_event, leaseId) => stationService.forceRelease(String(leaseId || '')));
+  stationHandler('station:borrow-status', () => stationService.borrowStatus());
+  stationHandler('station:borrow', (_event, payload) => stationService.borrow(
+    payload && typeof payload === 'object' ? payload : {},
+  ));
+  stationHandler('station:renew', (_event, leaseId) => stationService.renew(String(leaseId || '')));
+  stationHandler('station:release', (_event, leaseId) => stationService.release(String(leaseId || '')));
 
   // Accounts manager window
   ipcMain.handle('accounts:list', () => {
@@ -1448,6 +1771,27 @@ function registerIpc() {
 
   // Settings window
   ipcMain.handle('settings:info', () => settingsInfo());
+
+  // Shared UI preferences (language + day/night theme) for the campus window,
+  // account manager and settings window. Synchronous read lets preloads expose
+  // the saved values before the first paint (no theme/language flash).
+  ipcMain.on('ui:get-prefs-sync', (event) => {
+    event.returnValue = isTrustedUiPrefsSender(event) ? uiPrefsPayload() : { ...UI_DEFAULTS };
+  });
+  ipcMain.handle('ui:get-prefs', (event) => (
+    isTrustedUiPrefsSender(event) ? uiPrefsPayload() : { ...UI_DEFAULTS }
+  ));
+  ipcMain.handle('ui:set-prefs', (event, patch) => {
+    if (!isTrustedUiPrefsSender(event)) return { ok: false, error: 'untrusted_caller' };
+    try {
+      const { before, prefs } = updateUiPrefs(patch);
+      if (prefs.language !== before.language) applyUiLanguageToNativeMenus();
+      broadcastUiPrefs(event.sender?.id);
+      return { ok: true, prefs };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
   ipcMain.handle('settings:open-data-dir', async () => {
     const error = await shell.openPath(app.getPath('userData'));
     return { ok: !error, error: error || undefined };
@@ -1462,10 +1806,118 @@ function registerIpc() {
       appSettings = { ...appSettings, museAutoApprove: enabled === true };
       saveAppSettings();
       broadcastAutoApproveSetting();
+      if (appSettings.museAutoApprove && appSettings.backgroundAutoApprove) scheduleBackgroundAutoApprove();
+      else stopBackgroundAutoApproveWindows();
       return { ok: true, museAutoApprove: appSettings.museAutoApprove === true };
     } catch (error) {
       return { ok: false, error: sanitizeErrorText(error?.message || error) };
     }
+  });
+  ipcMain.handle('telegram:get-state', (event) => {
+    if (!isTrustedSettingsSender(event)) return { ok: false, error: 'untrusted_caller' };
+    try {
+      return { ok: true, state: telegramNotifier.getPublicState() };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('telegram:save', async (event, draft) => {
+    if (!isTrustedSettingsSender(event)) return { ok: false, error: 'untrusted_caller' };
+    try {
+      await telegramNotifier.saveConfig(draft);
+      void telegramNotifier.sync(buildPendingPromptList());
+      return { ok: true, state: telegramNotifier.getPublicState() };
+    } catch (error) {
+      return {
+        ok: false,
+        error: sanitizeErrorText(error?.message || error, [draft?.botToken, draft?.proxyUrl]),
+      };
+    }
+  });
+  ipcMain.handle('telegram:test', async (event, draft) => {
+    if (!isTrustedSettingsSender(event)) return { ok: false, error: 'untrusted_caller' };
+    try {
+      await telegramNotifier.test(draft);
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error: sanitizeErrorText(error?.message || error, [draft?.botToken, draft?.proxyUrl]),
+      };
+    }
+  });
+  ipcMain.handle('settings:choose-download-dir', async () => {
+    try {
+      const result = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
+      if (result.canceled || !result.filePaths?.[0]) return { ok: false, canceled: true };
+      const downloadDir = path.resolve(result.filePaths[0]);
+      fs.mkdirSync(downloadDir, { recursive: true });
+      appSettings = { ...appSettings, downloadDir };
+      saveAppSettings();
+      return { ok: true, downloadDir };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('settings:set-download-dir', (_event, dir) => {
+    try {
+      const downloadDir = String(dir || '').trim() ? path.resolve(String(dir).trim()) : '';
+      if (downloadDir) fs.mkdirSync(downloadDir, { recursive: true });
+      appSettings = { ...appSettings, downloadDir };
+      saveAppSettings();
+      return { ok: true, downloadDir: resolvedDownloadDir() };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('settings:open-download-dir', async () => {
+    try {
+      const dir = resolvedDownloadDir();
+      fs.mkdirSync(dir, { recursive: true });
+      const error = await shell.openPath(dir);
+      return { ok: !error, error: error || undefined };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('settings:set-background-auto-approve', (_event, enabled) => {
+    try {
+      appSettings = { ...appSettings, backgroundAutoApprove: enabled === true };
+      saveAppSettings();
+      if (appSettings.museAutoApprove && appSettings.backgroundAutoApprove) scheduleBackgroundAutoApprove();
+      else stopBackgroundAutoApproveWindows();
+      return { ok: true, backgroundAutoApprove: appSettings.backgroundAutoApprove === true };
+    } catch (error) {
+      return { ok: false, error: sanitizeErrorText(error?.message || error) };
+    }
+  });
+  ipcMain.handle('settings:list-accounts', () => {
+    try {
+      return { ok: true, accounts: (accountsStore?.list() || []).map((a) => ({ id: a.id, alias: a.alias })) };
+    } catch (error) { return { ok: false, error: sanitizeErrorText(error?.message || error), accounts: [] }; }
+  });
+  ipcMain.handle('settings:send-group-message', async (_event, payload) => {
+    try {
+      const ids = Array.isArray(payload?.accountIds) ? payload.accountIds : [];
+      const text = String(payload?.text || '').trim();
+      if (!text) return { ok: false, error: 'message required' };
+      const results = [];
+      for (const id of ids) {
+        const account = accountsStore?.find(id);
+        if (!account) { results.push({ id, ok: false, error: 'not_found' }); continue; }
+        const result = await sendCloudChatMessage(account, text);
+        results.push({ id, alias: account.alias, ...result });
+      }
+      return { ok: results.some((r) => r.ok), results };
+    } catch (error) { return { ok: false, error: sanitizeErrorText(error?.message || error), results: [] }; }
+  });
+
+  // Application updates: settings main window only; the service never
+  // auto-checks, auto-downloads or auto-installs.
+  registerUpdateIpc({
+    ipcMain,
+    service: updaterService,
+    isTrustedSender: isTrustedSettingsSender,
   });
 
   // Pending Muse prompts (choices / approvals) reported by cloud-window preloads
@@ -1548,28 +2000,50 @@ function registerIpc() {
 // ---- app lifecycle ---------------------------------------------------------
 
 function buildMenu() {
+  const labels = uiMenuLabels();
   const template = [
     {
-      label: '文件',
+      label: labels.file,
       submenu: [
-        { label: '打开 3D 园区', accelerator: 'CmdOrCtrl+1', click: () => restoreMainWindow() },
-        { label: '账号管理', accelerator: 'CmdOrCtrl+2', click: () => openAccountsWindow() },
-        { label: '设置', accelerator: 'CmdOrCtrl+,', click: () => openSettingsWindow() },
+        { label: labels.openCampus, accelerator: 'CmdOrCtrl+1', click: () => restoreMainWindow() },
+        { label: labels.accounts, accelerator: 'CmdOrCtrl+2', click: () => openAccountsWindow() },
+        { label: labels.settings, accelerator: 'CmdOrCtrl+,', click: () => openSettingsWindow() },
         { type: 'separator' },
-        { label: '退出', role: 'quit' },
+        { label: labels.quit, role: 'quit' },
       ],
     },
     {
-      label: '视图',
+      label: labels.view,
       submenu: [
-        { label: '重新加载园区', accelerator: 'CmdOrCtrl+R', click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload(); } },
+        { label: labels.reload, accelerator: 'CmdOrCtrl+R', click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload(); } },
         { type: 'separator' },
-        { label: '切换开发者工具', role: 'toggleDevTools' },
-        { label: '全屏', role: 'togglefullscreen' },
+        { label: labels.devtools, role: 'toggleDevTools' },
+        { label: labels.fullscreen, role: 'togglefullscreen' },
       ],
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function trayLabels() {
+  return appSettings.language === 'en'
+    ? {
+      restore: 'Open Campus',
+      accounts: 'Account Manager',
+      quit: 'Quit',
+      hint: 'Minimized to the system tray. Click the tray icon, or open the desktop shortcut again, to restore.',
+    }
+    : {
+      restore: '打开园区',
+      accounts: '账号管理',
+      quit: '退出',
+      hint: '已最小化到系统托盘。点击托盘图标，或再次打开桌面快捷方式即可恢复。',
+    };
+}
+
+function applyUiLanguageToNativeMenus() {
+  try { buildMenu(); } catch { /* ignore */ }
+  try { trayController?.updateLabels?.(trayLabels()); } catch { /* ignore */ }
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -1581,6 +2055,7 @@ if (!gotLock) {
   });
   app.whenReady().then(async () => {
     loadAppSettings();
+    applyNativeUiTheme();
     try {
       await startCampusChain();
     } catch (error) {
@@ -1590,16 +2065,33 @@ if (!gotLock) {
       return;
     }
     installProxyLoginHandler();
+    updaterService = createUpdateService({
+      autoUpdater,
+      app,
+      platform: process.platform,
+      isPackaged: app.isPackaged,
+      env: process.env,
+      execPath: process.execPath,
+      productName: 'Muse Creative Campus',
+      onStateChange: (state) => {
+        if (settingsWindow && !settingsWindow.isDestroyed()) {
+          try { settingsWindow.webContents.send('updates:changed', state); } catch { /* ignore */ }
+        }
+      },
+    });
+    updaterService.initialize();
     registerIpc();
     buildMenu();
     trayController = createTrayController({
       Tray,
       Menu,
+      labels: trayLabels(),
       onRestore: () => restoreMainWindow(),
       onOpenAccounts: () => openAccountsWindow(),
       onQuit: () => app.quit(),
     });
     createMainWindow();
+    if (appSettings.museAutoApprove && appSettings.backgroundAutoApprove) scheduleBackgroundAutoApprove(2000);
     app.on('activate', () => {
       restoreMainWindow();
     });
@@ -1608,6 +2100,7 @@ if (!gotLock) {
     app.quit();
   });
   app.on('before-quit', () => {
+    try { telegramNotifier?.dispose?.(); } catch { /* ignore */ }
     stopCampusChain();
   });
   app.on('will-quit', () => {

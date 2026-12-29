@@ -5,110 +5,278 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>设置 · Muse Creative Campus</title>
   <style>
-    :root { color-scheme: dark; }
+    :root {
+      color-scheme: dark;
+      --bg: #0f1720;
+      --panel: #131e29;
+      --panel-head: #121c27;
+      --line: rgba(255, 255, 255, .09);
+      --line-strong: rgba(255, 255, 255, .14);
+      --ink: #e6edf5;
+      --muted: #8da2b6;
+      --code-bg: #0b131b;
+      --code-ink: #a9c3d8;
+      --btn-bg: #1a2733;
+      --btn-hover: #223342;
+      --task-bg: #0f1a24;
+      --toast-bg: #1b2a37;
+      --primary: #1f8a74;
+      --primary-border: #27a48a;
+      --primary-hover: #25a086;
+    }
+    html[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f2f6f8;
+      --panel: #ffffff;
+      --panel-head: #ffffff;
+      --line: #d5e1e8;
+      --line-strong: #c3d3dc;
+      --ink: #17242e;
+      --muted: #5b6f7d;
+      --code-bg: #f4f8fa;
+      --code-ink: #1f5c6b;
+      --btn-bg: #f4f8fa;
+      --btn-hover: #e2edf2;
+      --task-bg: #f7fafb;
+      --toast-bg: #ffffff;
+      --primary: #1f8a74;
+      --primary-border: #27a48a;
+      --primary-hover: #187563;
+    }
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     html, body { margin: 0; height: 100%; }
     body {
-      background: #0f1720;
-      color: #e6edf5;
+      background: var(--bg);
+      color: var(--ink);
       font: 14px/1.55 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
       display: flex;
       flex-direction: column;
     }
     header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
       padding: 14px 20px;
-      border-bottom: 1px solid rgba(255, 255, 255, .08);
-      background: #121c27;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel-head);
     }
     header h1 { margin: 0; font-size: 16px; }
+    header .spacer { flex: 1; }
+    .prefs { display: flex; align-items: center; gap: 6px; }
     main { flex: 1; overflow: auto; padding: 18px 20px 26px; display: grid; gap: 12px; align-content: start; }
     .card {
-      border: 1px solid rgba(255, 255, 255, .09);
-      background: #131e29;
+      border: 1px solid var(--line);
+      background: var(--panel);
       border-radius: 12px;
       padding: 12px 14px;
       display: grid;
       gap: 8px;
     }
-    .card h2 { margin: 0; font-size: 13px; color: #8da2b6; font-weight: 600; letter-spacing: .02em; }
+    .card h2 { margin: 0; font-size: 13px; color: var(--muted); font-weight: 600; letter-spacing: .02em; }
     .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .row .label { color: #8da2b6; font-size: 13px; min-width: 84px; }
-    code, .mono { font: 12px/1.4 ui-monospace, Consolas, monospace; color: #a9c3d8; background: #0b131b; border: 1px solid rgba(255, 255, 255, .08); border-radius: 6px; padding: 3px 7px; }
+    .row .label { color: var(--muted); font-size: 13px; min-width: 84px; }
+    code, .mono { font: 12px/1.4 ui-monospace, Consolas, monospace; color: var(--code-ink); background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; }
     .path { word-break: break-all; user-select: all; }
     button {
       font: inherit;
       cursor: pointer;
       border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, .14);
-      background: #1a2733;
-      color: #e6edf5;
+      border: 1px solid var(--line-strong);
+      background: var(--btn-bg);
+      color: var(--ink);
       padding: 6px 11px;
     }
-    button:hover { background: #223342; }
-    button.primary { background: #1f8a74; border-color: #27a48a; color: #fff; font-weight: 600; }
-    button.primary:hover { background: #25a086; }
-    .note { color: #8da2b6; font-size: 12.5px; margin: 0; }
+    button:hover { background: var(--btn-hover); }
+    button.primary { background: var(--primary); border-color: var(--primary-border); color: #fff; font-weight: 600; }
+    button.primary:hover { background: var(--primary-hover); }
+    .text-input {
+      flex: 1 1 260px;
+      min-width: 180px;
+      font: inherit;
+      color: var(--ink);
+      background: var(--code-bg);
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      padding: 6px 9px;
+    }
+    .text-input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+    .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 9px; overflow: hidden; }
+    .seg button { border: 0; border-radius: 0; padding: 5px 12px; background: transparent; }
+    .seg button + button { border-left: 1px solid var(--line-strong); }
+    .seg button.is-active { background: var(--primary); color: #fff; }
+    .pref-btn { padding: 4px 9px; font-size: 12.5px; }
+    .note { color: var(--muted); font-size: 12.5px; margin: 0; }
     .task-list { display: grid; gap: 8px; }
     .task-item {
-      border: 1px solid rgba(255, 255, 255, .07);
+      border: 1px solid var(--line);
       border-radius: 9px;
       padding: 9px 10px;
-      background: #0f1a24;
+      background: var(--task-bg);
       display: grid;
       gap: 4px;
     }
     .task-item .row { gap: 6px; }
     .task-item button { padding: 4px 9px; font-size: 12.5px; }
-    .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #1b2a37; border: 1px solid rgba(255, 255, 255, .14); border-radius: 10px; padding: 7px 13px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .18s ease; }
+    progress { width: 170px; height: 10px; accent-color: var(--primary); }
+    .update-notes { white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; }
+    #update-error { white-space: pre-wrap; word-break: break-word; }
+    .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--toast-bg); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 10px; padding: 7px 13px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .18s ease; box-shadow: 0 8px 24px rgba(0, 0, 0, .22); }
     .toast.show { opacity: 1; }
   </style>
+  <script src="ui-common.js"></script>
 </head>
 <body>
-  <header><h1>设置</h1></header>
+  <header>
+    <h1 data-i18n="heading">设置</h1>
+    <div class="spacer"></div>
+    <div class="prefs" role="group" aria-label="Language and theme">
+      <button type="button" class="pref-btn" data-ui-lang-toggle>EN</button>
+      <button type="button" class="pref-btn" data-ui-theme-toggle>☀ 日间</button>
+    </div>
+  </header>
   <main>
     <section class="card">
-      <h2>应用与内核</h2>
-      <div class="row"><span class="label">版本</span><span id="version">—</span></div>
-      <div class="row"><span class="label">内核</span><span id="kernel">—</span></div>
-      <div class="row"><span class="label">账号数</span><span id="accounts">—</span></div>
-    </section>
-    <section class="card">
-      <h2>园区</h2>
-      <div class="row"><span class="label">园区地址</span><code id="campus-url">—</code></div>
+      <h2 data-i18n="cardUi">语言与外观</h2>
       <div class="row">
-        <button id="open-browser" type="button">在浏览器打开</button>
-        <button id="copy-url" type="button">复制地址</button>
+        <span class="label" data-i18n="languageLabel">界面语言</span>
+        <div class="seg" role="group" aria-label="Interface language">
+          <button type="button" data-ui-set-lang="zh-CN">中文</button>
+          <button type="button" data-ui-set-lang="en">English</button>
+        </div>
       </div>
-      <p class="note">桌面端主窗口直接加载该地址（3D 园区），本地园区服务由桌面端自动启动。</p>
+      <div class="row">
+        <span class="label" data-i18n="themeLabel">外观主题</span>
+        <div class="seg" role="group" aria-label="Theme">
+          <button type="button" data-ui-set-theme="dark" data-i18n="themeDark">夜间</button>
+          <button type="button" data-ui-set-theme="light" data-i18n="themeLight">日间</button>
+        </div>
+      </div>
+      <p class="note" data-i18n="uiNote">语言与主题会立即应用到园区主窗口、账号管理窗口和本设置窗口，并在下次启动时保留。</p>
     </section>
     <section class="card">
-      <h2>Muse 网页自动授权</h2>
+      <h2 data-i18n="cardApp">应用与内核</h2>
+      <div class="row"><span class="label" data-i18n="versionLabel">版本</span><span id="version">—</span></div>
+      <div class="row"><span class="label" data-i18n="kernelLabel">内核</span><span id="kernel">—</span></div>
+      <div class="row"><span class="label" data-i18n="accountsLabel">账号数</span><span id="accounts">—</span></div>
+    </section>
+    <section class="card" id="update-card">
+      <h2 data-i18n="cardUpdate">应用更新</h2>
+      <div class="row"><span class="label" data-i18n="updateCurrentLabel">当前版本</span><span id="update-current">—</span></div>
+      <div class="row"><span class="label" data-i18n="updateStatusLabel">状态</span><span id="update-status" role="status" aria-live="polite">—</span></div>
+      <div class="row" id="update-available-row" hidden><span class="label" data-i18n="updateAvailableLabel">可用版本</span><span id="update-available">—</span></div>
+      <div class="row" id="update-progress-row" hidden>
+        <span class="label" data-i18n="updateProgressLabel">下载进度</span>
+        <progress id="update-progress" max="100" value="0"></progress>
+        <span id="update-progress-text" class="note">—</span>
+      </div>
+      <p class="note" id="update-error" hidden></p>
+      <div id="update-notes-wrap" hidden>
+        <p class="note" data-i18n="updateNotesLabel">发行说明</p>
+        <p class="note update-notes" id="update-notes"></p>
+      </div>
+      <div class="row">
+        <button id="update-action" class="primary" type="button" data-i18n="updateCheck" hidden>检查更新</button>
+      </div>
+      <p class="note" data-i18n="updateNote">仅支持 Windows 安装版（NSIS）。不会自动检查、下载或安装；请手动点击检查，下载完成后确认校验结果，再点击「重启并安装」。便携版、解压版和开发模式不支持应用内更新。当前发布包未签名时无法验证发布者身份，完整性由 HTTPS 发布清单中的 SHA-512 校验保证，需信任 GitHub Release 通道；签名构建保持 electron-updater 默认的签名验证。</p>
+    </section>
+    <section class="card">
+      <h2 data-i18n="cardCampus">园区</h2>
+      <div class="row"><span class="label" data-i18n="campusUrlLabel">园区地址</span><code id="campus-url">—</code></div>
+      <div class="row">
+        <button id="open-browser" type="button" data-i18n="openBrowser">在浏览器打开</button>
+        <button id="copy-url" type="button" data-i18n="copyUrl">复制地址</button>
+      </div>
+      <p class="note" data-i18n="campusNote">桌面端主窗口直接加载该地址（3D 园区），本地园区服务由桌面端自动启动。</p>
+    </section>
+    <section class="card">
+      <h2 data-i18n="cardAutoApprove">Muse 网页自动授权</h2>
       <div class="row">
         <label class="row" style="gap:8px;cursor:pointer;">
           <input id="auto-approve-toggle" type="checkbox" />
-          <span>自动同意 Muse 网页里的许可请求（Allow once / Allow / 允许 / 批准）</span>
+          <span data-i18n="autoApproveLabel">自动同意 Muse 网页里的许可请求（Allow once / Allow / 允许 / 批准）</span>
         </label>
       </div>
-      <p class="note">开启后，每个 Muse 账号窗口会自动点击页面中出现的「Allow once / 允许」类按钮，立即对已打开的账号窗口生效，新打开的窗口也会继承。请自行确认账号内的定时任务允许被自动授权（包括共享信息、上传文件、读取网页等请求）。「A task needs review / Needs review」两段式任务交付卡片不由此开关直接批准：它们会先打开详情，只有下方按账号 + 计划任务名记住的 ZIP 公开链接规则才会自动点对应卡片的 Allow；未匹配或敏感请求留待你核对。</p>
+      <div class="row">
+        <label class="row" style="gap:8px;cursor:pointer;">
+          <input id="background-auto-approve-toggle" type="checkbox" />
+          <span data-i18n="backgroundAutoApproveLabel">后台自动授权（为所有账号保持隐藏 Muse 窗口，占用更多内存）</span>
+        </label>
+      </div>
+      <p class="note" data-i18n="autoApproveNote">开启后，每个 Muse 账号窗口会自动点击页面中出现的「Allow once / 允许」类按钮，立即对已打开的账号窗口生效，新打开的窗口也会继承。请自行确认账号内的定时任务允许被自动授权（包括共享信息、上传文件、读取网页等请求）。「A task needs review / Needs review」两段式任务交付卡片不由此开关直接批准：它们会先打开详情，只有下方按账号 + 计划任务名记住的 ZIP 公开链接规则才会自动点对应卡片的 Allow；未匹配或敏感请求留待你核对。</p>
+    </section>
+    <section class="card">
+      <h2 data-i18n="cardDownload">下载保存</h2>
+      <div class="row"><span class="label" data-i18n="downloadDirLabel">默认下载位置</span><code id="download-dir" class="path">—</code></div>
+      <div class="row">
+        <button id="choose-download-dir" type="button" data-i18n="chooseDownloadDir">选择文件夹</button>
+        <button id="open-download-dir" type="button" data-i18n="openDownloadDir">打开下载文件夹</button>
+      </div>
+      <p class="note" data-i18n="downloadNote">所有 Muse 账号窗口的下载都会保存到该目录；同名文件自动编号，不会覆盖。下载完成后会校验大小，MP4 校验文件头、ZIP 校验压缩包签名，异常文件会被删除。</p>
+    </section>
+    <section class="card">
+      <h2 data-i18n="cardGroup">群发 Muse 云端对话</h2>
+      <div id="group-accounts" class="task-list"></div>
+      <textarea id="group-message" rows="3" style="width:100%;resize:vertical;" placeholder="输入要同时发给所选账号的内容"></textarea>
+      <div class="row"><button id="send-group-message" class="primary" type="button" data-i18n="sendGroup">发送到所选账号</button></div>
+      <p class="note" data-i18n="groupNote">可多选经理账号，一次向它们的 Muse 云端对话发送同一条消息；账号窗口可在后台打开。</p>
+    </section>
+    <section class="card" id="telegram-card">
+      <h2 data-i18n="cardTelegram">Telegram 待处理推送</h2>
+      <p class="note" data-i18n="telegramNote">当 Muse 账号窗口出现「等待你选择」或「等待你授权」的事项时，通过 Telegram 机器人推送提醒。需要桌面端保持运行并已打开对应账号窗口；推送只提醒，不会替你选择或授权。Bot Token 会通过系统安全存储加密保存。</p>
+      <div class="row">
+        <label class="row" style="gap:8px;cursor:pointer;">
+          <input id="telegram-enabled" type="checkbox" />
+          <span data-i18n="telegramEnabledLabel">启用 Telegram 待处理推送</span>
+        </label>
+      </div>
+      <div class="row">
+        <span class="label" data-i18n="telegramTokenLabel">Bot Token</span>
+        <input id="telegram-token" class="text-input" type="password" autocomplete="off" data-i18n-attr="placeholder=telegramTokenPlaceholder" placeholder="留空则使用已保存的 Token" />
+      </div>
+      <div class="row">
+        <span class="label" data-i18n="telegramChatIdsLabel">Chat ID</span>
+        <input id="telegram-chat-ids" class="text-input" type="text" placeholder="123456789, -1001234567890" />
+      </div>
+      <div class="row">
+        <span class="label" data-i18n="telegramApiBaseLabel">API 地址</span>
+        <input id="telegram-api-base" class="text-input" type="text" placeholder="https://api.telegram.org" />
+      </div>
+      <div class="row">
+        <span class="label" data-i18n="telegramProxyLabel">HTTP 代理</span>
+        <input id="telegram-proxy" class="text-input" type="text" placeholder="http://127.0.0.1:7890" />
+      </div>
+      <div class="row">
+        <label class="row" style="gap:8px;cursor:pointer;">
+          <input id="telegram-preview" type="checkbox" checked />
+          <span data-i18n="telegramPreviewLabel">推送中包含待决策事项的标题和选项</span>
+        </label>
+      </div>
+      <div class="row">
+        <button id="telegram-save" class="primary" type="button" data-i18n="telegramSave">保存推送设置</button>
+        <button id="telegram-test" type="button" data-i18n="telegramTest">发送测试消息</button>
+      </div>
+      <p class="note" id="telegram-status" role="status" aria-live="polite">—</p>
     </section>
     <section class="card" id="task-approval-card">
-      <h2>任务交付自动审批（ZIP 公开链接 · 最长 48 小时）</h2>
-      <p class="note">自动审批必须同时满足：绑定当前 Muse 账号、计划任务名已由你记住、卡片可核实为 ZIP 文件交付、公开范围为「Anyone with the link can access this file」、有效期不超过 48 小时。财务、账号权限、未知文件、非匹配任务不会自动批准；只记录任务名/文件类型/公开范围/有效期等必要元数据，不记录文件内容、文件名、凭据或公开链接。</p>
-      <div class="row"><span class="label">待核对</span><span class="note" id="task-approval-pending-note">—</span></div>
+      <h2 data-i18n="cardTaskApproval">任务交付自动审批（ZIP 公开链接 · 最长 48 小时）</h2>
+      <p class="note" data-i18n="taskApprovalNote">自动审批必须同时满足：绑定当前 Muse 账号、计划任务名已由你记住、卡片可核实为 ZIP 文件交付、公开范围为「Anyone with the link can access this file」、有效期不超过 48 小时。财务、账号权限、未知文件、非匹配任务不会自动批准；只记录任务名/文件类型/公开范围/有效期等必要元数据，不记录文件内容、文件名、凭据或公开链接。</p>
+      <div class="row"><span class="label" data-i18n="pendingLabel">待核对</span><span class="note" id="task-approval-pending-note">—</span></div>
       <div id="task-approval-pending"></div>
-      <div class="row"><span class="label">已记住规则</span><span class="note" id="task-approval-rules-note">—</span></div>
+      <div class="row"><span class="label" data-i18n="rulesLabel">已记住规则</span><span class="note" id="task-approval-rules-note">—</span></div>
       <div id="task-approval-rules"></div>
-      <div class="row"><span class="label">最近记录</span><span class="note" id="task-approval-report-note">—</span></div>
+      <div class="row"><span class="label" data-i18n="reportLabel">最近记录</span><span class="note" id="task-approval-report-note">—</span></div>
       <div id="task-approval-report"></div>
     </section>
     <section class="card">
-      <h2>数据</h2>
-      <div class="row"><span class="label">数据目录</span><code id="data-dir" class="path">—</code></div>
-      <div class="row"><button id="open-data" type="button">打开数据目录</button></div>
-      <p class="note">账号列表在数据目录的 accounts.json；每个 Muse 账号的登录态保存在独立 Chromium 会话分区中；园区在首次运行时自动生成 100 位合成演示成员。</p>
+      <h2 data-i18n="cardData">数据</h2>
+      <div class="row"><span class="label" data-i18n="dataDirLabel">数据目录</span><code id="data-dir" class="path">—</code></div>
+      <div class="row"><button id="open-data" type="button" data-i18n="openData">打开数据目录</button></div>
+      <p class="note" data-i18n="dataNote">账号列表在数据目录的 accounts.json；每个 Muse 账号的登录态保存在独立 Chromium 会话分区中；园区在首次运行时自动生成 100 位合成演示成员。</p>
     </section>
   </main>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="update-view.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

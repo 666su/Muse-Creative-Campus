@@ -21,6 +21,18 @@ const trusted = allowedOrigin
   ? currentOrigin === allowedOrigin
   : /^http:\/\/127\.0\.0\.1:\d+$/.test(currentOrigin);
 if (trusted) {
+  const readUiPrefsSync = () => {
+    try {
+      const prefs = ipcRenderer.sendSync('ui:get-prefs-sync');
+      return {
+        language: prefs?.language === 'en' ? 'en' : 'zh-CN',
+        theme: prefs?.theme === 'light' ? 'light' : 'dark',
+      };
+    } catch {
+      return { language: 'zh-CN', theme: 'dark' };
+    }
+  };
+  const uiPrefs = readUiPrefsSync();
   function showDesktopNotice(message) {
     try {
       if (!message || !document || !document.body) return;
@@ -47,6 +59,16 @@ if (trusted) {
   }
   contextBridge.exposeInMainWorld('campusDesktop', {
     isDesktop: true,
+    uiPrefs,
+    getUiPrefs: () => ipcRenderer.invoke('ui:get-prefs').catch(() => readUiPrefsSync()),
+    setUiPrefs: (patch) => ipcRenderer.invoke('ui:set-prefs', patch),
+    onUiPrefsChanged: (callback) => {
+      const listener = (_event, prefs) => {
+        try { callback(prefs); } catch { /* ignore */ }
+      };
+      ipcRenderer.on('ui:prefs-changed', listener);
+      return () => ipcRenderer.removeListener('ui:prefs-changed', listener);
+    },
     openCloudChat: async (payload) => {
       const result = await ipcRenderer.invoke('campus:open-cloud-chat', payload);
       if (!result?.ok && result?.error) showDesktopNotice(result.error);
@@ -73,6 +95,23 @@ if (trusted) {
       };
       ipcRenderer.on('cloud-assistant:changed', listener);
       return () => ipcRenderer.removeListener('cloud-assistant:changed', listener);
+    },
+    // Shared account station: admin console + local borrow bridge. The main
+    // process holds the admin/operator tokens and runner secrets; this bridge
+    // only forwards high-level operations and never exposes credentials.
+    station: {
+      overview: () => ipcRenderer.invoke('station:overview'),
+      createStation: (input) => ipcRenderer.invoke('station:create', input),
+      updateStation: (id, patch) => ipcRenderer.invoke('station:update', { id, patch }),
+      rotateStationToken: (id) => ipcRenderer.invoke('station:rotate-token', id),
+      restartRunner: (id) => ipcRenderer.invoke('station:restart-runner', id),
+      createMember: (name) => ipcRenderer.invoke('station:create-member', name),
+      updateMember: (id, patch) => ipcRenderer.invoke('station:update-member', { id, patch }),
+      forceRelease: (leaseId) => ipcRenderer.invoke('station:force-release', leaseId),
+      borrowStatus: () => ipcRenderer.invoke('station:borrow-status'),
+      borrow: (input) => ipcRenderer.invoke('station:borrow', input),
+      renew: (leaseId) => ipcRenderer.invoke('station:renew', leaseId),
+      release: (leaseId) => ipcRenderer.invoke('station:release', leaseId),
     },
   });
 }

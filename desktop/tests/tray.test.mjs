@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   TRAY_MENU_LABELS,
+  TRAY_MINIMIZE_HINT,
   TRAY_TOOLTIP,
   attachMinimizeToTray,
   createTrayController,
@@ -34,6 +35,7 @@ function makeFakes() {
       this.iconPath = iconPath;
       this.tooltip = '';
       this.contextMenu = null;
+      this.balloons = [];
       this.destroyed = false;
       this.destroyCalls = 0;
       created.push(this);
@@ -43,6 +45,9 @@ function makeFakes() {
     }
     setContextMenu(menu) {
       this.contextMenu = menu;
+    }
+    displayBalloon(balloon) {
+      this.balloons.push(balloon);
     }
     destroy() {
       this.destroyed = true;
@@ -103,12 +108,22 @@ test('tray uses Electron Tray API with restore/accounts/quit menu and lifecycle'
 
     tray.emit('click');
     assert.equal(calls.restore, 1);
-    template.find((item) => item.label === '打开园区').click();
+    tray.emit('double-click');
     assert.equal(calls.restore, 2);
+    template.find((item) => item.label === '打开园区').click();
+    assert.equal(calls.restore, 3);
     template.find((item) => item.label === '账号管理').click();
     assert.equal(calls.accounts, 1);
     template.find((item) => item.label === '退出').click();
     assert.equal(calls.quit, 1);
+
+    assert.equal(controller.showMinimizedHint(), true);
+    assert.equal(tray.balloons.length, 1);
+    assert.equal(tray.balloons[0].title, TRAY_TOOLTIP);
+    assert.equal(tray.balloons[0].content, TRAY_MINIMIZE_HINT);
+    assert.equal(tray.balloons[0].noSound, true);
+    assert.equal(controller.showMinimizedHint(), false);
+    assert.equal(tray.balloons.length, 1);
 
     controller.destroy();
     controller.destroy();
@@ -189,12 +204,14 @@ test('minimize hides only on Windows while tray is available; otherwise normal m
   };
 
   const win = makeWindow();
-  const controller = { available: true };
+  let hintCalls = 0;
+  const controller = { available: true, showMinimizedHint: () => { hintCalls += 1; } };
   const detach = attachMinimizeToTray(win, controller, { platform: 'win32' });
   const ev1 = event();
   win.emit('minimize', ev1);
   assert.equal(ev1.prevented, true);
   assert.equal(win.hidden, 1);
+  assert.equal(hintCalls, 1);
 
   controller.available = false;
   const ev2 = event();
@@ -244,7 +261,8 @@ test('main.mjs wires tray lifecycle without intercepting the close button', () =
   assert.match(tray, /new Tray\(iconPath\)/);
   assert.match(tray, /tray\.setContextMenu\(menu\)/);
   assert.match(tray, /tray\.on\('click'/);
-  assert.match(tray, /label: TRAY_MENU_LABELS\.restore/);
-  assert.match(tray, /label: TRAY_MENU_LABELS\.accounts/);
-  assert.match(tray, /label: TRAY_MENU_LABELS\.quit/);
+assert.match(tray, /label: currentLabels\.restore/);
+assert.match(tray, /label: currentLabels\.accounts/);
+assert.match(tray, /label: currentLabels\.quit/);
+assert.match(tray, /updateLabels\(nextLabels\)/);
 });

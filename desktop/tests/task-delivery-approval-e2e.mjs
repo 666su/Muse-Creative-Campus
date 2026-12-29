@@ -72,6 +72,7 @@ function copyAppToLocal() {
     });
   };
   copyFiltered('desktop', ['tests']);
+  copyFiltered('account-station', ['test', 'runner/test', 'runner/test-support', 'runner/config.json', 'data']);
   copyFiltered('campus/backend');
   copyFiltered('campus/host');
   copyFiltered('campus/frontend', ['screenshots', 'test']);

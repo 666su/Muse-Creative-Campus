@@ -10,10 +10,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const TRAY_TOOLTIP = 'Muse Creative Campus';
+export const TRAY_MINIMIZE_HINT = '已最小化到系统托盘。点击托盘图标，或再次打开桌面快捷方式即可恢复。';
+export const TRAY_MINIMIZE_HINT_EN = 'Minimized to the system tray. Click the tray icon, or open the desktop shortcut again, to restore.';
 export const TRAY_MENU_LABELS = Object.freeze({
   restore: '打开园区',
   accounts: '账号管理',
   quit: '退出',
+  hint: TRAY_MINIMIZE_HINT,
 });
 
 let activeController = null;
@@ -29,6 +32,7 @@ export function getActiveTrayController() {
 export function createTrayController({
   Tray,
   Menu,
+  labels = TRAY_MENU_LABELS,
   iconPath = defaultTrayIconPath(),
   onRestore,
   onOpenAccounts,
@@ -37,7 +41,9 @@ export function createTrayController({
 } = {}) {
   let tray = null;
   let menu = null;
+  let currentLabels = { ...TRAY_MENU_LABELS, ...(labels || {}) };
   let destroyed = false;
+  let hintShown = false;
 
   const invoke = (fn, label) => {
     if (typeof fn !== 'function') return;
@@ -64,15 +70,16 @@ export function createTrayController({
     }
     tray = new Tray(iconPath);
     menu = Menu.buildFromTemplate([
-      { label: TRAY_MENU_LABELS.restore, click: () => invoke(onRestore, 'restore') },
-      { label: TRAY_MENU_LABELS.accounts, click: () => invoke(onOpenAccounts, 'accounts') },
+      { label: currentLabels.restore, click: () => invoke(onRestore, 'restore') },
+      { label: currentLabels.accounts, click: () => invoke(onOpenAccounts, 'accounts') },
       { type: 'separator' },
-      { label: TRAY_MENU_LABELS.quit, click: () => invoke(onQuit, 'quit') },
+      { label: currentLabels.quit, click: () => invoke(onQuit, 'quit') },
     ]);
     if (typeof tray.setToolTip === 'function') tray.setToolTip(TRAY_TOOLTIP);
     if (typeof tray.setContextMenu === 'function') tray.setContextMenu(menu);
     if (typeof tray.on === 'function') {
       tray.on('click', () => invoke(onRestore, 'click'));
+      tray.on('double-click', () => invoke(onRestore, 'double-click'));
     }
   } catch (error) {
     try {
@@ -95,7 +102,42 @@ export function createTrayController({
     get menu() {
       return menu;
     },
+    updateLabels(nextLabels) {
+      if (destroyed || !tray || typeof Menu?.buildFromTemplate !== 'function') return false;
+      try {
+        currentLabels = { ...TRAY_MENU_LABELS, ...(nextLabels || {}) };
+        menu = Menu.buildFromTemplate([
+          { label: currentLabels.restore, click: () => invoke(onRestore, 'restore') },
+          { label: currentLabels.accounts, click: () => invoke(onOpenAccounts, 'accounts') },
+          { type: 'separator' },
+          { label: currentLabels.quit, click: () => invoke(onQuit, 'quit') },
+        ]);
+        if (typeof tray.setContextMenu === 'function') tray.setContextMenu(menu);
+        return true;
+      } catch (error) {
+        try {
+          logger?.warn?.(`[desktop] tray label update failed: ${error?.message || error}`);
+        } catch { /* ignore */ }
+        return false;
+      }
+    },
     iconPath,
+    showMinimizedHint() {
+      if (!tray || destroyed || hintShown) return false;
+      hintShown = true;
+      try {
+        if (typeof tray.displayBalloon !== 'function') return false;
+        tray.displayBalloon({
+          iconType: 'info',
+          title: TRAY_TOOLTIP,
+          content: currentLabels.hint || TRAY_MINIMIZE_HINT,
+          noSound: true,
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
     destroy() {
       if (destroyed) return;
       destroyed = true;
@@ -121,6 +163,7 @@ export function attachMinimizeToTray(window, controller, { platform = process.pl
     event?.preventDefault?.();
     try {
       window.hide();
+      controller.showMinimizedHint?.();
     } catch (error) {
       try {
         console.error('[desktop] hide-to-tray failed:', error?.message || error);
