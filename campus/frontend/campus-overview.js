@@ -189,7 +189,7 @@ function renderBanner() {
     )
     : dataKind === 'real'
       ? L(
-        `真实来源声明（CAMPUS_ORG_SOURCE=real）。当前在线 Muse 连接器 ${connectors} 位；全部离线仍按真实来源显示。在岗 ${t.employees} 人；人才市场 ${t.talentPool} 位（应聘中，不按在岗员工计）。${evidence}`,
+        `真实来源声明（CAMPUS_ORG_SOURCE=real）。已绑定 Muse 连接器 ${connectors} 位（在线状态见成员列表）；全部离线仍按真实来源显示。在岗 ${t.employees} 人；人才市场 ${t.talentPool} 位（应聘中，不按在岗员工计）。${evidence}`,
         `Real-source declaration (CAMPUS_ORG_SOURCE=real). Online Muse connectors: ${connectors}; when all are offline, the real source is still shown. Staffed: ${t.employees}; Talent Market: ${t.talentPool} (applying, not counted as staffed). ${evidence}`,
       )
       : L(

@@ -65,7 +65,7 @@ function renderSource() {
   const lead = dataKind === 'demo'
     ? '本地演示数据：当前成员是合成 Muse，不代表真实账号；真实 Muse 连接器尚未接入。'
     : dataKind === 'real'
-      ? `真实来源声明（CAMPUS_ORG_SOURCE=real）。当前在线 Muse 连接器 ${connectors} 位；全部离线仍按真实来源显示，不会自动降级为演示。`
+      ? `真实来源声明（CAMPUS_ORG_SOURCE=real）。已绑定 Muse 连接器 ${connectors} 位（在线状态见成员列表）；全部离线仍按真实来源显示，不会自动降级为演示。`
       : '未声明数据来源：当前是本地隔离链路，可能是合成/演示数据。请在启动时设置 CAMPUS_ORG_SOURCE=real 或 demo。';
   banner.textContent = `${lead} 本页只读取最小组织投影，不含账号 UUID、私聊正文、任务正文、结果或 owner token。`;
 }
