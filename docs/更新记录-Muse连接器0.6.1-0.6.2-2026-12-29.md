@@ -111,6 +111,13 @@
 - 现场用两个经理账号验证：提示“已发送到 2/2 个账号”，两个对话均收到同一条消息。
 - 账号较多时不再使用纵向长列表：选择器改为账号管理风格，支持按名称搜索、全选当前筛选结果、清空、显示已选数量，并在固定高度的多列滚动网格中勾选账号。
 
+### 后台自动授权补齐两段式任务卡片
+
+- 之前后台自动授权只点普通 `Allow once / Allow`，会跳过 `A task needs review` 卡片，导致“上传文件并创建公开链接”的交付卡片一直停在 Needs approval。
+- 现在隐藏后台窗口会先点 `Review` 展开卡片，再自动批准符合条件的视频/ZIP 公开链接文件交付：公开范围为 `Anyone with the link can access this file`、有效期不超过 48 小时、文件名不是敏感类型。
+- 财务、账号权限、密码、登录、删除、未知文件或其他敏感请求仍只展开不批准，留给用户核对。
+- 合成卡片实测：Review 1 次、Allow 1 次；敏感卡片实测：Review 1 次、Allow 0 次。
+
 ### 全部升级 0.7
 
 - 20 个 Muse 账号均已确认连接器升级到 OpenAPI 0.7.0，包含 `listOfficeArtifacts`、`uploadOfficeArtifact`、`downloadOfficeArtifact`。

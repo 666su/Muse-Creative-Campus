@@ -101,6 +101,17 @@ if (env && typeof env === 'object') {
     /^同意$/,
   ];
   const DENY_PATTERN = /deny|reject|decline|cancel|never|block|拒绝|取消|不允许|不批准|禁止/i;
+  const TASK_REVIEW_LABEL_RE = /^(?:review(?:\s+task)?|查看(?:任务)?|审核(?:任务)?|审阅(?:任务)?|复核(?:任务)?|审查(?:任务)?)$/i;
+  const TASK_UPLOAD_QUESTION_RE = /Allow\s+.+?\s+to\s+upload\s+this\s+file\s+and\s+create\s+a\s+public\s+link/i;
+  const TASK_UPLOAD_QUESTION_ZH_RE = /允许\s*.+?\s*上传(?:此|这个|该)?文件.*(?:创建|生成).*公开链接/;
+  const TASK_PUBLIC_VISIBILITY_RE = /Anyone\s+with\s+the\s+link\s+can\s+access\s+this\s+file|任何(?:拥有|有|拿到|获得)?链接的人(?:都)?(?:可以|能)访问(?:此|该|这个)?文件|拥有链接的任何人(?:都)?(?:可以|能)访问(?:此|该|这个)?文件/i;
+  const TASK_RESTRICTED_VISIBILITY_RE = /\b(?:only\s+you|private|restricted|specific\s+people|selected\s+people|organization\s+only)\b|(?:仅你|只有你|仅自己|私有|指定人员|特定人员|仅组织内|组织内可见|仅限本人)/i;
+  const TASK_SENSITIVE_RE = /\b(?:finance|financial|payment|pay|billing|invoice|refund|bank|credit\s+card|debit|transfer|withdraw|salary|payroll|tax|password|passcode|token|credential|credentials|api\s*key|secret|login|sign\s*in|account\s+settings|permission|permissions|role|roles|admin|administrator|2fa|two-factor|verification\s+code|security\s+key|delete|remove|share\s+your\s+screen|read\s+your\s+files|access\s+your)\b|(?:财务|付款|支付|银行|发票|退款|账单|转账|提现|工资|薪资|税|密码|口令|令牌|凭据|密钥|登录|账号设置|权限|角色|管理员|验证码|双重验证|删除|移除|读取你的文件|共享你的屏幕)/i;
+  const TASK_DELIVERY_FILE_RE = /(?:^|[\s"'(\[（])([^\s"'()\[\]（）]+\.(?:mp4|mov|webm|mkv|m4v|zip))(?=$|[\s"'.,;:!?）)\]])/i;
+  const TASK_EXPIRY_RE = /(?:Expires?\s*[:：]?\s*(?:In|in)?|Expiration)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(hrs?|hours?|h|mins?|minutes?|days?|d|小时|分钟|天)/i;
+  const taskReviewHandled = new WeakSet();
+  const taskUploadApproved = new WeakSet();
+  const taskUploadAllowClicked = new WeakSet();
 
   // The two-stage "A task needs review" delivery flow is owned by the
   // independent task-approval preload. The legacy global Allow clicker must
@@ -115,6 +126,8 @@ if (env && typeof env === 'object') {
       if (/(?:scheduled\s+task|计划任务|定时任务)/i.test(text)
         && /(?:upload\s+this\s+file|上传(?:此|这个|该)?文件)/i.test(text)
         && /(?:public\s+link|公开链接)/i.test(text)) return true;
+      if (/Allow\s+.+?\s+to\s+upload\s+this\s+file\s+and\s+create\s+a\s+public\s+link/i.test(text)) return true;
+      if (/允许\s*.+?\s*上传(?:此|这个|该)?文件.*(?:创建|生成).*公开链接/.test(text)) return true;
       if (/(?:有)?任务(?:需要|待)(?:你|您)?(?:审核|审阅|复核|审查)/.test(text)) return true;
     }
     return false;
@@ -158,6 +171,85 @@ if (env && typeof env === 'object') {
     return null;
   }
 
+  function taskCardText(el) {
+    return String(el?.innerText || el?.textContent || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function taskCardExpiryHours(text) {
+    const match = TASK_EXPIRY_RE.exec(text);
+    if (!match) return null;
+    const value = Number(match[1]);
+    const unit = String(match[2]).toLowerCase();
+    if (!Number.isFinite(value)) return null;
+    if (/^(?:h|hr|hrs|hour|hours|小时)$/.test(unit)) return value;
+    if (/^(?:min|mins|minute|minutes|分钟)$/.test(unit)) return value / 60;
+    if (/^(?:d|day|days|天)$/.test(unit)) return value * 24;
+    return null;
+  }
+
+  function findTaskReviewTrigger() {
+    let nodes;
+    try {
+      nodes = document.querySelectorAll('button, [role="button"]');
+    } catch {
+      return null;
+    }
+    for (const el of nodes) {
+      if (!(el instanceof HTMLElement) || !isVisible(el)) continue;
+      const label = String(el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      if (!TASK_REVIEW_LABEL_RE.test(label) || taskReviewHandled.has(el)) continue;
+      let node = el;
+      for (let depth = 0; depth < 6 && node && node !== document.body && node !== document.documentElement; depth += 1, node = node.parentElement) {
+        const text = taskCardText(node);
+        if (!text || text.length > 1600) continue;
+        if (/A\s+task\s+needs\s+(?:your\s+)?review|Needs\s+review/i.test(text)
+          || /(?:有)?任务(?:需要|待)(?:你|您)?(?:审核|审阅|复核|审查)/.test(text)) {
+          taskReviewHandled.add(el);
+          return el;
+        }
+      }
+    }
+    return null;
+  }
+
+  function findTaskUploadCard() {
+    let nodes;
+    try {
+      nodes = document.querySelectorAll('button, [role="button"]');
+    } catch {
+      return null;
+    }
+    for (const allowButton of nodes) {
+      if (!(allowButton instanceof HTMLElement) || !isVisible(allowButton)) continue;
+      const allowLabel = String(allowButton.innerText || allowButton.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      if (!matchesAllow(allowLabel) || taskUploadAllowClicked.has(allowButton)) continue;
+      let node = allowButton.parentElement;
+      for (let depth = 0; depth < 12 && node && node !== document.body && node !== document.documentElement; depth += 1, node = node.parentElement) {
+        const text = taskCardText(node);
+        if (!text || text.length > 7000) continue;
+        if (!TASK_UPLOAD_QUESTION_RE.test(text) && !TASK_UPLOAD_QUESTION_ZH_RE.test(text)) continue;
+        if (taskUploadApproved.has(node)) continue;
+        const clickables = [...node.querySelectorAll('button, [role="button"]')].filter((el) => el instanceof HTMLElement && isVisible(el));
+        const allowButtons = clickables.filter((el) => {
+          const label = String(el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+          return matchesAllow(label);
+        });
+        const denyButtons = clickables.filter((el) => {
+          const label = String(el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+          return DENY_PATTERN.test(label);
+        });
+        if (allowButtons.length !== 1 || denyButtons.length !== 1) continue;
+        if (!TASK_PUBLIC_VISIBILITY_RE.test(text) || TASK_RESTRICTED_VISIBILITY_RE.test(text)) continue;
+        if (TASK_SENSITIVE_RE.test(text)) continue;
+        if (!TASK_DELIVERY_FILE_RE.test(text)) continue;
+        const hours = taskCardExpiryHours(text);
+        if (!(Number.isFinite(hours) && hours > 0 && hours <= 48)) continue;
+        return { card: node, allowButton };
+      }
+    }
+    return null;
+  }
+
   function tick() {
     if (!wanted || !PAGE_SCAN_ENABLED) return;
     if (process.argv.includes('--muse-readonly-observer') || process.argv.includes('--muse-hidden-background')) return;
@@ -165,10 +257,32 @@ if (env && typeof env === 'object') {
     if (now - lastClickAt < 1200) return;
     if (!document.body) return;
     const button = findApproveButton();
-    if (!button) return;
+    if (button) {
+      lastClickAt = now;
+      try {
+        button.click();
+      } catch { /* ignore */ }
+      return;
+    }
+    // Hidden background windows have taskApproval disabled. For those windows
+    // only, open the two-stage review card and approve narrow, non-sensitive
+    // public-link file deliveries (video/archive, <=48h). Visible windows keep
+    // the stricter per-task ZIP rules in preload-task-approval.cjs.
+    if (!process.argv.includes('--muse-task-approval=0')) return;
+    const trigger = findTaskReviewTrigger();
+    if (trigger) {
+      lastClickAt = now;
+      try { trigger.click(); } catch { /* ignore */ }
+      return;
+    }
+    const upload = findTaskUploadCard();
+    if (!upload) return;
     lastClickAt = now;
+    taskUploadApproved.add(upload.card);
+    taskUploadAllowClicked.add(upload.allowButton);
     try {
-      button.click();
+      upload.card.setAttribute('data-muse-task-upload-auto-approved', '1');
+      upload.allowButton.click();
     } catch { /* ignore */ }
   }
 

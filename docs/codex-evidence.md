@@ -827,3 +827,9 @@
 - **验证命令**　`node --test desktop/tests/*.test.mjs`：84 pass / 1 skipped / 0 fail（跳过项为本机不存在的兼容启动器测试）；此前连接器相关：`tests/office-artifacts.test.js` 通过、调度测试 33/33、部署脚本测试 5/5。
 - **已知边界**　后台自动授权会为每个账号保持一个隐藏 Muse 窗口，现场 20 个隐藏窗口加主窗口总工作集约 7 GB，已在设置文案中提示占用更多内存；仅对未打开账号需要自动授权时使用。桌面端改动已合入 `manager-dispatch-connector-inbox` 分支并推送。
 - **群发选择器调整**　作者反馈账号多时纵向长列表无法使用，要求改成类似账号管理的样式。已把设置页群发账号列表改为：顶部搜索框、全选当前筛选结果、清空、已选数量，下面是固定 224px 高度、可滚动的多列账号卡片网格；搜索与选择状态保持，发送时只取已选账号。现场用 20 个账号验证：搜索 `muse1` 显示 11 个匹配账号，全选当前后已选 11，清空搜索后选择保持，清空按钮归零；页面截图见本地验证记录。此项为后续补充提交。
+
+## 2026-12-29 · 后台自动授权补齐两段式任务交付卡片
+
+- **问题**　作者在手机端看到 `runway10-full.mp4` 的“Allow Muse to upload this file and create a public link?”卡片一直停在 Needs approval；等待后仍未自动批准。根因是普通全局自动点击器刻意跳过 `A task needs review` 区域，而隐藏后台窗口又传了 `--muse-task-approval=0`，所以两段式卡片既不会被打开也不会被批准。
+- **修复**　`desktop/preload-cloud.cjs` 的全局自动授权在隐藏后台窗口（`--muse-task-approval=0`）中增加第二阶段处理：先点击 `Review` 展开卡片，再只批准同时满足以下条件的文件交付卡片——问题为上传文件并创建公开链接、公开范围为 `Anyone with the link can access this file`、有效期大于 0 且不超过 48 小时、文件扩展名为视频（mp4/mov/webm/mkv/m4v）或 ZIP、且文本不含财务/密码/权限/账号/登录/删除等敏感词。不符合条件的卡片只展开、不点 Allow。可见窗口仍沿用原有按账号 + 计划任务名记住的 ZIP 规则。
+- **验证**　在隐藏 Muse 页面注入与真实卡片结构一致的合成卡片：自动点击 Review 1 次、Allow 1 次，卡片标记 `data-muse-task-upload-auto-approved=1`；再注入含 `account-password.zip` 的敏感卡片：Review 1 次、Allow 0 次。真实页面中 `runway10-full.mp4` 卡片状态已变为 Allowed；另一个 ZIP 交付卡片也已被自动处理。`node --check desktop/preload-cloud.cjs` 通过。

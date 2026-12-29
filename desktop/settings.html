@@ -234,7 +234,7 @@
           <span data-i18n="backgroundAutoApproveLabel">后台自动授权（为所有账号保持隐藏 Muse 窗口，占用更多内存）</span>
         </label>
       </div>
-      <p class="note" data-i18n="autoApproveNote">开启后，每个 Muse 账号窗口会自动点击页面中出现的「Allow once / 允许」类按钮，立即对已打开的账号窗口生效，新打开的窗口也会继承。请自行确认账号内的定时任务允许被自动授权（包括共享信息、上传文件、读取网页等请求）。「A task needs review / Needs review」两段式任务交付卡片不由此开关直接批准：它们会先打开详情，只有下方按账号 + 计划任务名记住的 ZIP 公开链接规则才会自动点对应卡片的 Allow；未匹配或敏感请求留待你核对。</p>
+      <p class="note" data-i18n="autoApproveNote">开启后，每个 Muse 账号窗口会自动点击页面中出现的「Allow once / 允许」类按钮，立即对已打开的账号窗口生效，新打开的窗口也会继承。请自行确认账号内的定时任务允许被自动授权（包括共享信息、上传文件、读取网页等请求）。开启后台自动授权后，隐藏窗口还会打开「A task needs review / Needs review」两段式任务交付卡片，并自动批准符合条件的视频/ZIP 公开链接文件交付：公开范围为「Anyone with the link can access this file」、有效期不超过 48 小时；财务、账号权限、未知文件或其他敏感请求仍留待你核对。可见窗口仍按下方按账号 + 计划任务名记住的 ZIP 规则处理。</p>
     </section>
     <section class="card">
       <h2 data-i18n="cardDownload">下载保存</h2>
@@ -262,7 +262,7 @@
     </section>
     <section class="card" id="telegram-card">
       <h2 data-i18n="cardTelegram">Telegram 待处理推送</h2>
-      <p class="note" data-i18n="telegramNote">当 Muse 账号窗口出现「等待你选择」或「等待你授权」的事项时，通过 Telegram 机器人推送提醒。需要桌面端保持运行并已打开对应账号窗口；推送只提醒，不会替你选择或授权。Bot Token 会通过系统安全存储加密保存。</p>
+      <p class="note" data-i18n="telegramNote">当 Muse 账号窗口出现「等待你选择」或「等待你授权」的事项时，通过 Telegram 机器人推送带选项按钮的消息；点一下按钮就会把该选项送回对应 Muse 页面，处理后按钮失效。需要桌面端保持运行并已打开对应账号窗口。Bot Token 会通过系统安全存储加密保存。</p>
       <div class="row">
         <label class="row" style="gap:8px;cursor:pointer;">
           <input id="telegram-enabled" type="checkbox" />
@@ -288,7 +288,7 @@
       <div class="row">
         <label class="row" style="gap:8px;cursor:pointer;">
           <input id="telegram-preview" type="checkbox" checked />
-          <span data-i18n="telegramPreviewLabel">推送中包含待决策事项的标题和选项</span>
+          <span data-i18n="telegramPreviewLabel">推送中包含待决策事项的标题（选项按钮始终显示）</span>
         </label>
       </div>
       <div class="row">

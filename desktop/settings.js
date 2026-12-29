@@ -49,7 +49,7 @@
     cardAutoApprove: 'Muse Web Auto-Approval',
     autoApproveLabel: 'Automatically approve permission requests in Muse web pages (Allow once / Allow / Approve)',
     backgroundAutoApproveLabel: 'Background auto-approval (keep hidden Muse windows for all accounts; uses more memory)',
-    autoApproveNote: 'When enabled, every Muse account window automatically clicks the "Allow once / Allow" style buttons that appear on the page. It applies immediately to open account windows and is inherited by new ones. Make sure scheduled tasks in the account are allowed to be auto-approved (including sharing information, uploading files and reading web pages). The two-step "A task needs review / Needs review" delivery cards are not approved by this switch: they open the details first, and only the ZIP public-link rules remembered below (per account + scheduled task name) auto-click Allow on the matching card; unmatched or sensitive requests stay for you to review.',
+    autoApproveNote: 'When enabled, every Muse account window automatically clicks the "Allow once / Allow" style buttons that appear on the page. It applies immediately to open account windows and is inherited by new ones. Make sure scheduled tasks in the account are allowed to be auto-approved (including sharing information, uploading files and reading web pages). With background auto-approval on, hidden windows also open the two-step "A task needs review / Needs review" cards and approve public-link file deliveries for video or ZIP files when the visibility is "Anyone with the link can access this file" and the expiry is 48 hours or less. Finance, account permissions, unknown files and other sensitive requests stay for you to review. Visible windows keep the stricter per-task ZIP rules below.',
     cardDownload: 'Download location',
     downloadDirLabel: 'Default download folder',
     chooseDownloadDir: 'Choose folder',
@@ -64,14 +64,14 @@
     sendGroup: 'Send to selected accounts',
     groupNote: 'Search by name and select multiple accounts, then send the same message to their Muse cloud chats at once. Account windows can open in the background. With many accounts, search or select all shown instead of scrolling a long list.',
     cardTelegram: 'Telegram Pending-Item Push',
-    telegramNote: 'When a Muse account window shows a "waiting for your choice" or "waiting for your approval" item, send a Telegram bot reminder. The desktop app must stay running with the matching account window open. The push only reminds you; it never chooses or approves for you. The Bot Token is encrypted with the OS secure storage.',
+    telegramNote: 'When a Muse account window shows a "waiting for your choice" or "waiting for your approval" item, send a Telegram bot message with option buttons. Tapping a button sends that option back to the matching Muse page, and the buttons are retired after handling. The desktop app must stay running with the matching account window open. The Bot Token is encrypted with the OS secure storage.',
     telegramEnabledLabel: 'Enable Telegram pending-item push',
     telegramTokenLabel: 'Bot Token',
     telegramTokenPlaceholder: 'Leave blank to keep the saved Token',
     telegramChatIdsLabel: 'Chat ID',
     telegramApiBaseLabel: 'API base',
     telegramProxyLabel: 'HTTP proxy',
-    telegramPreviewLabel: 'Include the item title and options in the push',
+    telegramPreviewLabel: 'Include the item title in the push (option buttons are always shown)',
     telegramSave: 'Save push settings',
     telegramTest: 'Send test message',
     cardTaskApproval: 'Task Delivery Auto-Approval (public ZIP link · up to 48 hours)',
@@ -112,6 +112,13 @@
       statusEl.textContent = T(
         `最近推送失败：${state.lastError}`,
         `Last push failed: ${state.lastError}`,
+      );
+      return;
+    }
+    if (state.pollError) {
+      statusEl.textContent = T(
+        `按钮接收异常：${state.pollError}`,
+        `Button receiving error: ${state.pollError}`,
       );
       return;
     }
