@@ -798,3 +798,11 @@
 - **已完成**　Muse 5（X）已在真实桌面用户数据中完成连接器 0.6.1 刷新、计划任务提示词更新，`readOfficeMessages` 返回未读 0；Muse 15 在固定节点恢复后完成计划任务提示词确认，`readOfficeMessages` HTTP 200、未读 0；Muse 3（rednote）连接器与计划任务提示词已更新，其手工只读调用在代理隧道超时，但 Nginx 日志显示 Python-urllib 的 `GET /api/office/worker/connector/messages` 持续返回 200，计划任务读取链路已通。
 - **覆盖清单**　`douyin` 与 Muse 3、5、8、9、12、15、16、17、18、19、20 均已刷新到 OpenAPI 0.6.1 工具并更新「MCC Office 任务领取」计划任务提示词（claim/complete 后读取 inbox、回复、标记已读）；其中手工只读核对 `readOfficeMessages` 返回 HTTP 200 的包括 douyin、Muse 5、8、9、12、15、16、17、18、19、20，rednote 以计划任务 GET 200 日志确认。
 - **收尾**　临时 Electron 全部退出（剩余 0），自动审批配置已恢复；真实桌面已通过快捷方式重新启动并保持运行，`http://127.0.0.1:47962/api/campus/org/overview` 返回 `dataKind=real`、`realMuseConnectors=20`、20 成员 / 3 品牌 / 8 部门。未修改任何生产任务或成员状态。
+
+## 2026-12-29 · 修复 activeJobId 悬空：恢复同一任务完整内容与租约（0.6.2）
+
+- **分工**　项目作者指出 Muse 15/16/17 的 running 任务只剩 `activeJobId`、`job:null`，本地丢失 prompt/lease 后无法执行也无法回执。DSH 定位、实现、自测并部署；Codex 未参与。
+- **根因**　0.6.1 的 `claimConnectorTask` 在 heartbeat 返回 activeJobId 时只返回 `job:null`，没有把同一活跃任务的 prompt、leaseId、leaseVersion 返回给原连接器；云连接器自动续租又让任务长期保持 running，丢失本地上下文的 Muse 永远无法恢复或完成。
+- **修复**　`claimOfficeTask` 在 activeJobId 属于同一云连接器实例时返回同一个 job（含 prompt、leaseId、leaseVersion、leaseUntil；manager_plan 附 planning）并标记 `resumed:true`；其他情况仍返回 `job:null`。OpenAPI 升至 0.6.2 并更新说明。调度器新增 `activeJobWork`。
+- **验证**　调度测试 33/33、相关根套件 19/19、部署脚本测试 5/5 通过。生产部署 0.6.2（备份后缀 `.bak-20261229-195116`），公开规格返回 0.6.2 / 9 路径；真实 token 调 `claimOfficeTask` 对 Muse 15/16/17 均返回 `state=running`、`resumed=true` 和对应任务的 prompt/leaseId/leaseVersion。
+- **现场结果**　Muse 15/16/17 已刷新连接器到 0.6.2 并恢复同一任务（未新建第二份）。Muse 16 的 10 号任务已 `succeeded` 并回传实际 MP4 下载链接；Muse 15 的 09 号、Muse 17 的 08 号仍在生成/回执中。临时 Electron 已退出、自动审批配置已恢复，真实桌面保持运行。
