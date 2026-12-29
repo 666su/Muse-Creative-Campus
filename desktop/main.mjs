@@ -18,6 +18,7 @@ import { createServer } from '../campus/backend/src/app.js';
 import { createCampusHost } from '../campus/host/server.mjs';
 import { inspectDemoDatabase, seedDemoDatabase } from '../scripts/seed-campus-org-demo.mjs';
 import { resolveRemoteCampusConfig } from './remote-campus.mjs';
+import { resolveDesktopUserData } from './userdata-path.mjs';
 import { AccountStore, normalizeAccountId } from './accounts-store.mjs';
 import { closeAccountStationServer, readOrCreateStationAdminToken, startAccountStationServer } from './account-station-host.mjs';
 import { createStationService } from './station-service.mjs';
@@ -143,7 +144,16 @@ async function resolveFastestProtocol({ accountId = '', node, credentials, targe
 }
 
 // Tests / portable runs may point the app at an isolated data directory.
-if (process.env.MUSE_CAMPUS_DESKTOP_USERDATA) {
+// Packaged builds also remember a non-default override in the standard
+// %APPDATA%/muse-creative-campus directory, so an installer/auto-update that
+// recreates shortcuts to the executable still opens the same real data.
+if (app.isPackaged) {
+  const resolvedUserData = resolveDesktopUserData({
+    env: process.env,
+    appDataPath: app.getPath('appData'),
+  });
+  if (resolvedUserData) app.setPath('userData', resolvedUserData);
+} else if (process.env.MUSE_CAMPUS_DESKTOP_USERDATA) {
   app.setPath('userData', path.resolve(process.env.MUSE_CAMPUS_DESKTOP_USERDATA));
 }
 
@@ -671,7 +681,7 @@ async function startCampusChain() {
     accountStationOrigin = '';
   }
   const stationUrl = accountStationOrigin || 'http://127.0.0.1:47820';
-  const remoteConfig = resolveRemoteCampusConfig(process.env);
+  const remoteConfig = resolveRemoteCampusConfig(process.env, undefined, { userDataDir });
   if (remoteConfig) {
     // Remote authority mode: no local campus backend, no local OfficeScheduler
     // and no second office.sqlite3 writer. The VPS owner token stays in the

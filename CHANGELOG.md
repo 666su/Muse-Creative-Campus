@@ -1,5 +1,17 @@
 # Changelog · 更新日志
 
+## 0.3.1 · Keep real data and remote configuration across updates
+
+### Windows desktop
+
+- **User data survives installer and auto-update restarts.** The standard data directory remains `%APPDATA%\muse-creative-campus`, which installers and updates do not delete. A packaged build started once with a custom `MUSE_CAMPUS_DESKTOP_USERDATA` directory now remembers that directory in the standard `%APPDATA%\muse-creative-campus\data-directory.json` pointer. Later launches from an installer-created shortcut that points directly at the executable reuse the same real data instead of switching to a fresh demo database.
+- **Remote backend configuration is persisted.** When the remote authority backend URL and owner token are supplied through `MUSE_CAMPUS_REMOTE_BACKEND_URL` / `MUSE_CAMPUS_REMOTE_OWNER_TOKEN(_FILE)` on a packaged launch, the app saves them inside the userData directory (`remote-campus.json` and `remote-owner-token.txt`). Later direct launches reuse the same remote backend without the original launcher or environment variables; missing or invalid saved configuration falls back safely to local mode. Tokens are never logged or shown in the renderer.
+
+### 中文概览
+
+- **安装与更新后复用真实数据：** 标准数据目录仍是 `%APPDATA%\muse-creative-campus`，安装器和更新不会删除它。打包版首次通过 `MUSE_CAMPUS_DESKTOP_USERDATA` 指定自定义数据目录后，会在标准目录写入 `data-directory.json` 指针；之后从安装器重建的、直接指向 exe 的快捷方式启动，仍复用原来的真实数据，不会回落到新的演示库。
+- **远程后端配置持久化：** 打包版首次通过 `MUSE_CAMPUS_REMOTE_BACKEND_URL` 与 `MUSE_CAMPUS_REMOTE_OWNER_TOKEN(_FILE)` 以远程权威模式启动后，会把配置保存到 userData 内的 `remote-campus.json` 与 `remote-owner-token.txt`；之后无需原启动器或环境变量，直接启动 exe 即可继续使用同一远程后端。保存的配置缺失或无效时安全回落本地模式，令牌不写入日志或渲染进程。
+
 ## 0.3.0 · Connector inbox, file relay, and desktop workflow
 
 ### Windows desktop

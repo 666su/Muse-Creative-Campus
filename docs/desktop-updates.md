@@ -8,6 +8,8 @@ For later installed versions, open **Settings → Check for updates**. If a newe
 
 The portable build does not use the in-app updater. Download a newer portable executable and replace the old one. Users of the earlier Multi-Agent Command Center install Muse Creative Campus as a separate app; it does not replace the old appId or its data.
 
+**Data and remote configuration across updates.** Installers and auto-updates do not delete `%APPDATA%\muse-creative-campus`. If a packaged build is started with a custom `MUSE_CAMPUS_DESKTOP_USERDATA` directory, the app writes `data-directory.json` inside the standard `%APPDATA%\muse-creative-campus` directory and remembers that custom directory; later launches from an installer-created shortcut that points directly at the executable keep using the same real data. When remote authority mode is configured once through `MUSE_CAMPUS_REMOTE_BACKEND_URL` and `MUSE_CAMPUS_REMOTE_OWNER_TOKEN` / `MUSE_CAMPUS_REMOTE_OWNER_TOKEN_FILE`, the app saves `remote-campus.json` and `remote-owner-token.txt` inside userData and reuses them on later direct launches without the original launcher environment. Missing or invalid saved configuration falls back to local mode; the owner token is never logged or exposed to the renderer.
+
 ## Trust boundary and signing status
 
 Current Windows builds are **unsigned**: they have no Authenticode publisher signature, so `app-update.yml` contains no publisher name and Windows cannot verify a publisher identity. The in-app updater is available only for installed NSIS builds on Windows; development runs, portable builds, and unpacked builds are refused. It never checks, downloads, or installs automatically—each step requires an explicit user action.
@@ -35,6 +37,8 @@ The updater uses the fixed Muse HTTPS feed `https://github.com/666su/Muse-Creati
 之后的安装版打开 **设置 → 检查更新**，选择 **下载更新**，再点 **重启并安装**。重启前保存手头工作。Muse 账号数据和园区数据库位于应用数据目录。
 
 便携版不走应用内更新，下载新的便携版 exe 替换旧文件即可。旧 Multi-Agent Command Center 用户应把 Muse Creative Campus 作为独立应用安装，它不会替换旧 appId 或旧数据。
+
+**更新后的数据与远程配置。** 安装器和应用内更新不会删除 `%APPDATA%\muse-creative-campus`。打包版若曾通过 `MUSE_CAMPUS_DESKTOP_USERDATA` 使用自定义数据目录，会在标准目录 `%APPDATA%\muse-creative-campus` 写入 `data-directory.json` 记住该目录；之后即使安装器重建的快捷方式直接指向 exe，也会继续复用同一份真实数据。若曾通过 `MUSE_CAMPUS_REMOTE_BACKEND_URL` 与 `MUSE_CAMPUS_REMOTE_OWNER_TOKEN` / `MUSE_CAMPUS_REMOTE_OWNER_TOKEN_FILE` 启用远程权威后端，应用会把 `remote-campus.json` 与 `remote-owner-token.txt` 保存到 userData，之后无需原启动器环境也能直接复用；保存的配置缺失或无效时会安全回落本地模式，owner token 不会写入日志或暴露给渲染进程。
 
 ## 信任边界与签名状态
 
