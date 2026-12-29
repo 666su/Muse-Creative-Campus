@@ -1,6 +1,10 @@
 // The Muse account calls these tools from its own environment. The connector
 // only sees the task assigned to the authenticated MCC member.
-const connectorLeaseMs = 10 * 60 * 1000;
+// Cloud connector tasks run inside a Muse agent turn and cannot renew the
+// lease in the background. The scheduler renews them automatically while the
+// assigned member remains employed, so long provider work never expires on a
+// wall-clock timer.
+export const CONNECTOR_LEASE_MS = 30 * 60 * 1000;
 const instanceId = actor => 'mcc-muse-connector:' + actor;
 
 export function isCloudConnectorInstance(memberId, device) {
@@ -23,7 +27,7 @@ export function claimConnectorTask(office, actor) {
     if (!job) return { state: 'idle', job: null };
     const { leaseUntil } = office.transition(actor, job.id, {
       instanceId: device, leaseId: job.leaseId, leaseVersion: job.leaseVersion,
-    }, 'start', { leaseMs: connectorLeaseMs });
+    }, 'start', { leaseMs: CONNECTOR_LEASE_MS });
     const work = { ...job, leaseUntil };
     if (job.mode === 'manager_plan') {
       const { department, members, directory, borrowable } = office.managerSnapshot(actor);

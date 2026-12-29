@@ -19,7 +19,7 @@ function fixture(fn) {
  const reopen=()=>{db.close();db=new DatabaseSync(file);db.exec('PRAGMA foreign_keys=ON');office=new OfficeScheduler(db,{clock:()=>clock});return office;};
  const department=(name,maxOpenTasks=20)=>office.addDepartment({name,maxOpenTasks});
  const member=(departmentId,name,role='employee')=>office.addMember({departmentId,name,role,museUuid:randomUUID()});
- try{return fn({get office(){return office},get db(){return db},advance,reopen,department,member});}
+ try{return fn({get office(){return office},get db(){return db},get now(){return clock},advance,reopen,department,member});}
  finally{db.close();fs.rmSync(base,{recursive:true,force:true});}
 }
 const instance='node-a';
@@ -317,7 +317,7 @@ test('Muse cloud connector completes an authorized meeting without a desktop wor
  }finally{await app.close();fs.rmSync(base,{recursive:true,force:true});}
 });
 
-test('Muse cloud connector honors native device fencing and quarantines expired work',()=>fixture(f=>{
+test('Muse cloud connector honors native device fencing and auto-renews while the member remains employed',()=>fixture(f=>{
  const o=f.office,d=f.department('Connector leasing'),employee=f.member(d.id,'Employee');
  ready(o,employee);
  const task=o.submit('owner',request(d));
@@ -325,13 +325,81 @@ test('Muse cloud connector honors native device fencing and quarantines expired 
  f.advance(46000);
  const {job}=claimConnectorTask(o,employee.id);
  assert.equal(job.id,task.id);
+ assert.equal(job.leaseUntil,f.now+30*60*1000);
  f.advance(91000);
  assert.equal(o.snapshot().jobs.find(j=>j.id===task.id).state,'running');
- f.advance(510000);
- assert.equal(claimConnectorTask(o,employee.id).state,'uncertain');
+ f.advance(job.leaseUntil-f.now+1);
+ const still=claimConnectorTask(o,employee.id);
+ assert.equal(still.state,'running');
+ assert.equal(still.activeJobId,task.id);
+ let stored=f.db.prepare('SELECT state,lease_until FROM office_jobs WHERE id=?').get(task.id);
+ assert.equal(stored.state,'running');
+ assert.ok(stored.lease_until>f.now);
+ f.advance(2*60*60*1000);
+ assert.equal(o.snapshot().jobs.find(j=>j.id===task.id).state,'running');
+ const done=completeConnectorTask(o,employee.id,job.id,{
+  leaseId:job.leaseId,leaseVersion:job.leaseVersion,state:'succeeded',result:'Long result',
+ });
+ assert.equal(done.state,'succeeded');
+ assert.equal(o.snapshot().jobs.find(j=>j.id===task.id).result,'Long result');
+ const member=o.snapshot().members.find(m=>m.id===employee.id);
+ assert.equal(member.status,'ready');
+ assert.equal(member.available,true);
+}));
+
+test('an already uncertain cloud connector task resumes automatically while the member remains employed',()=>fixture(f=>{
+ const o=f.office,d=f.department('Connector resume'),employee=f.member(d.id,'Employee');
+ ready(o,employee);
+ const task=o.submit('owner',request(d));
+ f.advance(46000);
+ const {job}=claimConnectorTask(o,employee.id);
+ const device='mcc-muse-connector:'+employee.id;
+ f.advance(1000);
+ o.transition(employee.id,job.id,{instanceId:device,leaseId:job.leaseId,leaseVersion:job.leaseVersion},'uncertain');
+ assert.equal(f.db.prepare('SELECT state FROM office_jobs WHERE id=?').get(task.id).state,'uncertain');
+ assert.equal(o.snapshot().jobs.find(j=>j.id===task.id).state,'running');
+ const stored=f.db.prepare('SELECT state,lease_until FROM office_jobs WHERE id=?').get(task.id);
+ assert.equal(stored.state,'running');
+ assert.ok(stored.lease_until>f.now);
+ assert.ok(o.snapshot().events.some(e=>e.kind==='job.resumed'&&e.target===task.id));
+ const done=completeConnectorTask(o,employee.id,job.id,{
+  leaseId:job.leaseId,leaseVersion:job.leaseVersion,state:'succeeded',result:'Resumed result',
+ });
+ assert.equal(done.state,'succeeded');
+ assert.equal(o.snapshot().jobs.find(j=>j.id===task.id).result,'Resumed result');
+}));
+
+test('disabling or returning a member cancels their active cloud connector task and stops renewal',()=>fixture(f=>{
+ const o=f.office,d=f.department('Connector dismissal'),employee=f.member(d.id,'Employee');
+ ready(o,employee);
+ const first=o.submit('owner',request(d,'First'));
+ f.advance(46000);
+ const {job}=claimConnectorTask(o,employee.id);
+ assert.equal(job.id,first.id);
+ f.advance(31*60*1000);
+ assert.equal(o.snapshot().jobs.find(j=>j.id===first.id).state,'running');
+ o.setMemberEnabled(employee.id,false);
+ assert.equal(o.snapshot().jobs.find(j=>j.id===first.id).state,'cancelled');
+ assert.equal(o.snapshot().members.find(m=>m.id===employee.id).status,'disabled');
  assert.throws(()=>completeConnectorTask(o,employee.id,job.id,{
   leaseId:job.leaseId,leaseVersion:job.leaseVersion,state:'succeeded',result:'Late result',
- }),/expired/);
+ }),/disabled/);
+ o.setMemberEnabled(employee.id,true);
+ assert.throws(()=>completeConnectorTask(o,employee.id,job.id,{
+  leaseId:job.leaseId,leaseVersion:job.leaseVersion,state:'succeeded',result:'Late result',
+ }),/lease mismatch/);
+ assert.equal(claimConnectorTask(o,employee.id).state,'idle');
+ const second=o.submit('owner',request(d,'Second'));
+ f.advance(1000);
+ const next=claimConnectorTask(o,employee.id).job;
+ assert.equal(next.id,second.id);
+ const returned=o.returnMemberToTalentPool('owner',employee.id);
+ assert.equal(returned.inTalentPool,true);
+ assert.equal(o.snapshot().jobs.find(j=>j.id===second.id).state,'cancelled');
+ assert.throws(()=>completeConnectorTask(o,employee.id,next.id,{
+  leaseId:next.leaseId,leaseVersion:next.leaseVersion,state:'succeeded',result:'Late result',
+ }),/lease mismatch/);
+ assert.equal(claimConnectorTask(o,employee.id).state,'idle');
 }));
 
 test('Muse connector success records only its first receipt for the 10-minute window, then the next task is claimable',async()=>{
@@ -470,22 +538,23 @@ test('Muse connector success records only its first receipt for the 10-minute wi
   const stalled=await claim(rotated.workerToken);
   assert.equal(stalled.job.id,fourth.id);
   const lastActivity=now;
-  now+=10*60*1000+1;
-  await finish(stalled.job,'succeeded',{token:rotated.workerToken,status:409});
+  now+=30*60*1000+1;
   row=await member();
-  assert.equal(row.status,'uncertain');
+  assert.equal(row.status,'running');
   assert.equal(row.lastSeen,lastActivity);
   assert.equal(row.available,false);
-  await call('jobs/'+stalled.job.id+'/reconcile',{state:'cancelled',confirmStopped:true},owner);
+  assert.equal((await call('snapshot')).jobs.find(job=>job.id===fourth.id).state,'running');
   await call('members/'+worker.id+'/enabled',{enabled:false},owner);
   row=await member();
   assert.equal(row.status,'disabled');
   assert.equal(row.lastSeen,null);
-  await finish(claimed.job,'succeeded',{token:rotated.workerToken,status:401,result:'first result'});
+  assert.equal((await call('snapshot')).jobs.find(job=>job.id===fourth.id).state,'cancelled');
+  await finish(stalled.job,'succeeded',{token:rotated.workerToken,status:401});
   await call('members/'+worker.id+'/enabled',{enabled:true},owner);
   row=await member();
   assert.equal(row.status,'offline');
   assert.equal(row.lastSeen,null);
+  await finish(stalled.job,'succeeded',{token:rotated.workerToken,status:409});
   assert.equal((await finish(claimed.job,'succeeded',{token:rotated.workerToken,result:'first result'})).repeated,true);
   row=await member();
   assert.equal(row.status,'offline');

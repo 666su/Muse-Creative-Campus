@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "MCC Office",
-    "version": "0.3.0",
-    "description": "Claim and complete an office task assigned to the connected account, and let manager-role accounts read their managed scope, create ordinary tasks within it, and cancel tasks that are still queued. The API does not access Meta account credentials or manage approval settings."
+    "version": "0.5.0",
+    "description": "Claim and complete an office task assigned to the connected account, and let manager-role accounts read their managed scope, create ordinary tasks within it, and cancel tasks that are still queued. Cloud-connector task leases renew automatically while the assigned member remains employed; no manual renewal call is needed. Disabling the member or returning them to the talent pool stops renewal and cancels their active connector task. The API does not access Meta account credentials or manage approval settings."
   },
   "servers": [{ "url": "/" }],
   "security": [{ "mccWorkerToken": [] }],
@@ -38,7 +38,7 @@
       "post": {
         "operationId": "claimOfficeTask",
         "summary": "Claim and start one assigned office task",
-        "description": "Write. Call only for an authorized office workflow. A successful claim reserves a single task for ten minutes. If no task is returned, no new work was assigned. If the result has an activeJobId, do not restart that task. For manager_plan, return a JSON string with only the authorized proposals using the supplied expectedResult structure. For an ordinary meeting turn, return only the requested text.",
+        "description": "Write. Call only for an authorized office workflow. A successful claim reserves a single task until leaseUntil (30 minutes by default); cloud-connector leases renew automatically while the assigned member remains employed, so long-running tasks need no manual renewal call. If no task is returned, no new work was assigned. If the result has an activeJobId, do not restart that task. For manager_plan, return a JSON string with only the authorized proposals using the supplied expectedResult structure. For an ordinary meeting turn, return only the requested text.",
         "responses": {
           "200": {
             "description": "New assignment, idle result, or a prior assignment that remains active",
@@ -65,7 +65,7 @@
       "post": {
         "operationId": "completeOfficeTask",
         "summary": "Record the result of an assigned office task",
-        "description": "Write. Submit only the actual result for the current assignment. After a lost acknowledgement, retry the same submission once without running the task again. A rejected or expired assignment requires reconciliation before starting further work.",
+        "description": "Write. Submit only the actual result for the current assignment. After a lost acknowledgement, retry the same submission once without running the task again. Cloud-connector leases renew automatically while the assigned member remains employed, so long-running tasks stay active until completion or employment ends. A cancelled, reconciled, or reassigned assignment rejects that stale lease.",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
         ],
@@ -91,7 +91,7 @@
           "400": { "description": "Malformed completion or empty result" },
           "401": { "description": "Invalid member token" },
           "404": { "description": "No matching assignment for this account" },
-          "409": { "description": "Expired assignment, invalid lease, or conflicting result" }
+          "409": { "description": "Cancelled, reconciled, or reassigned assignment, invalid lease, or conflicting result" }
         }
       }
     },
@@ -227,7 +227,7 @@
           "mode": { "type": "string", "enum": ["task", "manager_plan"] },
           "leaseId": { "type": "string", "format": "uuid" },
           "leaseVersion": { "type": "integer" },
-          "leaseUntil": { "type": "integer", "description": "Unix epoch milliseconds" },
+          "leaseUntil": { "type": "integer", "description": "Unix epoch milliseconds. Cloud-connector leases renew automatically while the assigned member remains employed; disabling the member or returning them to the talent pool cancels the active connector task." },
           "planning": { "type": "object", "description": "Authorized manager scope and expectedResult JSON structure." }
         }
       }

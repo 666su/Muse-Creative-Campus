@@ -4,7 +4,7 @@ import {
   MEETINGS_SCHEMA, advanceMeetings, cancelMeeting, createMeeting,
   meetingForViewer, meetingSnapshot, migrateMeetings,
 } from './office-meetings.js';
-import { isCloudConnectorInstance } from './office-cloud-connector.js';
+import { CONNECTOR_LEASE_MS, isCloudConnectorInstance } from './office-cloud-connector.js';
 
 const ACTIVE = "'leased','running','uncertain'";
 const LIVE = "'queued','leased','running','uncertain'";
@@ -290,8 +290,30 @@ export class OfficeScheduler {
   meetingFor(viewer,meetingId){return meetingForViewer(this.db,meetingId,viewer);}
  sweepLocked() {
    const now=this.clock();
-   const expired=this.db.prepare("SELECT id FROM office_jobs WHERE state IN ('leased','running') AND lease_until<=?").all(now);
-   for(const job of expired){this.db.prepare("UPDATE office_jobs SET state='uncertain',updated_at=? WHERE id=?").run(now,job.id);this.event('scheduler','job.uncertain',job.id);}
+   const expired=this.db.prepare(`SELECT j.id,j.assigned_member,j.lease_instance,m.enabled,m.home_department
+     FROM office_jobs j LEFT JOIN office_members m ON m.id=j.assigned_member
+     WHERE j.state IN ('leased','running') AND j.lease_until<=?`).all(now);
+   for(const job of expired){
+     // Cloud connector tasks have no background worker to renew their lease.
+     // Keep them alive for as long as the assigned member is still employed;
+     // only disabling/returning the member (or owner reconciliation) ends it.
+     if(isCloudConnectorInstance(job.assigned_member,job.lease_instance)&&job.enabled===1&&job.home_department!==this.talentPoolId){
+       this.db.prepare('UPDATE office_jobs SET lease_until=? WHERE id=?').run(now+CONNECTOR_LEASE_MS,job.id);
+       continue;
+     }
+     this.db.prepare("UPDATE office_jobs SET state='uncertain',updated_at=? WHERE id=?").run(now,job.id);this.event('scheduler','job.uncertain',job.id);
+   }
+   // Connector tasks that already fell into `uncertain` before this rule
+   // existed (or during an employment gap) are resumed for an employed member.
+   const quarantined=this.db.prepare(`SELECT j.id,j.assigned_member,j.lease_instance,m.enabled,m.home_department
+     FROM office_jobs j LEFT JOIN office_members m ON m.id=j.assigned_member
+     WHERE j.state='uncertain'`).all();
+   for(const job of quarantined){
+     if(isCloudConnectorInstance(job.assigned_member,job.lease_instance)&&job.enabled===1&&job.home_department!==this.talentPoolId){
+       this.db.prepare("UPDATE office_jobs SET state='running',lease_until=?,updated_at=? WHERE id=? AND state='uncertain'").run(now+CONNECTOR_LEASE_MS,now,job.id);
+       this.event('scheduler','job.resumed',job.id);
+     }
+   }
    for(const t of this.db.prepare("SELECT * FROM office_transfers WHERE state='active' AND expires_at<=?").all(now)){
      if(this.activeJob(t.member_id))continue; // don't move a worker mid-execution
      this.db.prepare("UPDATE office_transfers SET state='expired',updated_at=? WHERE id=?").run(now,t.id);this.event('scheduler','transfer.expired',t.id);
@@ -420,6 +442,8 @@ export class OfficeScheduler {
    if(!member)fail('member not found',404);
    if(memberProviderId(member)!=='muse')fail('only Muse members can be returned to the talent pool',409);
    if(this.isTalentPoolHome(member.home_department))return {ok:true,id:member.id,departmentId:null,inTalentPool:true,repeated:true};
+   const active=this.activeJob(member.id);
+   if(active&&isCloudConnectorInstance(member.id,active.lease_instance))this.revokeConnectorJob(member.id,actor);
    if(this.db.prepare("SELECT id FROM office_jobs WHERE (assigned_member=? OR target_member=?) AND state IN ('queued','leased','running','uncertain') LIMIT 1").get(member.id,member.id))fail('member has unfinished tasks',409);
    if(this.db.prepare("SELECT id FROM office_transfers WHERE member_id=? AND state IN ('requested','active') LIMIT 1").get(member.id))fail('member has a pending or active transfer',409);
    if(this.db.prepare("SELECT m.id FROM office_meetings m JOIN office_meeting_turns t ON t.meeting_id=m.id WHERE m.state='active' AND t.member_id=? LIMIT 1").get(member.id))fail('member has an active meeting',409);
@@ -445,18 +469,28 @@ export class OfficeScheduler {
    this.event('owner','member.created',memberId);
    return {id:memberId,providerId,accountUuid:uuid,museUuid:providerId==='muse'?uuid:null,name,role,departmentId:body.departmentId,workerToken:token};
  });}
- rotateToken(memberId) {return this.tx(()=>{
-   this.member(memberId);if(this.activeJob(memberId))fail('active or uncertain job must be reconciled first',409);
-   const token=randomBytes(32).toString('hex');
-   this.db.prepare("UPDATE office_members SET token_hash=?,presence='offline',last_seen=NULL,instance_id=NULL WHERE id=?").run(digest(token),memberId);
-   this.event('owner','member.token_rotated',memberId);return {workerToken:token};
- });}
- setMemberEnabled(memberId,enabled) {return this.tx(()=>{
-   if(typeof enabled!=='boolean')fail('enabled must be boolean');
-   if(!this.db.prepare('SELECT id FROM office_members WHERE id=?').get(memberId))fail('member not found',404);
-   if(this.activeJob(memberId))fail('active or uncertain job must be reconciled first',409);
-   this.db.prepare("UPDATE office_members SET enabled=?,presence='offline',last_seen=NULL,instance_id=NULL WHERE id=?").run(enabled?1:0,memberId);this.event('owner',enabled?'member.enabled':'member.disabled',memberId);return {ok:true};
- });}
+  rotateToken(memberId) {return this.tx(()=>{
+    this.member(memberId);if(this.activeJob(memberId))fail('active or uncertain job must be reconciled first',409);
+    const token=randomBytes(32).toString('hex');
+    this.db.prepare("UPDATE office_members SET token_hash=?,presence='offline',last_seen=NULL,instance_id=NULL WHERE id=?").run(digest(token),memberId);
+    this.event('owner','member.token_rotated',memberId);return {workerToken:token};
+  });}
+  revokeConnectorJob(memberId,actor) {
+    const job=this.activeJob(memberId);
+    if(!job||!isCloudConnectorInstance(memberId,job.lease_instance))return null;
+    this.db.prepare("UPDATE office_jobs SET state='cancelled',lease_version=lease_version+1,updated_at=? WHERE id=?").run(this.clock(),job.id);
+    this.event(actor,'job.cancelled',job.id);
+    return job.id;
+  }
+  setMemberEnabled(memberId,enabled) {return this.tx(()=>{
+    if(typeof enabled!=='boolean')fail('enabled must be boolean');
+    if(!this.db.prepare('SELECT id FROM office_members WHERE id=?').get(memberId))fail('member not found',404);
+    const active=this.activeJob(memberId);
+    if(enabled){if(active)fail('active or uncertain job must be reconciled first',409);}
+    else if(active&&!isCloudConnectorInstance(memberId,active.lease_instance))fail('active or uncertain job must be reconciled first',409);
+    else if(active)this.revokeConnectorJob(memberId,'owner');
+    this.db.prepare("UPDATE office_members SET enabled=?,presence='offline',last_seen=NULL,instance_id=NULL WHERE id=?").run(enabled?1:0,memberId);this.event('owner',enabled?'member.enabled':'member.disabled',memberId);return {ok:true};
+  });}
  submit(actor,body) {return this.tx(()=>{
    this.sweepLocked();
    const departmentId=clip(body.departmentId,'department ID',128);const dept=this.department(departmentId);
