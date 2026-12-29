@@ -280,8 +280,8 @@ if (env && typeof env === 'object') {
 
   function labelOf(el) {
     const text = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-    if (text) return text.slice(0, 400);
-    return String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+    if (text) return text.slice(0, 1000);
+    return String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 1000);
   }
 
   function isDashed(el) {
@@ -299,7 +299,7 @@ if (env && typeof env === 'object') {
       const card = el.closest?.('[data-muse-task-approval="pending"]');
       if (card) {
         const task = String(card.getAttribute('data-muse-task-approval-task') || '').replace(/\s+/g, ' ').trim();
-        if (task) return `任务交付待核对：${task}`.slice(0, 220);
+        if (task) return `任务交付待核对：${task}`.slice(0, 2000);
       }
     } catch { /* ignore */ }
     let node = el;
@@ -308,7 +308,7 @@ if (env && typeof env === 'object') {
       let steps = 0;
       while (sibling && steps < 3) {
         const text = String(sibling.innerText || '').replace(/\s+/g, ' ').trim();
-        if (text.length >= 6) return text.slice(0, 220);
+        if (text.length >= 6) return text.slice(0, 2000);
         sibling = sibling.previousElementSibling;
         steps += 1;
       }
@@ -362,7 +362,7 @@ if (env && typeof env === 'object') {
     for (const el of clickables) {
       if (!isDashed(el)) continue;
       const label = labelOf(el);
-      if (!label || label.length > 400) continue;
+      if (!label || label.length > 1000) continue;
       if (ALLOW_PATTERNS.some((re) => re.test(label)) && !DENY_PATTERN.test(label)) continue;
       const parent = el.parentElement;
       if (!parent) continue;

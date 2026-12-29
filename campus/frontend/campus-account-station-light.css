@@ -215,3 +215,53 @@ html[data-theme="light"] .cas-noscript {
   background: #fdf1da;
   color: #7a4a10;
 }
+
+/* ---- Desktop admin console (light) --------------------------------------- */
+html[data-theme="light"] .cas-admin-head {
+  border-color: var(--line);
+  background: linear-gradient(180deg, #ffffff, #f7fafc);
+  box-shadow: 0 10px 24px rgba(23, 43, 58, .10);
+}
+html[data-theme="light"] .cas-admin-card,
+html[data-theme="light"] .cas-form,
+html[data-theme="light"] .cas-borrow-card {
+  border-color: var(--line);
+  background: #f7fafc;
+}
+html[data-theme="light"] .cas-admin-card-head h3,
+html[data-theme="light"] .cas-admin-head h2,
+html[data-theme="light"] .cas-admin-panel h2 { color: var(--ink); }
+html[data-theme="light"] .cas-admin-meta,
+html[data-theme="light"] .cas-admin-log,
+html[data-theme="light"] .cas-admin-muted,
+html[data-theme="light"] .cas-admin-sub,
+html[data-theme="light"] .cas-admin-facts dt { color: var(--muted); }
+html[data-theme="light"] .cas-admin-facts dd { color: var(--ink); }
+html[data-theme="light"] .cas-borrow-card p { color: #2a404e; }
+html[data-theme="light"] .cas-borrow-browser { color: var(--muted) !important; }
+html[data-theme="light"] .cas-btn {
+  border-color: #a9c4d0;
+  background: #f4f8fa;
+  color: #1c303c;
+}
+html[data-theme="light"] .cas-btn:hover:not(:disabled) { background: #e1edf3; }
+html[data-theme="light"] .cas-btn--primary { background: #1f7a6c; border-color: #1f7a6c; color: #f2fffb; }
+html[data-theme="light"] .cas-btn--primary:hover:not(:disabled) { background: #176355; }
+html[data-theme="light"] .cas-btn--danger { background: #fbe9e3; border-color: #c97a6b; color: #8a2f22; }
+html[data-theme="light"] .cas-btn--danger:hover:not(:disabled) { background: #f6d9d1; }
+html[data-theme="light"] .cas-input {
+  border-color: #a9c4d0;
+  background: #ffffff;
+  color: var(--ink);
+}
+html[data-theme="light"] .cas-admin-notice--ok { background: #e2f3ea; border-color: #5f9c7c; color: #1f6f4c; }
+html[data-theme="light"] .cas-admin-notice--danger { background: #fbe9e3; border-color: #c97a6b; color: #8a2f22; }
+html[data-theme="light"] .cas-token-reveal { border-color: #c08a3c; background: #fdf1da; color: #7a4a10; }
+html[data-theme="light"] .cas-token-reveal p { color: #7a4a10; }
+html[data-theme="light"] .cas-waiting-list li { border-color: var(--line); background: #f1f6f9; }
+html[data-theme="light"] .cas-table-wrap { border-color: var(--line); }
+html[data-theme="light"] .cas-table th { background: #eef4f7; color: var(--muted); }
+html[data-theme="light"] .cas-table td { border-bottom-color: #d7e3ea; color: var(--ink); }
+html[data-theme="light"] .cas-ended-leases summary,
+html[data-theme="light"] .cas-admin-audit summary { color: #1c3a44; }
+html[data-theme="light"] .cas-admin-error { color: #b23b2a; }

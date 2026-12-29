@@ -601,11 +601,12 @@ test('Telegram long polling asks for a small batch, handles one callback, and ad
   assert.equal(notifier.getPublicState().polling, false);
 });
 
-test('indistinguishable truncated button labels fall back to a text-only notification', async () => {
+test('long option labels use numbered buttons and keep the full text in the message', async () => {
   const common = '共同前缀-'.repeat(14);
   const longA = `${common}A`;
   const longB = `${common}B`;
-  assert.equal(buildPromptReplyMarkup({ options: [{ label: longA }, { label: longB }] }, 'tok'), null);
+  const markup = buildPromptReplyMarkup({ options: [{ label: longA }, { label: longB }] }, 'tok');
+  assert.deepEqual(markup.inline_keyboard.map((row) => row[0].text), ['选项 1', '选项 2']);
   const h = createHarness();
   try {
     await h.notifier.sync([{
@@ -616,9 +617,12 @@ test('indistinguishable truncated button labels fall back to a text-only notific
       })],
     }]);
     assert.equal(h.sent.length, 1);
-    assert.equal(h.sent[0].body.reply_markup, undefined);
-    assert.match(h.sent[0].body.text, /选项：/);
-    assert.match(h.sent[0].body.text, /不会替你选择或授权/);
+    const sentMarkup = h.sent[0].body.reply_markup;
+    assert.ok(sentMarkup, 'numbered buttons are sent for long option labels');
+    assert.deepEqual(sentMarkup.inline_keyboard.map((row) => row[0].text), ['选项 1', '选项 2']);
+    assert.ok(h.sent[0].body.text.includes(longA), 'full first option stays in message text');
+    assert.ok(h.sent[0].body.text.includes(longB), 'full second option stays in message text');
+    assert.match(h.sent[0].body.text, /1\. 共同前缀/);
   } finally {
     h.notifier.dispose();
   }

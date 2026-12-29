@@ -24,6 +24,9 @@ export const TELEGRAM_CALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
 export const TELEGRAM_POLL_TIMEOUT_SEC = 25;
 export const TELEGRAM_POLL_LIMIT = 10;
 export const TELEGRAM_POLL_ERROR_DELAYS_MS = Object.freeze([5000, 15000, 30000]);
+export const TELEGRAM_BUTTON_TEXT_MAX = 64;
+export const TELEGRAM_TITLE_MAX = 2000;
+export const TELEGRAM_OPTION_TEXT_MAX = 1000;
 const TELEGRAM_PRIVATE_CHAT_ID_RE = /^[1-9]\d*$/;
 const TELEGRAM_CALLBACK_TOKEN_RE = /^[A-Za-z0-9_-]{1,32}$/;
 const TELEGRAM_CALLBACK_OPTION_RE = /^(?:0|[1-9]\d*)$/;
@@ -219,6 +222,21 @@ function cleanInlineText(value, maxLength) {
     .join('');
 }
 
+function buttonCaption(label) {
+  return cleanInlineText(label, TELEGRAM_BUTTON_TEXT_MAX).toLowerCase();
+}
+
+function hasDuplicateButtonCaptions(optionLabels) {
+  const seen = new Set();
+  for (const label of optionLabels) {
+    const key = buttonCaption(label);
+    if (!key) continue;
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
 export function formatTelegramPromptMessage({
   alias,
   prompt,
@@ -231,18 +249,23 @@ export function formatTelegramPromptMessage({
     `账号：${cleanInlineText(alias, 120) || 'Muse 账号'}`,
     `类型：${typeLabel}`,
   ];
+  const optionLabels = Array.isArray(prompt?.options)
+    ? prompt.options
+      .slice(0, 10)
+      .map((option) => cleanInlineText(option?.label, TELEGRAM_OPTION_TEXT_MAX))
+      .filter(Boolean)
+    : [];
   if (includePreview !== false) {
-    const title = cleanInlineText(prompt?.title, 300);
+    const title = cleanInlineText(prompt?.title, TELEGRAM_TITLE_MAX);
     if (title) lines.push(`事项：${title}`);
   }
+  const needsTextOptions = optionLabels.some((label) => [...label].length > TELEGRAM_BUTTON_TEXT_MAX)
+    || hasDuplicateButtonCaptions(optionLabels);
   if (!actionable) {
-    const options = Array.isArray(prompt?.options)
-      ? prompt.options
-        .slice(0, 10)
-        .map((option) => cleanInlineText(option?.label, 200))
-        .filter(Boolean)
-      : [];
-    if (options.length) lines.push(`选项：${options.join(' / ')}`);
+    if (optionLabels.length) lines.push(`选项：${optionLabels.join(' / ')}`);
+  } else if (needsTextOptions && optionLabels.length) {
+    lines.push('选项：');
+    optionLabels.forEach((label, index) => lines.push(`${index + 1}. ${label}`));
   }
   lines.push(actionable
     ? '私聊消息可点击下方按钮把选择送回 Muse，点击后需等待 Muse 页面确认；也可以打开桌面端的「待处理」页处理。'
@@ -252,14 +275,14 @@ export function formatTelegramPromptMessage({
 
 function promptOptionLabels(prompt) {
   return Array.isArray(prompt?.options)
-    ? prompt.options.slice(0, 10).map((option) => cleanInlineText(option?.label, 400))
+    ? prompt.options.slice(0, 10).map((option) => cleanInlineText(option?.label, TELEGRAM_OPTION_TEXT_MAX))
     : [];
 }
 
 function promptSnapshot(prompt) {
   return {
     type: prompt?.type === 'approval' ? 'approval' : 'choice',
-    title: cleanInlineText(prompt?.title, 300),
+    title: cleanInlineText(prompt?.title, TELEGRAM_TITLE_MAX),
     optionLabels: promptOptionLabels(prompt),
   };
 }
@@ -274,20 +297,20 @@ function samePromptSnapshot(a, b) {
 
 function telegramButtonLabels(prompt) {
   const options = Array.isArray(prompt?.options) ? prompt.options.slice(0, 10) : [];
-  const labels = [];
-  const seen = new Map();
-  for (let index = 0; index < options.length; index += 1) {
-    const label = cleanInlineText(options[index]?.label, 64);
-    if (!label) continue;
-    const key = label.toLowerCase();
-    // Two different long labels can collapse to the same Telegram button
-    // caption after the 64-character limit. Never show indistinguishable
-    // remote buttons; fall back to a text-only notification with full options.
-    if (seen.has(key)) return null;
-    seen.set(key, index);
-    labels.push({ index, label });
+  if (!options.length) return null;
+  const labels = options.map((option, index) => ({
+    index,
+    label: cleanInlineText(option?.label, TELEGRAM_OPTION_TEXT_MAX) || `选项 ${index + 1}`,
+  }));
+  // Telegram caps button captions at 64 characters. Long or colliding labels
+  // would become indistinguishable, so switch every button to a numbered
+  // caption and put the full option text in the message body instead.
+  const useNumbered = labels.some(({ label }) => [...label].length > TELEGRAM_BUTTON_TEXT_MAX)
+    || hasDuplicateButtonCaptions(labels.map(({ label }) => label));
+  if (useNumbered) {
+    return labels.map(({ index }) => ({ index, label: `选项 ${index + 1}` }));
   }
-  return labels.length ? labels : null;
+  return labels;
 }
 
 export function buildPromptReplyMarkup(prompt, token) {

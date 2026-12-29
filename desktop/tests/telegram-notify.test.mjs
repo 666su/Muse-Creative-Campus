@@ -151,6 +151,22 @@ test('Telegram prompt message includes decision context only when preview is ena
   assert.match(plain, /版本 A \/ 版本 B/);
   assert.match(plain, /请打开桌面端的「待处理」页处理/);
   assert.match(plain, /不会替你选择或授权/);
+  const longTitle = '这是很长的事项说明'.repeat(40);
+  const longOption = '把09号v2成片上传到artifact relay并通知douyin，同时更新09号计划任务提示词、回执模板和后续交付说明，并同步相关经理与成员';
+  assert.ok([...longOption].length > 64);
+  const longPrompt = {
+    type: 'choice',
+    title: longTitle,
+    options: [{ label: longOption }, { label: '只更新计划任务提示词' }],
+  };
+  const longText = formatTelegramPromptMessage({ alias: '账号丙', prompt: longPrompt, includePreview: true });
+  assert.ok(longText.includes(longTitle), 'long title must not be truncated');
+  assert.ok(longText.includes(longOption), 'long option must be written in full in the message body');
+  assert.match(longText, /1\. 把09号v2成片/);
+  const longMarkup = buildPromptReplyMarkup(longPrompt, 'tok');
+  assert.deepEqual(longMarkup.inline_keyboard.map((row) => row[0].text), ['选项 1', '选项 2']);
+  assert.ok(longMarkup.inline_keyboard.every((row) => [...row[0].text].length <= 64));
+
   assert.match(formatTelegramTestMessage(true), /已连通/);
   assert.doesNotMatch(formatTelegramTestMessage(false), /等待你选择或授权/);
 });

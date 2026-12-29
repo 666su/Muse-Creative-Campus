@@ -279,12 +279,36 @@ export function createStationService({
     for (const key of STATION_PATCH_KEYS) {
       if (Object.prototype.hasOwnProperty.call(patch, key)) payload[key] = patch[key];
     }
-    if (Object.keys(payload).length === 0) return { ok: false, error: '没有可更新的字段。' };
-    const res = await admin('PATCH', `/api/admin/stations/${encodeURIComponent(id)}`, payload);
-    if (!res.ok) return { ok: false, error: errorText(res), status: res.status };
-    const station = res.data.station;
-    if (typeof payload.proxyUrl === 'string' && payload.proxyUrl.trim()) {
-      try { await supervisor.saveSecret(id, { proxyUrl: payload.proxyUrl.trim() }); } catch { /* reported via runner */ }
+    const runnerSettingsInput = patch && typeof patch.runnerSettings === 'object' && patch.runnerSettings !== null
+      ? patch.runnerSettings
+      : null;
+    const runnerSettings = {};
+    if (runnerSettingsInput) {
+      for (const key of ['browserPath', 'initialUrl', 'ipCheckUrl', 'browserMode', 'onReleaseProfile', 'headless']) {
+        if (Object.prototype.hasOwnProperty.call(runnerSettingsInput, key)) runnerSettings[key] = runnerSettingsInput[key];
+      }
+    }
+    const hasRunnerSettings = Object.keys(runnerSettings).length > 0;
+    if (Object.keys(payload).length === 0 && !hasRunnerSettings) return { ok: false, error: '没有可更新的字段。' };
+    let station;
+    if (Object.keys(payload).length > 0) {
+      const res = await admin('PATCH', `/api/admin/stations/${encodeURIComponent(id)}`, payload);
+      if (!res.ok) return { ok: false, error: errorText(res), status: res.status };
+      station = res.data.station;
+    } else {
+      const list = await admin('GET', '/api/admin/stations');
+      if (!list.ok) return { ok: false, error: errorText(list), status: list.status };
+      station = (list.data.stations || []).find((entry) => entry.id === id);
+      if (!station) return { ok: false, error: '未找到该号机。' };
+    }
+    if (hasRunnerSettings) {
+      try { supervisor.setSettings(id, runnerSettings); } catch (error) {
+        return { ok: false, error: String(error?.message || error) };
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, 'proxyUrl')) {
+      const nextProxy = typeof payload.proxyUrl === 'string' ? payload.proxyUrl.trim() : '';
+      try { await supervisor.saveSecret(id, { proxyUrl: nextProxy }); } catch { /* reported via runner */ }
     }
     const disabling = payload.status === 'disabled' || payload.enabled === false;
     let runner;
@@ -295,7 +319,8 @@ export function createStationService({
           payload.expectedIp !== undefined
           || payload.proxyUrl !== undefined
           || payload.status !== undefined
-          || payload.enabled !== undefined,
+          || payload.enabled !== undefined
+          || hasRunnerSettings,
         ) });
     } catch (error) {
       runner = { ...supervisor.status(id), error: String(error?.message || error) };

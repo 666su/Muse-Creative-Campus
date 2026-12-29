@@ -238,6 +238,7 @@ export function createRunnerSupervisor({
       logPath: state.logPath,
       configPath: state.configPath,
       session: readDescriptor(stationId),
+      settings: getSettings(stationId),
     };
   }
 

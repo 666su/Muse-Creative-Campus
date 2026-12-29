@@ -334,8 +334,8 @@ export function buildAccountStationView({ summary = null, hostStatus = null, pha
       stateTitle = totalQueue > 0
         ? T('有可用号机 · 另有排队', 'Stations available · Queue waiting')
         : T('有可用号机', 'Stations available');
-      const availableDetailZh = `${availableCount} 台空闲可用号机${totalQueue > 0 ? `，${totalQueue} 个排队请求` : '，当前没有排队'}。本页只读展示。`;
-      const availableDetailEn = `${availableCount} free station${availableCount === 1 ? '' : 's'}${totalQueue > 0 ? `, ${totalQueue} queued request${totalQueue === 1 ? '' : 's'}` : ', no queue waiting'}. Read-only view.`;
+      const availableDetailZh = `${availableCount} 台空闲可用号机${totalQueue > 0 ? `，${totalQueue} 个排队请求` : '，当前没有排队'}。状态实时读取。`;
+      const availableDetailEn = `${availableCount} free station${availableCount === 1 ? '' : 's'}${totalQueue > 0 ? `, ${totalQueue} queued request${totalQueue === 1 ? '' : 's'}` : ', no queue waiting'}. Status is read live.`;
       stateDetail = T(availableDetailZh, availableDetailEn);
       badgeText = T('站点已连接 · 有可用', 'Station connected · Available');
       badgeTone = 'ok';
@@ -347,8 +347,8 @@ export function buildAccountStationView({ summary = null, hostStatus = null, pha
       state = 'queue';
       stateTitle = T('排队中 · 暂无可用号机', 'Queue waiting · No stations available');
       stateDetail = T(
-        `${totalQueue} 个排队请求，当前没有空闲可用号机。本页只读展示。`,
-        `${totalQueue} queued request${totalQueue === 1 ? '' : 's'}; no free station available right now. Read-only view.`,
+        `${totalQueue} 个排队请求，当前没有空闲可用号机。状态实时读取。`,
+        `${totalQueue} queued request${totalQueue === 1 ? '' : 's'}; no free station available right now. Status is read live.`,
       );
       badgeText = T('站点已连接 · 排队中', 'Station connected · Queue waiting');
       badgeTone = 'warn';

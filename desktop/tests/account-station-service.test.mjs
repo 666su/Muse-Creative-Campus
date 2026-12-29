@@ -244,16 +244,34 @@ test('station service: admin overview, borrow queue, renew/release/force-release
   const adminToken = readOrCreateStationAdminToken(tokenDir);
   const started = await startAccountStationServer({ adminToken, dataDir, port: 0 });
   const secretMap = new Map();
+  const settingsMap = new Map();
   const calls = [];
   let running = false;
   const fakeRunner = {
-    status: () => ({ running, pid: running ? 4321 : null, exitCode: null, lastEvent: null, lastLine: '', error: null, session: null }),
+    status: (id) => ({
+      running,
+      pid: running ? 4321 : null,
+      exitCode: null,
+      lastEvent: null,
+      lastLine: '',
+      error: null,
+      session: null,
+      settings: { ...(settingsMap.get(id) || {}) },
+    }),
     start: async ({ station }) => { calls.push(['start', station.id]); running = true; return fakeRunner.status(station.id); },
     stop: async (id) => { calls.push(['stop', id]); running = false; return fakeRunner.status(id); },
     restart: async ({ station }) => { calls.push(['restart', station.id]); running = true; return fakeRunner.status(station.id); },
     stopAll: async () => { calls.push(['stopAll']); running = false; },
-    getSettings: () => ({}),
-    setSettings: () => {},
+    getSettings: (id) => ({ ...(settingsMap.get(id) || {}) }),
+    setSettings: (id, patch) => {
+      const next = { ...(settingsMap.get(id) || {}) };
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === '' || value === null || value === undefined) delete next[key];
+        else next[key] = value;
+      }
+      settingsMap.set(id, next);
+      calls.push(['settings', id]);
+    },
     saveSecret: async (id, secret) => {
       const current = secretMap.get(id) || {};
       const next = { ...current };
@@ -363,6 +381,16 @@ test('station service: admin overview, borrow queue, renew/release/force-release
     assert.equal(rotated.ok, true);
     assert.notEqual(rotated.stationToken, created.stationToken);
     assert.equal(secretMap.get(created.station.id).stationToken, rotated.stationToken);
+    assert.ok(calls.some(([kind, id]) => kind === 'restart' && id === created.station.id));
+
+    const edited = await service.updateStation(created.station.id, {
+      label: 'Google 号机 1（已编辑）',
+      runnerSettings: { initialUrl: 'https://example.test/start', browserPath: '' },
+    });
+    assert.equal(edited.ok, true);
+    assert.equal(edited.station.label, 'Google 号机 1（已编辑）');
+    assert.equal(settingsMap.get(created.station.id).initialUrl, 'https://example.test/start');
+    assert.ok(calls.some(([kind, id]) => kind === 'settings' && id === created.station.id));
     assert.ok(calls.some(([kind, id]) => kind === 'restart' && id === created.station.id));
 
     const disabled = await service.updateStation(created.station.id, { status: 'disabled' });

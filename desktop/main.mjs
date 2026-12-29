@@ -332,10 +332,10 @@ function normalizePromptsPayload(raw) {
     if (!item || typeof item !== 'object') continue;
     const id = typeof item.id === 'string' ? item.id.slice(0, 80) : '';
     const type = item.type === 'approval' ? 'approval' : 'choice';
-    const title = typeof item.title === 'string' ? item.title.slice(0, 300) : '';
+    const title = typeof item.title === 'string' ? item.title.slice(0, 2000) : '';
     const options = Array.isArray(item.options)
       ? item.options.slice(0, 10)
-        .map((option) => ({ label: typeof option?.label === 'string' ? option.label.slice(0, 400) : '' }))
+        .map((option) => ({ label: typeof option?.label === 'string' ? option.label.slice(0, 1000) : '' }))
         .filter((option) => option.label)
       : [];
     if (!id || !options.length) continue;

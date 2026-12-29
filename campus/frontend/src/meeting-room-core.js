@@ -170,7 +170,7 @@ export function sourceInfo(overview) {
       real: true,
       label: '真实来源声明',
       tone: 'real',
-      description: `真实来源声明（CAMPUS_ORG_SOURCE=real），当前在线 Muse 连接器 ${connectors} 位；全部离线也不会自动降级为演示。`,
+      description: `真实来源声明（CAMPUS_ORG_SOURCE=real），已绑定 Muse 连接器 ${connectors} 位（在线状态见成员列表）；全部离线也不会自动降级为演示。`,
     };
   }
   return {

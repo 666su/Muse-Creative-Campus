@@ -68,17 +68,17 @@ test('static page contract: standalone, read-only, no credentials or dead action
   );
   assert.match(html, /个人 Muse 账号请在桌面端「账号管理」中管理。/);
   assert.match(html, /<details class="cas-panel cas-details cas-details-panel">/);
-  assert.match(html, /<summary>技术说明与安全配置（只读）<\/summary>/);
+  assert.match(html, /<summary>技术说明与安全配置<\/summary>/);
   assert.match(html, /未配置任何号机/);
   assert.match(html, /站点未连接/);
   assert.match(html, /Google \/ Microsoft \/ GitHub/);
   assert.match(html, /1 账号 ↔ 1 号机 ↔ 1 固定出口 IP/);
-  assert.match(html, /产品配置目标（尚待实机验证）/);
+  assert.match(html, /产品配置目标/);
   assert.match(html, /可用状态以站点校验为准/);
-  assert.match(html, /真实号机尚待实测/);
+  assert.match(html, /不会回退直连/);
   assert.match(html, /backend 已清洗的摘要/);
   assert.match(html, /只投影并转义必要字段/);
-  assert.match(html, /不接受 URL 参数或用户可控目标/);
+  assert.match(html, /不发送令牌/);
   assert.doesNotMatch(html, /自动下线|不会自动切换到其他 IP/);
   const detailsIndex = html.indexOf('<details');
   assert.ok(detailsIndex > 0);
@@ -87,9 +87,11 @@ test('static page contract: standalone, read-only, no credentials or dead action
   const footer = html.slice(html.indexOf('<footer'), html.indexOf('</footer>'));
   assert.doesNotMatch(footer, /\/api\//);
   assert.match(html, /id="state-detail"><\/p>/);
-  assert.match(html, /不调用任何管理 API/);
+  assert.match(html, /普通浏览器中本页保持只读/);
 
-  // Only the functional refresh button; no login/borrow/admin forms or inputs.
+  // The static page stays read-only: only the refresh button and no forms,
+  // inputs, passwords or admin/borrow buttons in the HTML itself. The desktop
+  // admin console is mounted dynamically from the preload bridge module.
   assert.equal((html.match(/<button\b/g) || []).length, 1, 'page must only expose the refresh button');
   assert.match(html, /<button id="refresh-status"/);
   assert.doesNotMatch(html, /<input\b|<form\b|type="password"/i);
@@ -102,6 +104,11 @@ test('static page contract: standalone, read-only, no credentials or dead action
   assert.match(js, /method: 'GET'/);
   assert.doesNotMatch(js, /\/api\/admin|Authorization|Bearer|localStorage|sessionStorage|document\.cookie/i);
   assert.doesNotMatch(core, /fetch\s*\(|XMLHttpRequest/);
+
+  const admin = fs.readFileSync(path.join(frontendDir, 'campus-account-station-admin.js'), 'utf8');
+  assert.match(admin, /window\.campusDesktop\?\.station/);
+  assert.doesNotMatch(admin, /\/api\/admin|Authorization|Bearer|ipcRenderer|require\(|localStorage|sessionStorage|document\.cookie/i);
+  assert.doesNotMatch(admin, /adminToken|operator\.token|proxyUrl\s*=\s*['"]http/i);
 });
 
 test('parseServicesPayload validates, sanitizes, sorts known services and drops unsafe entries', () => {

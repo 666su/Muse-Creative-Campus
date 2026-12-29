@@ -165,7 +165,7 @@ function renderSource() {
     ? T('本地演示数据：当前成员是合成 Muse，不代表真实账号；真实 Muse 连接器尚未接入。',
       'Local demo data: current members are synthetic Muse and do not represent real accounts; real Muse connectors are not connected yet.')
     : dataKind === 'real'
-      ? T(`真实来源声明（CAMPUS_ORG_SOURCE=real）。当前在线 Muse 连接器 ${connectors} 位；全部离线仍按真实来源显示，不会自动降级为演示。`,
+      ? T(`真实来源声明（CAMPUS_ORG_SOURCE=real）。已绑定 Muse 连接器 ${connectors} 位（在线状态见成员列表）；全部离线仍按真实来源显示，不会自动降级为演示。`,
         `Real-source declaration (CAMPUS_ORG_SOURCE=real). ${connectors} Muse connector(s) currently online; all-offline still displays as real source and never silently degrades to demo.`)
       : T('未声明数据来源：当前是本地隔离链路，可能是合成/演示数据。请在启动时设置 CAMPUS_ORG_SOURCE=real 或 demo。',
         'Data source not declared: this is a local isolated pipeline and may be synthetic/demo data. Set CAMPUS_ORG_SOURCE=real or demo at startup.');

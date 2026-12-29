@@ -329,3 +329,138 @@ code {
   .cas-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cas-services { grid-template-columns: 1fr; }
 }
+
+/* ---- Desktop admin console (mounted only by the desktop preload bridge) --- */
+.cas-admin {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 4px;
+}
+.cas-admin-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(25, 45, 59, .96), rgba(20, 36, 48, .96));
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .16);
+}
+.cas-admin-head h2 { margin: 2px 0 0; font-size: 19px; }
+.cas-admin-sub { margin: 6px 0 0; color: var(--muted); font-size: 12.5px; max-width: 88ch; }
+.cas-admin-head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.cas-admin-panel { padding: 16px; }
+.cas-admin-panel h2 { margin: 2px 0 0; font-size: 17px; }
+.cas-admin-subhead { margin: 14px 0 8px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.cas-admin-muted { color: var(--muted); font-size: 12.5px; margin: 0; }
+.cas-admin-error { color: var(--danger); font-size: 13px; margin: 0; }
+.cas-admin-notice {
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+}
+.cas-admin-notice--ok { background: var(--ok-deep); border-color: #5f9c7c; color: #c8f1dc; }
+.cas-admin-notice--danger { background: var(--danger-deep); border-color: #b96b5c; color: #ffd4c8; }
+.cas-admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.cas-admin-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(13, 22, 30, .42);
+  padding: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.cas-admin-card--compact { gap: 6px; }
+.cas-admin-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.cas-admin-card-head h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.cas-admin-meta { margin: 3px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.cas-admin-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 0; }
+.cas-admin-facts div { min-width: 0; }
+.cas-admin-facts dt { color: var(--muted); font-size: 10.5px; }
+.cas-admin-facts dd { margin: 1px 0 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.cas-admin-log { margin: 0; color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
+.cas-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cas-btn {
+  padding: 5px 10px;
+  border: 1px solid #4d6e80;
+  border-radius: 8px;
+  background: #1d3443;
+  color: #dcebf1;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cas-btn:hover:not(:disabled) { background: #2a4d61; }
+.cas-btn:disabled { opacity: .6; cursor: default; }
+.cas-btn--primary { background: #2b5d55; border-color: #5f9c8b; color: #e6fff7; }
+.cas-btn--primary:hover:not(:disabled) { background: #356f65; }
+.cas-btn--danger { background: #5a2b28; border-color: #b96b5c; color: #ffd9cf; }
+.cas-btn--danger:hover:not(:disabled) { background: #6d3531; }
+.cas-form { display: grid; gap: 10px; margin: 0 0 14px; padding: 13px; border: 1px solid var(--line); border-radius: 12px; background: rgba(13, 22, 30, .35); }
+.cas-form--inline { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.cas-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.cas-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; color: var(--muted); }
+.cas-field--grow { flex: 1 1 220px; }
+.cas-field--wide { grid-column: 1 / -1; }
+.cas-input {
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(9, 17, 23, .55);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+}
+.cas-input:focus { outline: 2px solid #85d6c7; outline-offset: 1px; }
+.cas-token-reveal {
+  border: 1px solid #b48a45;
+  border-radius: 12px;
+  background: rgba(90, 67, 32, .55);
+  color: #ffe2ad;
+  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+}
+.cas-token-reveal strong { font-size: 13px; }
+.cas-token-reveal p { margin: 0; font-size: 12px; color: #ffe8bd; }
+.cas-token-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cas-token-input { flex: 1 1 280px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.cas-borrow-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(13, 22, 30, .42);
+  padding: 13px;
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.cas-borrow-card--active { border-color: #5f9c7c; }
+.cas-borrow-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.cas-borrow-card p { margin: 0; font-size: 12.5px; color: #cfe0e9; overflow-wrap: anywhere; }
+.cas-borrow-browser { color: var(--muted) !important; }
+.cas-waiting-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.cas-waiting-list li {
+  display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: rgba(9, 17, 23, .3); font-size: 12.5px;
+}
+.cas-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+.cas-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.cas-table th, .cas-table td { padding: 7px 9px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+.cas-table th { color: var(--muted); font-weight: 600; white-space: nowrap; background: rgba(9, 17, 23, .35); }
+.cas-table tr:last-child td { border-bottom: none; }
+.cas-table td { overflow-wrap: anywhere; }
+.cas-ended-leases { margin-top: 12px; }
+.cas-ended-leases summary, .cas-admin-audit summary { cursor: pointer; font-size: 13px; color: #dff2f7; font-weight: 600; }
+.cas-admin-audit[open] summary { margin-bottom: 10px; }
+
+@media (max-width: 760px) {
+  .cas-admin-facts { grid-template-columns: 1fr; }
+  .cas-admin-grid { grid-template-columns: 1fr; }
+  .cas-form--inline { flex-direction: column; align-items: stretch; }
+}

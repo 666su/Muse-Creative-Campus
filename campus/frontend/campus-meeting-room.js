@@ -356,7 +356,7 @@ function sourceDescriptionText(source) {
   }
   if (source.dataKind === 'real') {
     const connectors = Number(state.overview?.source?.realMuseConnectors) || 0;
-    return `Real data source (CAMPUS_ORG_SOURCE=real); ${connectors} Muse connectors online. Being fully offline never falls back to demo data.`;
+    return `Real data source (CAMPUS_ORG_SOURCE=real); ${connectors} Muse connectors bound (see member list for online status). Being fully offline never falls back to demo data.`;
   }
   return 'Data source not declared: this is a local isolated pipeline and may be synthetic/demo data; it does not mean real accounts are connected.';
 }
