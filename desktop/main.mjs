@@ -276,6 +276,64 @@ function resolvedDownloadDir() {
 }
 
 const downloadSessions = new WeakSet();
+function nextDownloadPath(dir, clean) {
+  const ext = path.extname(clean);
+  const base = ext ? clean.slice(0, -ext.length) : clean;
+  let candidate = clean;
+  for (let i = 1; fs.existsSync(path.join(dir, candidate)); i += 1) candidate = `${base} (${i})${ext}`;
+  return path.join(dir, candidate);
+}
+
+function isCompleteMp4(filePath) {
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const header = Buffer.alloc(16);
+    let pos = 0;
+    let sawFtyp = false;
+    while (pos + 8 <= size) {
+      const read = fs.readSync(fd, header, 0, 16, pos);
+      if (read < 8) return false;
+      let atomSize = header.readUInt32BE(0);
+      const type = header.toString('latin1', 4, 8);
+      if (atomSize === 1) {
+        if (read < 16) return false;
+        atomSize = header.readUInt32BE(8) * 4294967296 + header.readUInt32BE(12);
+      } else if (atomSize === 0) {
+        return sawFtyp || type === 'ftyp';
+      }
+      if (atomSize < 8 || pos + atomSize > size) return false;
+      if (type === 'ftyp') sawFtyp = true;
+      pos += atomSize;
+    }
+    return sawFtyp && pos === size;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function verifyDownloadedFile(filePath, clean, totalBytes) {
+  if (!fs.existsSync(filePath)) return false;
+  const size = fs.statSync(filePath).size;
+  if (totalBytes > 0 && size !== totalBytes) return false;
+  const fd = fs.openSync(filePath, 'r');
+  const head = Buffer.alloc(16);
+  try {
+    fs.readSync(fd, head, 0, 16, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  const lower = clean.toLowerCase();
+  if (lower.endsWith('.mp4') || lower.endsWith('.mov') || lower.endsWith('.m4v')) {
+    return head.includes(Buffer.from('ftyp')) && isCompleteMp4(filePath);
+  }
+  if (lower.endsWith('.zip')) return head[0] === 0x50 && head[1] === 0x4b;
+  if (lower.endsWith('.webm') || lower.endsWith('.mkv')) {
+    return head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
+  }
+  return true;
+}
+
 function registerDownloadHandler(ses) {
   if (!ses || downloadSessions.has(ses)) return;
   downloadSessions.add(ses);
@@ -285,25 +343,28 @@ function registerDownloadHandler(ses) {
       fs.mkdirSync(dir, { recursive: true });
       const raw = path.basename(String(item.getFilename() || 'download'));
       const clean = raw.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 180) || 'download';
-      const ext = path.extname(clean);
-      const base = ext ? clean.slice(0, -ext.length) : clean;
-      let candidate = clean;
-      for (let i = 1; fs.existsSync(path.join(dir, candidate)); i += 1) candidate = `${base} (${i})${ext}`;
-      const savePath = path.join(dir, candidate);
-      item.setSavePath(savePath);
+      // Electron writes directly to the save path. Use a hidden .part name so
+      // the final filename never exists as a half-downloaded file that a
+      // player or archive tool could open.
+      const partPath = path.join(dir, `.${clean}.${process.pid}-${randomUUID()}.part`);
+      item.setSavePath(partPath);
       item.once('done', (_doneEvent, state) => {
         try {
-          if (state !== 'completed') { fs.rmSync(savePath, { force: true }); return; }
-          const size = fs.existsSync(savePath) ? fs.statSync(savePath).size : 0;
-          const total = Number(item.getTotalBytes());
-          if (total > 0 && size !== total) { fs.rmSync(savePath, { force: true }); return; }
-          const fd = fs.openSync(savePath, 'r');
-          const head = Buffer.alloc(16);
-          try { fs.readSync(fd, head, 0, 16, 0); } finally { fs.closeSync(fd); }
-          const lower = candidate.toLowerCase();
-          if (lower.endsWith('.mp4') && !head.includes(Buffer.from('ftyp'))) { fs.rmSync(savePath, { force: true }); return; }
-          if (lower.endsWith('.zip') && !(head[0] === 0x50 && head[1] === 0x4b)) { fs.rmSync(savePath, { force: true }); return; }
-        } catch { /* keep completed file if verification cannot run */ }
+          if (state !== 'completed') { fs.rmSync(partPath, { force: true }); return; }
+          if (!verifyDownloadedFile(partPath, clean, Number(item.getTotalBytes()))) {
+            fs.rmSync(partPath, { force: true });
+            return;
+          }
+          const savePath = nextDownloadPath(dir, clean);
+          try {
+            fs.renameSync(partPath, savePath);
+          } catch {
+            fs.copyFileSync(partPath, savePath);
+            fs.rmSync(partPath, { force: true });
+          }
+        } catch {
+          try { fs.rmSync(partPath, { force: true }); } catch { /* ignore */ }
+        }
       });
     } catch { /* fall back to Electron default download path */ }
   });
@@ -329,10 +390,10 @@ function normalizePromptsPayload(raw) {
     if (!item || typeof item !== 'object') continue;
     const id = typeof item.id === 'string' ? item.id.slice(0, 80) : '';
     const type = item.type === 'approval' ? 'approval' : 'choice';
-    const title = typeof item.title === 'string' ? item.title.slice(0, 300) : '';
+    const title = typeof item.title === 'string' ? item.title.slice(0, 2000) : '';
     const options = Array.isArray(item.options)
       ? item.options.slice(0, 10)
-        .map((option) => ({ label: typeof option?.label === 'string' ? option.label.slice(0, 400) : '' }))
+        .map((option) => ({ label: typeof option?.label === 'string' ? option.label.slice(0, 1000) : '' }))
         .filter((option) => option.label)
       : [];
     if (!id || !options.length) continue;
@@ -360,6 +421,40 @@ function buildPendingPromptList() {
   }
   out.sort((a, b) => b.updatedAt - a.updatedAt);
   return out;
+}
+
+async function choosePendingPrompt(payload) {
+  try {
+    const accountId = normalizeAccountId(payload?.accountId);
+    if (!accountId) return { ok: false, error: '账号标识无效。' };
+    const entry = pendingPromptsByAccount.get(accountId);
+    if (!entry) return { ok: false, error: '该账号当前没有待处理的提示。' };
+    const promptId = String(payload?.promptId || '');
+    const prompt = entry.prompts.find((item) => item.id === promptId);
+    if (!prompt) return { ok: false, error: '这个提示已经失效，请刷新后重试。' };
+    const optionIndex = Number(payload?.optionIndex);
+    if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= prompt.options.length) {
+      return { ok: false, error: '选项无效。' };
+    }
+    let wc = null;
+    try {
+      wc = webContents.fromId(entry.senderId);
+    } catch { /* ignore */ }
+    if (!wc || wc.isDestroyed()) {
+      const win = cloudWindows.get(accountId);
+      wc = win && !win.isDestroyed() ? win.webContents : null;
+    }
+    if (!wc) return { ok: false, error: '该账号的 Muse 窗口未打开。' };
+    const script = `(() => {
+      const bridge = window.__museCampusPromptBridge;
+      if (!bridge || typeof bridge.choose !== 'function') return { ok: false, error: '页面桥不可用（可能不是 Muse 页面）。' };
+      return bridge.choose(${JSON.stringify(promptId)}, ${optionIndex});
+    })()`;
+    const result = await wc.executeJavaScript(script);
+    return result && typeof result === 'object' ? result : { ok: false, error: '页面没有返回结果。' };
+  } catch (error) {
+    return { ok: false, error: sanitizeErrorText(error?.message || error) };
+  }
 }
 
 function notifyPromptsChanged() {
@@ -1554,8 +1649,10 @@ function registerIpc() {
     getSettings: () => appSettings,
     saveSettings: () => saveAppSettings(),
     transport: createElectronTelegramTransport({ net, session, randomUUID }),
+    onChoosePrompt: (payload) => choosePendingPrompt(payload),
     getCampusUrl: () => (campusHostOrigin ? `${campusHostOrigin}/campus-prompts.html` : ''),
   });
+  void telegramNotifier.ensurePolling();
 
   const taskApproval = createTaskDeliveryApproval({
     app,
@@ -1937,39 +2034,7 @@ function registerIpc() {
     notifyPromptsChanged();
   });
   ipcMain.handle('prompts:list', () => buildPendingPromptList());
-  ipcMain.handle('prompts:choose', async (_event, payload) => {
-    try {
-      const accountId = normalizeAccountId(payload?.accountId);
-      if (!accountId) return { ok: false, error: '账号标识无效。' };
-      const entry = pendingPromptsByAccount.get(accountId);
-      if (!entry) return { ok: false, error: '该账号当前没有待处理的提示。' };
-      const promptId = String(payload?.promptId || '');
-      const prompt = entry.prompts.find((item) => item.id === promptId);
-      if (!prompt) return { ok: false, error: '这个提示已经失效，请刷新后重试。' };
-      const optionIndex = Number(payload?.optionIndex);
-      if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= prompt.options.length) {
-        return { ok: false, error: '选项无效。' };
-      }
-      let wc = null;
-      try {
-        wc = webContents.fromId(entry.senderId);
-      } catch { /* ignore */ }
-      if (!wc || wc.isDestroyed()) {
-        const win = cloudWindows.get(accountId);
-        wc = win && !win.isDestroyed() ? win.webContents : null;
-      }
-      if (!wc) return { ok: false, error: '该账号的 Muse 窗口未打开。' };
-      const script = `(() => {
-        const bridge = window.__museCampusPromptBridge;
-        if (!bridge || typeof bridge.choose !== 'function') return { ok: false, error: '页面桥不可用（可能不是 Muse 页面）。' };
-        return bridge.choose(${JSON.stringify(promptId)}, ${optionIndex});
-      })()`;
-      const result = await wc.executeJavaScript(script);
-      return result && typeof result === 'object' ? result : { ok: false, error: '页面没有返回结果。' };
-    } catch (error) {
-      return { ok: false, error: sanitizeErrorText(error?.message || error) };
-    }
-  });
+  ipcMain.handle('prompts:choose', async (_event, payload) => choosePendingPrompt(payload));
   ipcMain.handle('prompts:focus', async (_event, accountId) => {
     const id = normalizeAccountId(accountId);
     const account = id && accountsStore ? accountsStore.find(id) : null;

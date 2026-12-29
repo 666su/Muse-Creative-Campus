@@ -833,3 +833,10 @@
 - **问题**　作者在手机端看到 `runway10-full.mp4` 的“Allow Muse to upload this file and create a public link?”卡片一直停在 Needs approval；等待后仍未自动批准。根因是普通全局自动点击器刻意跳过 `A task needs review` 区域，而隐藏后台窗口又传了 `--muse-task-approval=0`，所以两段式卡片既不会被打开也不会被批准。
 - **修复**　`desktop/preload-cloud.cjs` 的全局自动授权在隐藏后台窗口（`--muse-task-approval=0`）中增加第二阶段处理：先点击 `Review` 展开卡片，再只批准同时满足以下条件的文件交付卡片——问题为上传文件并创建公开链接、公开范围为 `Anyone with the link can access this file`、有效期大于 0 且不超过 48 小时、文件扩展名为视频（mp4/mov/webm/mkv/m4v）或 ZIP、且文本不含财务/密码/权限/账号/登录/删除等敏感词。不符合条件的卡片只展开、不点 Allow。可见窗口仍沿用原有按账号 + 计划任务名记住的 ZIP 规则。
 - **验证**　在隐藏 Muse 页面注入与真实卡片结构一致的合成卡片：自动点击 Review 1 次、Allow 1 次，卡片标记 `data-muse-task-upload-auto-approved=1`；再注入含 `account-password.zip` 的敏感卡片：Review 1 次、Allow 0 次。真实页面中 `runway10-full.mp4` 卡片状态已变为 Allowed；另一个 ZIP 交付卡片也已被自动处理。`node --check desktop/preload-cloud.cjs` 通过。
+
+## 2026-12-29 · 修复下载未完成即可打开：临时 .part 文件 + 完整校验后再改名
+
+- **问题**　作者打开 `D:\save_files\muse\runway10-full.mp4` 播放到 6 秒报“无法访问你的本地存储”（0x80070323）。现场检查文件当时只有 11,646,823 字节，随后增长到 29,372,514 字节后停滞；目标大小为 40,063,530 字节（与 Muse 审批卡片中的 40063530 B 一致）。旧下载器直接写入最终文件名，导致用户打开的是尚未下载完的 MP4，播放器读到截断的 `mdat` 后报错。
+- **修复**　`desktop/main.mjs` 的 `will-download` 改为先写入隐藏的 `.part` 临时文件；下载完成后核对总字节数，MP4/MOV/M4V 校验 `ftyp` 并遍历顶层 atom 确认没有截断的 `mdat`，ZIP 校验 `PK`，WebM/MKV 校验 EBML 头；全部通过后再选择不冲突的最终文件名并改名。失败、取消或校验不通过时删除 `.part`，不再留下可被误打开的半成品。
+- **验证**　从隐藏 Muse 窗口触发真实下载：有效 MP4/ZIP/TXT 最终正常出现，截断的 MP4 被删除，下载目录没有 `.part` 残留；完整 09、10 成片通过新的 MP4 完整性检查，29,372,514 字节的半成品被判定为不完整。原来的半成品已从下载目录移到 `local/backups/runway10-full.partial-20261229-2228.mp4`，下载目录已清理。
+- **说明**　Muse 页面的下载链接已不在当前桌面窗口里，未自动重新下载 40 MB 成片；作者从 Muse 重新点击下载后，新流程会等文件完整并通过校验后才出现最终文件名。
