@@ -278,7 +278,7 @@ This repository is an entry for the **GeeksforGeeks × OpenAI "Build with Codex"
 pack — what was built with Codex, what was implemented and self-tested by DSH, and independent Codex verification —
 is recorded in:
 
-- [`docs/Build-with-Codex-参赛证据包.md`](docs/Build-with-Codex-参赛证据包.md) — eight-stage evidence package
+- [English competition evidence pack](docs/Build-with-Codex-Evidence.md) · [中文索引](docs/Build-with-Codex-参赛证据包.md)
 - [`docs/codex-evidence.md`](docs/codex-evidence.md) — dated work log with files, commands and results
 - [`AGENTS.md`](AGENTS.md) — repository rules and working agreements
 

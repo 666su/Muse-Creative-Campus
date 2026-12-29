@@ -409,3 +409,9 @@
 - **改动文件**：`desktop/main.mjs`（officeSource 检测）；本机 `campus/office.sqlite3`（重建，gitignore）、`office-worker-tokens.json`（本地秘密，未提交）；证据/交接文字。`local/MuseCreativeCampus/resources/app.asar` 重新打包部署（sha `5b8bc2d7…`），旧 asar 备份 `local/MuseCreativeCampusUpgradeBackup/20261228-1430-real-org-src/app.asar`。
 - **怎么验证的**：只读 SQL 查询：20 位成员（13 在岗、7 人才市场），三家公司的 `manager` 分别为 TechCircuit / TechCypress / TechBalsam；`node --test desktop/tests/*.test.mjs` 29/29 通过。真实应用 CDP 实测 `/api/campus/org/overview`：`source.dataKind=real`、companies=3、departments=8、在岗 13、人才市场 7、online=0；各公司经理与部门人数正确。`/api/campus/org/offices/<TechCircuit officeKey>/account-binding` 返回的绑定与本机账号 UUID 一致。
 - **未验证 / 已知边界**：真实 Muse 账号尚未在 Muse 云端环境配置「自定义连接器」指向本园区（前端目前只有本机 127.0.0.1，Muse 云端无法访问）；因此园区会议/派活任务不会被这些真实账号自动领取执行——这需要公网 HTTPS/tunnel + 每账号配置带 Worker Token 的 Muse 自定义连接器（或后续实现浏览器自动化）。待处理提示页仍按账号别名显示，尚未映射成成员姓名。
+
+## 2026-12-29 · Public competition evidence and demo check
+
+- Codex wrote the English evidence pack and Chinese index, linked them from the README, and checked the public baseline in an isolated worktree. GPT-6 was recorded for the review; the reasoning setting was unavailable.
+- Files: [English evidence](Build-with-Codex-Evidence.md), [Chinese index](Build-with-Codex-参赛证据包.md), the independent review and its handoff, this log, and the root README.
+- Node 24 passed 46 tests on the public baseline. A clean synthetic startup returned HTTP 200 for four entry pages and reported 24 employed members plus 76 in the talent pool. Separate approval-candidate results are attributed in the review. The local Muse prototype was inspected visually; the author reported animation defects that remain open. No binary release was built.
