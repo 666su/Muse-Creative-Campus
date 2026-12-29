@@ -95,7 +95,7 @@ function writeFakeService(base) {
     "if (cmd === 'start') {",
     "  writeState('active');",
     "  const spec = JSON.parse(fs.readFileSync(deployDir + '/public/mcc-office-connector.openapi.json', 'utf8'));",
-    "  if (spec.info.version === '0.6.1') {",
+    "  if (spec.info.version === '0.6.2') {",
     '    const db = new DatabaseSync(dbPath);',
     "    const cols = db.prepare('PRAGMA table_info(office_manager_messages)').all().map(c => c.name);",
     "    if (!cols.includes('read_at')) db.exec('ALTER TABLE office_manager_messages ADD COLUMN read_at INTEGER');",
@@ -196,7 +196,7 @@ test('synthetic apply then rollback with fake service preserves new writes and r
     assert.equal(applied.status, 0, applied.stderr || applied.stdout);
     const applyResult = JSON.parse(applied.stdout);
     assert.equal(applyResult.status, 'applied');
-    assert.equal(JSON.parse(fs.readFileSync(sandbox.publicSpec, 'utf8')).info.version, '0.6.1');
+    assert.equal(JSON.parse(fs.readFileSync(sandbox.publicSpec, 'utf8')).info.version, '0.6.2');
     assert.ok(fs.existsSync(path.join(backupDir, 'deployment.json')));
     assert.ok(fs.existsSync(path.join(backupDir, 'command-center.before-0.6.1.sqlite3')));
 
@@ -302,7 +302,7 @@ test('restore-backup rollback refuses after 0.6.1 accepted new writes', () => {
     assert.notEqual(blocked.status, 0);
     const failure = JSON.parse(blocked.stderr);
     assert.equal(failure.code, 'new_writes_present');
-    assert.equal(JSON.parse(fs.readFileSync(sandbox.publicSpec, 'utf8')).info.version, '0.6.1');
+    assert.equal(JSON.parse(fs.readFileSync(sandbox.publicSpec, 'utf8')).info.version, '0.6.2');
     assert.equal(fs.readFileSync(env.FAKE_SERVICE_STATE, 'utf8').trim(), 'active');
     const check = new DatabaseSync(sandbox.dbPath);
     assert.equal(check.prepare("SELECT COUNT(*) AS n FROM office_manager_messages WHERE id='msg2'").get().n, 1);

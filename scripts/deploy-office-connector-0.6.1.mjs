@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const BASELINE_VERSION = '0.6.0';
-export const CANDIDATE_VERSION = '0.6.1';
+export const CANDIDATE_VERSION = '0.6.2';
 export const KNOWN_DB_PATH = '/var/lib/mcc-company-cloud/data/command-center.db';
 export const DEFAULT_PUBLIC_SPEC_URL = 'https://mcc.techcircuit.site/mcc-office-connector.openapi.json';
 
@@ -31,10 +31,10 @@ export const BASELINE_FILES = {
 
 // LF-normalized SHA-256 of the candidate files in this worktree.
 export const CANDIDATE_FILES = {
-  'src/office-cloud-connector.js': 'a43d9384b6f2afe78e2493e45100c9e9da4158b1f4177200fcb6da58bfcde30b',
+  'src/office-cloud-connector.js': '7680c61b32baae0e6369633f1656a5784ac4e8e88188ba94854b5f46b77d62a7',
   'src/office-routes.js': 'ca496e9d49e8c242ef3997031a1ea34145fa023cb086193279521475fc387702',
-  'src/office-scheduler.js': '0b3f3941960a0a79d68cff85a4ddcdd5e303f3796a61914f667c01e9bf537dfd',
-  'public/mcc-office-connector.openapi.json': 'f3817a2992acf56ab78262f1b4bc0eb0aa864bf7831228fd326866f54b6a1ecc',
+  'src/office-scheduler.js': '24a034b46bd9e4621a80e0cd376e5afd2f7ea11bc78dbade6b77fdaf133f75cc',
+  'public/mcc-office-connector.openapi.json': '63184d4f37c9868bcb4cc905d72b052d71e429c133e315d309022df67f633dde',
 };
 
 export const BASELINE_OPERATIONS = {

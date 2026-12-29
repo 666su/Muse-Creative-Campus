@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "MCC Office",
-    "version": "0.6.1",
-    "description": "Claim and complete an office task assigned to the connected account, and let manager-role accounts read their managed scope, create ordinary tasks within it, cancel tasks that are still queued, and dismiss employees in their managed departments back to the talent pool. Cloud-connector task leases renew automatically while the assigned member remains employed; no manual renewal call is needed. Disabling the member or returning them to the talent pool stops renewal and cancels their active connector task. The 0.6.1 candidate keeps every 0.6.0 operation and adds pull-based member inbox messaging (readOfficeMessages, sendOfficeMessage, markOfficeMessageRead). A task created with createManagedOfficeTask is a queued task and is not an inbox message; it does not interrupt or wake a running employee. Existing queued tasks are not migrated or cancelled by these message actions. The API does not access Meta account credentials or manage approval settings."
+    "version": "0.6.2",
+    "description": "Claim and complete an office task assigned to the connected account, and let manager-role accounts read their managed scope, create ordinary tasks within it, cancel tasks that are still queued, and dismiss employees in their managed departments back to the talent pool. Cloud-connector task leases renew automatically while the assigned member remains employed; no manual renewal call is needed. Disabling the member or returning them to the talent pool stops renewal and cancels their active connector task. 0.6.2 keeps every 0.6.0 operation, the 0.6.1 pull-based inbox messaging actions, and makes an active assignment resumable: claimOfficeTask returns the same job with its prompt and lease fields when the original connector still owns it, so a worker that lost local context can recover without creating a second task. A task created with createManagedOfficeTask is a queued task and is not an inbox message; it does not interrupt or wake a running employee. Existing queued tasks are not migrated or cancelled by these message actions. The API does not access Meta account credentials or manage approval settings."
   },
   "servers": [{ "url": "/" }],
   "security": [{ "mccWorkerToken": [] }],
@@ -38,7 +38,7 @@
       "post": {
         "operationId": "claimOfficeTask",
         "summary": "Claim and start one assigned office task",
-        "description": "Write. Call only for an authorized office workflow. A successful claim reserves a single task until leaseUntil (30 minutes by default); cloud-connector leases renew automatically while the assigned member remains employed, so long-running tasks need no manual renewal call. If no task is returned, no new work was assigned. If the result has an activeJobId, do not restart that task. For manager_plan, return a JSON string with only the authorized proposals using the supplied expectedResult structure. For an ordinary meeting turn, return only the requested text.",
+        "description": "Write. Call only for an authorized office workflow. A successful claim reserves a single task until leaseUntil (30 minutes by default); cloud-connector leases renew automatically while the assigned member remains employed, so long-running tasks need no manual renewal call. If no task is returned, no new work was assigned. If the result has an activeJobId with a non-null job and resumed=true, this is the SAME assignment owned by this connector (for example after losing local context); use the returned prompt and leaseId/leaseVersion to continue or complete that one task, without creating or executing a second task. If activeJobId is present but job is null, do not restart that task. For manager_plan, return a JSON string with only the authorized proposals using the supplied expectedResult structure. For an ordinary meeting turn, return only the requested text.",
         "responses": {
           "200": {
             "description": "New assignment, idle result, or a prior assignment that remains active",
@@ -51,6 +51,7 @@
                     "state": { "type": "string", "enum": ["idle", "leased", "running", "uncertain"] },
                     "activeJobId": { "type": "string", "format": "uuid" },
                     "job": { "$ref": "#/components/schemas/Assignment" },
+                    "resumed": { "type": "boolean", "description": "True when job is the same active assignment returned for recovery; resume it once instead of creating a new task." },
                     "messaging": { "$ref": "#/components/schemas/MessagingHint" }
                   }
                 }

@@ -341,6 +341,20 @@ export class OfficeScheduler {
    if(m.home_department!==department.id&&(managedCompany==null||managedCompany!==department.company_id))fail('department permission denied',403);
   }
  activeJob(member) { return this.db.prepare(`SELECT * FROM office_jobs WHERE assigned_member=? AND state IN (${ACTIVE})`).get(member); }
+  activeJobWork(member) {
+    const job=this.activeJob(member);
+    if(!job)return null;
+    return {
+      id:job.id,
+      departmentId:job.department_id,
+      title:unprotectField(job.title),
+      prompt:unprotectField(job.prompt),
+      mode:job.mode,
+      leaseId:job.lease_id,
+      leaseVersion:job.lease_version,
+      leaseUntil:job.lease_until,
+    };
+  }
  transferFor(member) {return this.db.prepare("SELECT * FROM office_transfers WHERE member_id=? AND state='active'").get(member);}
  effectiveDepartment(member) {return this.transferFor(member.id)?.destination_id??member.home_department;}
  canExecute(member) {return memberCanExecute(member);}

@@ -34,13 +34,41 @@ function connectorMessaging(office, actor) {
   return { ...messagingHint, unreadCount };
 }
 
+function withPlanning(office, actor, work) {
+  if (work.mode !== 'manager_plan') return work;
+  const { department, members, directory, borrowable } = office.managerSnapshot(actor);
+  return {
+    ...work,
+    planning: {
+      department, members, directory, borrowable,
+      expectedResult: {
+        tasks: [{ title: 'Task title', prompt: 'Task scope', priority: 0, targetMemberId: null }],
+        transfers: [{ memberId: 'Employee ID', durationMinutes: 60 }],
+        messages: [{ recipientId: 'Manager ID', content: 'Coordination message' }],
+        decisions: [{ transferId: 'Transfer ID', decision: 'approve' }],
+        meetings: [{ title: 'Meeting title', agenda: 'Agenda', participantIds: ['Colleague ID'] }],
+      },
+    },
+  };
+}
+
 export function claimConnectorTask(office, actor) {
   return office.tx(() => {
     connectorMember(office, actor);
     const device = instanceId(actor);
     const heartbeat = office.heartbeat(actor, { instanceId: device, presence: 'ready' });
     if (heartbeat.activeJobId) {
-      return { state: heartbeat.state, activeJobId: heartbeat.activeJobId, job: null, messaging: connectorMessaging(office, actor) };
+      const row = office.activeJob(actor);
+      if (row && row.id === heartbeat.activeJobId && isCloudConnectorInstance(actor, row.lease_instance)) {
+        return {
+          state: heartbeat.state,
+          activeJobId: heartbeat.activeJobId,
+          job: withPlanning(office, actor, office.activeJobWork(actor)),
+          resumed: true,
+          messaging: connectorMessaging(office, actor),
+        };
+      }
+      return { state: heartbeat.state, activeJobId: heartbeat.activeJobId, job: null, resumed: false, messaging: connectorMessaging(office, actor) };
     }
 
     const { job } = office.claim(actor, { instanceId: device });
@@ -48,20 +76,7 @@ export function claimConnectorTask(office, actor) {
     const { leaseUntil } = office.transition(actor, job.id, {
       instanceId: device, leaseId: job.leaseId, leaseVersion: job.leaseVersion,
     }, 'start', { leaseMs: CONNECTOR_LEASE_MS });
-    const work = { ...job, leaseUntil };
-    if (job.mode === 'manager_plan') {
-      const { department, members, directory, borrowable } = office.managerSnapshot(actor);
-      work.planning = {
-        department, members, directory, borrowable,
-        expectedResult: {
-          tasks: [{ title: 'Task title', prompt: 'Task scope', priority: 0, targetMemberId: null }],
-          transfers: [{ memberId: 'Employee ID', durationMinutes: 60 }],
-          messages: [{ recipientId: 'Manager ID', content: 'Coordination message' }],
-          decisions: [{ transferId: 'Transfer ID', decision: 'approve' }],
-          meetings: [{ title: 'Meeting title', agenda: 'Agenda', participantIds: ['Colleague ID'] }],
-        },
-      };
-    }
+    const work = withPlanning(office, actor, { ...job, leaseUntil });
     return { state: 'running', job: work, messaging: connectorMessaging(office, actor) };
   });
 }

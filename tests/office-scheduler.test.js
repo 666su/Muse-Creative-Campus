@@ -287,7 +287,11 @@ test('Muse cloud connector completes an authorized meeting without a desktop wor
   assert.ok(job.leaseUntil-Date.now()>9*60*1000);
   const duplicate=await call(claim,{},chair.workerToken);
   assert.equal(duplicate.activeJobId,job.id);
-  assert.equal(duplicate.job,null);
+  assert.equal(duplicate.resumed,true);
+  assert.equal(duplicate.job.id,job.id);
+  assert.equal(duplicate.job.leaseId,job.leaseId);
+  assert.equal(duplicate.job.leaseVersion,job.leaseVersion);
+  assert.equal(duplicate.job.planning.department.id,d.id);
   await finish(job,{result:'Unrelated result'},employee.workerToken,404);
   const proposal={result:JSON.stringify({meetings:[{title:'Rollout review',agenda:'Confirm readiness',participantIds:[employee.id]}]})};
   assert.equal((await finish(job,proposal,chair.workerToken)).planStatus,'applied');
@@ -331,9 +335,13 @@ test('Muse cloud connector honors native device fencing and auto-renews while th
  f.advance(91000);
  assert.equal(o.snapshot().jobs.find(j=>j.id===task.id).state,'running');
  f.advance(job.leaseUntil-f.now+1);
- const still=claimConnectorTask(o,employee.id);
- assert.equal(still.state,'running');
- assert.equal(still.activeJobId,task.id);
+  const still=claimConnectorTask(o,employee.id);
+  assert.equal(still.state,'running');
+  assert.equal(still.activeJobId,task.id);
+  assert.equal(still.resumed,true);
+  assert.equal(still.job.id,task.id);
+  assert.equal(still.job.prompt,'private task instructions');
+  assert.equal(still.job.leaseId,job.leaseId);
  let stored=f.db.prepare('SELECT state,lease_until FROM office_jobs WHERE id=?').get(task.id);
  assert.equal(stored.state,'running');
  assert.ok(stored.lease_until>f.now);
@@ -1110,12 +1118,12 @@ test('unreadOnly drains oldest unread beyond the newest 100 inbox messages',()=>
  assert.throws(()=>o.listMessages(e.id,{unreadOnly:'maybe'}),/invalid unreadOnly/);
 }));
 
-test('connector OpenAPI 0.6.1 preserves all 7 live 0.6.0 operations and adds 3 inbox actions',()=>{
+test('connector OpenAPI 0.6.2 preserves all 7 live 0.6.0 operations and adds 3 inbox actions',()=>{
  const testDir=path.dirname(fileURLToPath(import.meta.url));
  const live=JSON.parse(fs.readFileSync(path.join(testDir,'fixtures','office-connector-live-v0.6.0.json'),'utf8'));
  const candidate=JSON.parse(fs.readFileSync(path.join(testDir,'..','public','mcc-office-connector.openapi.json'),'utf8'));
  assert.equal(live.info.version,'0.6.0');
- assert.equal(candidate.info.version,'0.6.1');
+  assert.equal(candidate.info.version,'0.6.2');
  const expectedLive={
   '/api/office/worker/self':{get:'checkOfficeConnectorIdentity'},
   '/api/office/worker/connector/claim':{post:'claimOfficeTask'},
@@ -1137,6 +1145,9 @@ test('connector OpenAPI 0.6.1 preserves all 7 live 0.6.0 operations and adds 3 i
    if(p==='/api/office/worker/connector/claim'&&m==='post'){
     assert.deepEqual(normalized.responses['200'].content['application/json'].schema.properties.messaging,{$ref:'#/components/schemas/MessagingHint'});
     delete normalized.responses['200'].content['application/json'].schema.properties.messaging;
+    assert.ok(normalized.responses['200'].content['application/json'].schema.properties.resumed);
+    delete normalized.responses['200'].content['application/json'].schema.properties.resumed;
+    normalized.description=liveOp.description;
    }
    assert.deepEqual(normalized,liveOp,`${m.toUpperCase()} ${p} changed beyond the allowlisted additive claim messaging property`);
   }
