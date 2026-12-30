@@ -4,15 +4,15 @@
 
 ### Windows desktop
 
-- **Waiting choices can be set aside locally.** Each waiting choice card now offers **Cancel (hide local card only)**. It only hides the card from the local pending list; it does not answer, choose, or cancel anything in Muse, which may still be waiting. The hidden card stays available under the local hidden list and can be restored at any time. The local hide belongs to this page/card lifecycle: refreshing or reopening may show a still-waiting card again instead of hiding a new question with the same wording. A choice or approval already sent or in progress cannot be hidden this way.
-- **Pending choices are cleared only by explicit page completion evidence.** Clicking an option is treated as sent, not completed. A card stays locked and is removed automatically only after a fresh snapshot from the same account and page shows that it is no longer pending, all of its options are inoperable, and the same card has an independent submitted/completed marker. If the card disappears without that evidence, becomes stale, disconnects, or has only a temporary selected/pressed state while other options remain usable, it stays **unconfirmed**. After 15 seconds without confirmation the message changes to explain that confirmation timed out and asks you to check the original Muse window; it remains locked, is not sent again, and is not hidden automatically. A later reliable confirmation can still clear it. Approval cards have no observable success evidence yet and stay honestly unconfirmed rather than claiming success.
-- **Electron test copies include runtime dependencies and check them first.** Test fixtures now copy the production dependency closure into their isolated app copy and resolve the updater dependency before launching Electron. If a dependency is missing, the fixture stops with a clear terminal error instead of opening a native missing-module error dialog. This changes only the isolated test copies, not the installed app.
+- **Waiting choices can be set aside and restored.** The card can be hidden only from the local pending list and restored at any time, while Muse may still be waiting for an answer. Refreshing the campus keeps the same card hidden, but reopening the original Muse page may show a still-waiting card again.
+- **A card is cleared only after explicit confirmation from the page.** Clicking an option does not clear the card, which is removed only after explicit confirmation from the page. If confirmation is still missing after 15 seconds, the card stays locked and tells you to check the original Muse window so the action is not repeated.
+- **Electron test copies include runtime dependencies and check them before launch.** If a dependency is missing, the test stops with a clear terminal error, and only isolated test copies are affected.
 
 ### 中文概览
 
-- **等待你选择可取消（仅收起本机卡、可恢复，Muse 未被作答）。** 每张“等待你选择”卡片现在都有**取消（仅收起本机卡片）**入口。它只从本机待处理列表隐藏卡片，不会在 Muse 中代替你选择、作答或取消，Muse 页面仍可能在等待；已收起的卡片会留在本机的已收起列表里，可随时恢复显示。本机收起只作用于这次页面/卡片生命周期：刷新或重开时，仍在等待的卡片可能再次出现，不会把同样文案的新问题一并隐藏；已送出或正在处理的选择与授权不能用这种方式掩盖。
-- **有明确页面完成才收尾，超时提示未确认并避免重复。** 点击选项只表示已送出，不代表完成。卡片会保持锁定，只有来自同账号、同一页面的新状态同时显示该卡不再待选、所有选项已不可操作，并且同一张卡带有独立的已提交/完成标记时，才会自动移除。如果卡片只是消失、状态过旧、窗口断开，或者仅有临时选中/按下状态而其他选项仍可操作，都会保持**未确认**；15 秒仍未确认时，文案会改为提示超时并请到原 Muse 窗口核对，卡片继续锁定，不自动重发，也不自动隐藏；之后收到可靠确认仍可正常清除。授权卡目前没有可观测的成功证据，只如实保持未确认，不宣称成功。
-- **修复测试副本带齐更新依赖并先预检。** 测试夹具现在会把生产依赖完整复制到隔离测试副本，并在启动 Electron 前检查更新依赖是否可解析；缺少依赖时会直接给出清楚的终端错误，不再启动 Electron 弹出缺少模块的原生错误窗。此改动只影响隔离测试副本，不改正式安装版。
+- **等待你选择可以收起并恢复。** 卡片只会从本机待处理列表隐藏并可随时恢复，Muse 仍可能在等待你的选择。刷新园区不会重新弹出同一张卡，重新打开原 Muse 页面则可能再次看到仍在等待的卡片。
+- **只有页面明确确认后才会清除卡片。** 点击选项不会直接清除卡片，只有收到页面明确确认后才会移除。如果 15 秒后仍没有确认，卡片会保持锁定并提示到原 Muse 窗口核对，避免重复执行。
+- **测试副本会补齐运行依赖并在启动前预检。** 测试副本会补齐运行依赖并在启动前预检，缺少依赖时直接给出清楚的终端错误并停止。此改动只影响隔离测试副本。
 
 ## 0.3.3 · Safer remote configuration and data-directory switching
 
