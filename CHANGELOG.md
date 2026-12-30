@@ -1,18 +1,18 @@
 # Changelog · 更新日志
 
-## Unreleased · 未发布
+## 0.3.4 · Safer Muse prompt confirmation and test fixtures
 
 ### Windows desktop
 
-- **Waiting choices can be set aside and restored.** The card can be hidden only from the local pending list and restored at any time, while Muse may still be waiting for an answer. Refreshing the campus keeps the same card hidden, but reopening the original Muse page may show a still-waiting card again.
-- **A card is cleared only after explicit confirmation from the page.** Clicking an option does not clear the card, which is removed only after explicit confirmation from the page. If confirmation is still missing after 15 seconds, the card stays locked and tells you to check the original Muse window so the action is not repeated.
-- **Electron test copies include runtime dependencies and check them before launch.** If a dependency is missing, the test stops with a clear terminal error, and only isolated test copies are affected.
+- **Waiting choices can be set aside and restored.** A waiting-choice card can be hidden only from the local pending list and restored at any time, while Muse may still be waiting for an answer. Refreshing the campus keeps the same card hidden, but reopening the original Muse page may show a still-waiting card again. Approval cards and cards already being sent or processed cannot be hidden locally.
+- **A card is cleared only after the Muse page confirms a matched state.** If confirmation is still missing after 15 seconds, the card stays locked and asks you to check the original Muse window.
+- **Electron test copies include runtime dependencies and check them before launch.** If a dependency is missing, the test stops with a clear terminal error instead of opening an Electron error window. Only isolated test copies are affected.
 
 ### 中文概览
 
-- **等待你选择可以收起并恢复。** 卡片只会从本机待处理列表隐藏并可随时恢复，Muse 仍可能在等待你的选择。刷新园区不会重新弹出同一张卡，重新打开原 Muse 页面则可能再次看到仍在等待的卡片。
-- **只有页面明确确认后才会清除卡片。** 点击选项不会直接清除卡片，只有收到页面明确确认后才会移除。如果 15 秒后仍没有确认，卡片会保持锁定并提示到原 Muse 窗口核对，避免重复执行。
-- **测试副本会补齐运行依赖并在启动前预检。** 测试副本会补齐运行依赖并在启动前预检，缺少依赖时直接给出清楚的终端错误并停止。此改动只影响隔离测试副本。
+- **等待你选择可以收起并恢复。** 等待选择的卡片只会从本机待处理列表隐藏并可随时恢复，Muse 仍可能在等待你的选择。刷新园区不会重新弹出同一张卡，重新打开原 Muse 页面则可能再次看到仍在等待的卡片。授权卡以及已送出或处理中的卡片不可在本地收起。
+- **收到 Muse 页面明确确认后才会清除卡片。** 15 秒后仍无确认，卡片会提示到原窗口核对并保持锁定。
+- **测试副本会在启动前预检运行依赖。** 缺少依赖时直接给出清楚的终端错误并停止，不再弹出 Electron 错误窗。此改动只影响隔离测试副本。
 
 ## 0.3.3 · Safer remote configuration and data-directory switching
 
