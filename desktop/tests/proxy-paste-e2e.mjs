@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { connect } from '../../campus/frontend/test/cdp-client.mjs';
+import { checkElectronMainDependencies, copyRuntimeDependencies } from './e2e-runtime.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
@@ -87,6 +88,7 @@ function copyAppToLocal() {
   copyFiltered('scripts');
   copyFiltered('public');
   fs.copyFileSync(path.join(PROJECT_ROOT, 'package.json'), path.join(APP_DIR, 'package.json'));
+  copyRuntimeDependencies({ projectRoot: PROJECT_ROOT, appDir: APP_DIR });
 }
 
 function ensureElectronRuntime() {
@@ -373,10 +375,11 @@ async function launchElectron({ userData, targetUrl, echoUrl }) {
   env.MUSE_CAMPUS_CLOUD_URL = targetUrl;
   env.MUSE_CAMPUS_PROXY_TEST_ECHO_URL = echoUrl;
   env.MUSE_CAMPUS_E2E_RUN = RUN_ID;
+  checkElectronMainDependencies(APP_DIR);
   const child = spawn(
     ELECTRON_EXE,
     [APP_DIR, `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', '--disable-gpu'],
-    { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false },
+    { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
   );
   let log = '';
   const capture = (chunk) => {

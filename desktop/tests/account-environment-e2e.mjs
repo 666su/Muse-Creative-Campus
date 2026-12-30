@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { connect } from '../../campus/frontend/test/cdp-client.mjs';
 import { deriveBrowserProfile } from '../account-environment.mjs';
+import { checkElectronMainDependencies, copyRuntimeDependencies } from './e2e-runtime.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
@@ -114,6 +115,7 @@ function copyAppToLocal() {
   copyFiltered('scripts');
   copyFiltered('public');
   fs.copyFileSync(path.join(PROJECT_ROOT, 'package.json'), path.join(APP_DIR, 'package.json'));
+  copyRuntimeDependencies({ projectRoot: PROJECT_ROOT, appDir: APP_DIR });
 }
 
 function ensureElectronRuntime() {
@@ -330,10 +332,11 @@ async function launchElectron({ userData, targetUrl }) {
   env.MUSE_CAMPUS_DESKTOP_USERDATA = userData;
   env.MUSE_CAMPUS_CLOUD_URL = targetUrl;
   env.MUSE_CAMPUS_E2E_RUN = RUN_ID;
+  checkElectronMainDependencies(APP_DIR);
   const child = spawn(ELECTRON_EXE, [APP_DIR, `--remote-debugging-port=${port}`, '--disable-gpu'], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: false,
+    windowsHide: true,
   });
   let log = '';
   const capture = (chunk) => {
@@ -959,6 +962,7 @@ async function main() {
       `logBytes=${combinedLogs.length}`,
     );
   } catch (error) {
+    failed += 1;
     console.error(`\nE2E aborted: ${error?.stack || error}`);
     if (DEBUG && app) console.error(app.getLog().slice(-3000));
   } finally {

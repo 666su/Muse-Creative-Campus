@@ -19,6 +19,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { connect } from '../../campus/frontend/test/cdp-client.mjs';
 import { seedDemoDatabase } from '../../scripts/seed-campus-org-demo.mjs';
 import { officeKeyForMemberId } from '../../src/office-scheduler.js';
+import { checkElectronMainDependencies, copyRuntimeDependencies } from './e2e-runtime.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
@@ -94,6 +95,7 @@ function copyAppToLocal() {
   copyFiltered('scripts');
   copyFiltered('public');
   fs.copyFileSync(path.join(PROJECT_ROOT, 'package.json'), path.join(APP_DIR, 'package.json'));
+  copyRuntimeDependencies({ projectRoot: PROJECT_ROOT, appDir: APP_DIR });
 }
 function ensureElectronRuntime() {
   if (fs.existsSync(ELECTRON_EXE)) return;
@@ -265,6 +267,7 @@ async function launchElectron({ targetUrl }) {
   env.MUSE_CAMPUS_DESKTOP_USERDATA = USER_DATA;
   env.MUSE_CAMPUS_CLOUD_URL = targetUrl;
   env.MUSE_CAMPUS_E2E_RUN = RUN_ID;
+  checkElectronMainDependencies(APP_DIR);
   // Isolated test window only: software WebGL + disable Windows native
   // occlusion so the 3D scene is not treated as hidden on cold start. This
   // does not change production window/background behavior.
@@ -277,7 +280,7 @@ async function launchElectron({ targetUrl }) {
     '--disable-backgrounding-occluded-windows',
     '--disable-features=CalculateNativeWinOcclusion',
   ], {
-    env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false,
+    env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   let log = '';
   const capture = (chunk) => { log += chunk.toString('utf8'); if (log.length > 120000) log = log.slice(-100000); };
