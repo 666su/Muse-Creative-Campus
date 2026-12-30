@@ -208,27 +208,27 @@ test('remote authority mode explicitly marks non-org campus APIs unavailable and
   }
 });
 
-test('remote campus config requires HTTPS/loopback and a server-side token without echoing it', () => {
-  assert.equal(resolveRemoteCampusConfig({}), null);
-  assert.equal(resolveRemoteCampusConfig({
+test('remote campus config requires HTTPS/loopback and a server-side token without echoing it', async () => {
+  assert.equal(await resolveRemoteCampusConfig({}), null);
+  assert.equal((await resolveRemoteCampusConfig({
     MUSE_CAMPUS_REMOTE_BACKEND_URL: 'https://mcc.example.test/',
     MUSE_CAMPUS_REMOTE_OWNER_TOKEN: 'secret-token-value',
-  }).backendUrl, 'https://mcc.example.test');
-  assert.equal(resolveRemoteCampusConfig({
+  })).backendUrl, 'https://mcc.example.test');
+  assert.equal((await resolveRemoteCampusConfig({
     MUSE_CAMPUS_REMOTE_BACKEND_URL: 'http://127.0.0.1:47321',
     MUSE_CAMPUS_REMOTE_OWNER_TOKEN_FILE: '/tmp/token-file',
-  }, () => 'file-token-value\n').ownerToken, 'file-token-value');
-  assert.throws(() => resolveRemoteCampusConfig({
+  }, () => 'file-token-value\n')).ownerToken, 'file-token-value');
+  await assert.rejects(() => resolveRemoteCampusConfig({
     MUSE_CAMPUS_REMOTE_BACKEND_URL: 'http://example.test',
     MUSE_CAMPUS_REMOTE_OWNER_TOKEN: 'secret-token-value',
   }), error => /HTTPS/.test(error.message) && !error.message.includes('secret-token-value'));
-  assert.throws(() => resolveRemoteCampusConfig({
+  await assert.rejects(() => resolveRemoteCampusConfig({
     MUSE_CAMPUS_REMOTE_BACKEND_URL: 'https://mcc.example.test',
   }), error => /required/.test(error.message));
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-campus-'));
   try {
     const missingFile = path.join(base, 'missing-token');
-    assert.throws(() => resolveRemoteCampusConfig({
+    await assert.rejects(() => resolveRemoteCampusConfig({
       MUSE_CAMPUS_REMOTE_BACKEND_URL: 'https://mcc.example.test',
       MUSE_CAMPUS_REMOTE_OWNER_TOKEN_FILE: missingFile,
     }), error => /cannot read/.test(error.message) && !error.message.includes(missingFile));

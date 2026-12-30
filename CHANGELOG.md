@@ -1,5 +1,17 @@
 # Changelog · 更新日志
 
+## 0.3.3 · Safer remote configuration and data-directory switching
+
+### Windows desktop
+
+- **Remote endpoint and owner token are saved atomically under OS secure storage.** Packaged builds store both together as one `safeStorage` ciphertext in `remote-campus.json` v2 and replace it atomically; a failed save leaves the previous configuration intact and an explicitly configured launch still connects, with a non-secret status warning. Existing userData and 0.3.2 v1 `remote-campus.json` + `remote-owner-token.txt` files are preserved and remain readable without modification. Only a later launch started again with explicit remote configuration migrates the v1 pair to v2; ordinary launches reuse it read-only. The old plaintext token file is left in place but ignored once v2 exists, including when v2 is damaged or cannot be decrypted (then the app falls back to local mode). Development launches can connect from explicit environment variables but do not read or write persisted remote configuration by default. Older v1-only builds treat v2 as invalid and fall back to local mode.
+- **Switching back to the standard data directory resets its pointer.** Explicitly choosing the standard `MUSE_CAMPUS_DESKTOP_USERDATA` directory atomically replaces an existing custom `data-directory.json` pointer with a standard-directory pointer; after restarting without an override, the app continues using the standard default directory instead of following the old location. Pointer updates use a same-directory temporary file and atomic rename; a failed write preserves the previous valid pointer and a later retry converges. A valid pointer to an existing custom directory is still retained.
+
+### 中文概览
+
+- **远程地址与 owner token 在系统安全存储下原子保存。** 打包版把两者一起保存为 `remote-campus.json` v2 的单个 `safeStorage` 密文并原子替换；保存失败时旧配置不变，显式配置启动仍可连接，并记录不含私密的状态警告。已有用户数据及 0.3.2 的 v1 `remote-campus.json` 与 `remote-owner-token.txt` 会保留并保持只读兼容；只有在之后再次以显式远端配置启动时才会迁移保存为 v2，普通启动仅只读复用 v1。旧明文令牌文件保留不删，一旦存在 v2 就被忽略，v2 损坏或无法解密时回落到本地模式。开发版可用显式环境变量连接，但默认不读取也不写入持久化远程配置。只理解 v1 的旧版本会把 v2 视为无效并回落本地模式。
+- **切回标准数据目录会重置指针。** 显式选择标准 `MUSE_CAMPUS_DESKTOP_USERDATA` 目录时，会以原子替换把已有的自定义 `data-directory.json` 指针改为标准目录指针；之后在无覆盖环境变量下重启，仍继续使用标准默认目录，不再被旧目录导回。指针通过同目录临时文件和原子重命名更新；写入失败时保留原有有效指针，后续重试可收敛；指向有效自定义目录的既有指针继续保留。
+
 ## 0.3.2 · Keep real data and remote configuration across updates
 
 ### Windows desktop

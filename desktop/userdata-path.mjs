@@ -12,6 +12,7 @@
 // main.mjs calls this helper only when app.isPackaged is true.
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 
 export const DEFAULT_USER_DATA_DIR_NAME = 'muse-creative-campus';
 export const USER_DATA_POINTER_FILE = 'data-directory.json';
@@ -30,13 +31,46 @@ function samePath(a, b) {
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
+function pointerSnapshot(appDataPath, readFile) {
+  let text;
+  try {
+    text = readFile(userDataPointerFile(appDataPath));
+  } catch {
+    return { present: false, valid: false, userDataDir: '' };
+  }
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed?.version === 1 && typeof parsed.userDataDir === 'string') {
+      const remembered = parsed.userDataDir.trim();
+      if (remembered && path.isAbsolute(remembered)) {
+        return { present: true, valid: true, userDataDir: path.resolve(remembered) };
+      }
+    }
+  } catch { /* corrupt pointer: present, but not usable */ }
+  return { present: true, valid: false, userDataDir: '' };
+}
+
+function writePointerAtomic(file, userDataDir, { mkdirSync, writeFile, renameSync, unlinkSync }) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${randomBytes(4).toString('hex')}`;
+  try {
+    writeFile(tmp, `${JSON.stringify({ version: 1, userDataDir }, null, 2)}\n`);
+    renameSync(tmp, file);
+  } catch (error) {
+    try { unlinkSync(tmp); } catch { /* best-effort cleanup; the old pointer is untouched */ }
+    throw error;
+  }
+}
+
 export function resolveDesktopUserData({
   env = process.env,
   appDataPath = '',
   existsSync = fs.existsSync,
   mkdirSync = fs.mkdirSync,
   readFile = (file) => fs.readFileSync(file, 'utf8'),
-  writeFile = (file, text) => fs.writeFileSync(file, text, 'utf8'),
+  writeFile = (file, text) => fs.writeFileSync(file, text, { encoding: 'utf8', mode: 0o600 }),
+  renameSync = fs.renameSync,
+  unlinkSync = fs.unlinkSync,
 } = {}) {
   if (!appDataPath || !path.isAbsolute(String(appDataPath))) return '';
   const fallbackDir = defaultUserDataDir(appDataPath);
@@ -44,28 +78,41 @@ export function resolveDesktopUserData({
 
   if (raw) {
     const target = path.resolve(raw);
-    // An explicit override always wins. Remember only non-default overrides;
-    // writing a pointer back to the default directory would be redundant.
-    if (!samePath(target, fallbackDir)) {
-      try {
-        mkdirSync(fallbackDir, { recursive: true });
-        writeFile(
-          userDataPointerFile(appDataPath),
-          `${JSON.stringify({ version: 1, userDataDir: target }, null, 2)}\n`,
-        );
-      } catch { /* an unwritable pointer must not prevent the explicit override from starting */ }
+    const pointerFile = userDataPointerFile(appDataPath);
+    const pointer = pointerSnapshot(appDataPath, readFile);
+    const writer = { mkdirSync, writeFile, renameSync, unlinkSync };
+    if (samePath(target, fallbackDir)) {
+      // Explicitly choosing the standard directory must reset a previously
+      // remembered custom directory, otherwise the next plain launch would
+      // follow the stale pointer back to the old location. If no pointer
+      // exists, do not create a redundant one.
+      const alreadyDefault = pointer.valid && samePath(pointer.userDataDir, fallbackDir);
+      if (pointer.present && !alreadyDefault) {
+        try {
+          writePointerAtomic(pointerFile, fallbackDir, writer);
+        } catch { /* explicit directory still starts; the old valid pointer stays for retry */ }
+      }
+    } else {
+      const alreadyRemembered = pointer.valid && samePath(pointer.userDataDir, target);
+      if (!alreadyRemembered) {
+        try {
+          writePointerAtomic(pointerFile, target, writer);
+        } catch { /* explicit directory still starts; the old valid pointer stays for retry */ }
+      }
     }
     return target;
   }
 
+  const pointer = pointerSnapshot(appDataPath, readFile);
+  if (!pointer.valid) return '';
+  // A pointer to the default directory is equivalent to having no override;
+  // keeping it in the file lets an explicit custom -> standard switch use an
+  // atomic replacement instead of a non-atomic delete.
+  if (samePath(pointer.userDataDir, fallbackDir)) return '';
   try {
-    const parsed = JSON.parse(readFile(userDataPointerFile(appDataPath)));
-    if (parsed?.version !== 1 || typeof parsed.userDataDir !== 'string') return '';
-    const remembered = String(parsed.userDataDir).trim();
-    if (!remembered || !path.isAbsolute(remembered)) return '';
-    if (!existsSync(remembered)) return '';
-    return path.resolve(remembered);
+    if (!existsSync(pointer.userDataDir)) return '';
   } catch {
     return '';
   }
+  return pointer.userDataDir;
 }

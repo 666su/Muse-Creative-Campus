@@ -681,8 +681,17 @@ async function startCampusChain() {
     accountStationOrigin = '';
   }
   const stationUrl = accountStationOrigin || 'http://127.0.0.1:47820';
-  const remoteConfig = resolveRemoteCampusConfig(process.env, undefined, { userDataDir: userData });
+  const remoteConfig = await resolveRemoteCampusConfig(process.env, undefined, {
+    // Development runs may explicitly connect to a remote backend, but only
+    // packaged builds read or write the saved configuration in userData.
+    userDataDir: app.isPackaged ? userData : '',
+    safeStorage,
+    persist: app.isPackaged,
+  });
   if (remoteConfig) {
+    if (remoteConfig.persistence === 'storage-unavailable' || remoteConfig.persistence === 'write-failed') {
+      console.warn('[desktop] remote configuration is active for this launch, but secure persistence was not updated; existing saved configuration was left unchanged.');
+    }
     // Remote authority mode: no local campus backend, no local OfficeScheduler
     // and no second office.sqlite3 writer. The VPS owner token stays in the
     // main process; the renderer only sees the local desktop operator token,
