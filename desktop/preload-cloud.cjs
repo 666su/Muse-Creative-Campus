@@ -240,9 +240,24 @@ if (env && typeof env === 'object') {
     /^同意$/,
   ];
   const DENY_PATTERN = /deny|reject|decline|cancel|never|block|拒绝|取消|不允许|不批准|禁止/i;
+  const PAGE_ID = (() => {
+    try {
+      if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+        return `p-${globalThis.crypto.randomUUID()}`;
+      }
+    } catch { /* ignore */ }
+    return `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  })();
+  const REPORT_HEARTBEAT_MS = 5000;
+  const ANSWERED_ATTR_STATE_RE = /^(?:selected|checked|answered|submitted|completed|done|confirmed)$/i;
+  const domPromptTokens = new WeakMap();
+  let domPromptTokenSeq = 0;
   let lastElements = { prompts: [], elements: [] };
   let lastPayload = null;
+  let lastSentAt = 0;
+  let scanSeq = 0;
   let reportTimer = null;
+  let reportForce = false;
   let scanInterval = null;
   let observer = null;
 
@@ -256,9 +271,13 @@ if (env && typeof env === 'object') {
     return (hash >>> 0).toString(36);
   }
 
-  function isVisible(el) {
+  // "Rendered" deliberately includes disabled controls. A disabled, grey,
+  // historical option is not an active choice, but it may still be the same
+  // item that carries an explicit selected/completed marker. Never remove all
+  // disabled buttons globally; only use their own semantic state as evidence.
+  function isRendered(el) {
     try {
-      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      if (!(el instanceof HTMLElement)) return false;
       if (el.closest('[hidden]')) return false;
       const rect = el.getBoundingClientRect();
       if (rect.width < 2 || rect.height < 2) return false;
@@ -268,6 +287,21 @@ if (env && typeof env === 'object') {
     } catch {
       return false;
     }
+  }
+
+  function isActiveClickable(el) {
+    if (!isRendered(el)) return false;
+    try {
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      if (window.getComputedStyle(el).pointerEvents === 'none') return false;
+    } catch {
+      return false;
+    }
+    return true;
+  }
+
+  function isVisible(el) {
+    return isActiveClickable(el);
   }
 
   function isAutoApprovedTaskCard(el) {
@@ -294,6 +328,83 @@ if (env && typeof env === 'object') {
     }
   }
 
+  function explicitOptionState(el) {
+    try {
+      for (const attr of ['data-answered', 'data-submitted', 'data-completed']) {
+        if (String(el.getAttribute(attr) || '').toLowerCase() === 'true') return { state: 'completed', terminal: true };
+      }
+      for (const attr of ['data-state', 'data-status', 'data-answer-state']) {
+        const value = String(el.getAttribute(attr) || '').trim();
+        if (!ANSWERED_ATTR_STATE_RE.test(value)) continue;
+        return {
+          state: /^(?:completed|done|confirmed|submitted|answered)$/i.test(value) ? 'completed' : 'selected',
+          terminal: /^(?:completed|done|confirmed|submitted|answered)$/i.test(value),
+        };
+      }
+      for (const attr of ['aria-checked', 'aria-selected', 'aria-pressed']) {
+        if (String(el.getAttribute(attr) || '').toLowerCase() === 'true') return { state: 'selected', terminal: false };
+      }
+      for (const attr of ['data-selected', 'data-checked']) {
+        if (String(el.getAttribute(attr) || '').toLowerCase() === 'true') return { state: 'selected', terminal: false };
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  function isSinglePromptScope(scope, ownParent) {
+    try {
+      if (!scope || !ownParent) return false;
+      const parents = new Set();
+      for (const el of scope.querySelectorAll(CLICKABLE)) {
+        if (!(el instanceof HTMLElement) || !isRendered(el) || !isDashed(el) || !el.parentElement) continue;
+        parents.add(el.parentElement);
+      }
+      return parents.size === 1 && parents.has(ownParent);
+    } catch {
+      return false;
+    }
+  }
+
+  function containerHasTerminalState(parent) {
+    const terminalRe = /^(?:submitted|answered|completed|done|confirmed)$/i;
+    const attrs = ['data-state', 'data-status', 'data-prompt-state', 'data-answer-state'];
+    const nodes = [parent, parent?.parentElement].filter(Boolean);
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index];
+      if (!node || node === document.body) continue;
+      // A shared conversation/main container's completed state must never speak
+      // for this card. Only this group row or a nearby container holding this
+      // one choice group is eligible.
+      if (index > 0 && !isSinglePromptScope(node, parent)) continue;
+      try {
+        for (const attr of attrs) {
+          if (terminalRe.test(String(node.getAttribute(attr) || '').trim())) return true;
+        }
+      } catch { /* ignore */ }
+    }
+    return false;
+  }
+
+  function completionStateOf(parent, group) {
+    const selected = [];
+    let optionTerminal = false;
+    for (let index = 0; index < group.length; index += 1) {
+      const state = explicitOptionState(group[index].el);
+      if (!state) continue;
+      selected.push({ index, state: state.state });
+      if (state.terminal) optionTerminal = true;
+    }
+    if (selected.length > 1) return { ambiguous: true };
+    if (selected.length !== 1) return null;
+    // aria-pressed / aria-checked alone can be a temporary selection waiting for
+    // a manual submit. Keep the card pending while any option is still operable.
+    if (!group.every((item) => !isActiveClickable(item.el))) return null;
+    // Completion also needs an independent terminal marker on the chosen option
+    // or on this card (never merely a shared ancestor's historical state).
+    if (!optionTerminal && !containerHasTerminalState(parent)) return null;
+    return { index: selected[0].index, state: 'completed' };
+  }
+
   function contextBefore(el) {
     try {
       const card = el.closest?.('[data-muse-task-approval="pending"]');
@@ -317,20 +428,38 @@ if (env && typeof env === 'object') {
     return '';
   }
 
+  function promptItemIdentity(el) {
+    // No verified source-site stable card identity is available yet. Scope the
+    // identity to this DOM group in this page lifecycle; never borrow a shared
+    // ancestor id and never confirm across page instances.
+    let token = domPromptTokens.get(el);
+    if (!token) {
+      domPromptTokenSeq += 1;
+      token = String(domPromptTokenSeq);
+      domPromptTokens.set(el, token);
+    }
+    return { key: `dom:${PAGE_ID}:${token}`, kind: 'page' };
+  }
+
   function collectPrompts() {
     const prompts = [];
     const elements = [];
-    let clickables = [];
+    const confirmations = [];
+    const records = [];
+    let activeClickables = [];
+    let renderedClickables = [];
     try {
-      clickables = [...document.querySelectorAll(CLICKABLE)]
-        .filter((el) => el instanceof HTMLElement && isVisible(el) && !isAutoApprovedTaskCard(el));
+      const all = [...document.querySelectorAll(CLICKABLE)]
+        .filter((el) => el instanceof HTMLElement && !isAutoApprovedTaskCard(el));
+      renderedClickables = all.filter((el) => isRendered(el));
+      activeClickables = renderedClickables.filter((el) => isActiveClickable(el));
     } catch {
-      return { prompts: [], elements: [] };
+      return { prompts: [], elements: [], confirmations: [] };
     }
 
     // Approval button groups (same parent row): Allow once / Deny ...
     const approvals = new Map();
-    for (const el of clickables) {
+    for (const el of activeClickables) {
       const label = labelOf(el);
       if (!label) continue;
       const allow = ALLOW_PATTERNS.some((re) => re.test(label)) && !DENY_PATTERN.test(label);
@@ -351,15 +480,25 @@ if (env && typeof env === 'object') {
       if (!group.hasAllow || group.buttons.length > 8) continue;
       const labels = group.buttons.map((item) => item.label);
       const context = contextBefore(parent);
-      const id = 'a' + hashText(`approval|${labels.join('|')}|${context}`);
-      prompts.push({ id, type: 'approval', title: context || '等待你授权', options: labels.map((label) => ({ label })) });
-      elements.push({ id, els: group.buttons.map((item) => item.el) });
+      const identity = promptItemIdentity(parent);
+      const id = 'a' + hashText(`approval|${identity.key}|${labels.join('|')}|${context}`);
+      records.push({
+        prompt: {
+          id,
+          type: 'approval',
+          title: context || '等待你授权',
+          options: labels.map((label) => ({ label, available: true })),
+          identity: identity.kind,
+        },
+        els: group.buttons.map((item) => item.el),
+        confirmation: null,
+      });
     }
 
     // Multiple-choice options: visible dashed-border buttons stacked under the
     // same parent (the chat's ask-user question chips).
     const choices = new Map();
-    for (const el of clickables) {
+    for (const el of renderedClickables) {
       if (!isDashed(el)) continue;
       const label = labelOf(el);
       if (!label || label.length > 1000) continue;
@@ -372,52 +511,109 @@ if (env && typeof env === 'object') {
         choices.set(parent, group);
       }
       if (group.some((item) => item.el === el)) continue;
-      group.push({ el, label });
+      group.push({ el, label, active: isActiveClickable(el) });
     }
     for (const [parent, group] of choices) {
-      if (group.length < 2 || group.length > 10) continue;
+      if (group.length < 1 || group.length > 10) continue;
       const labels = group.map((item) => item.label);
       const context = contextBefore(parent);
-      const id = 'c' + hashText(`choice|${labels.join('|')}|${context}`);
-      prompts.push({ id, type: 'choice', title: context || 'Muse 在等你选择选项', options: labels.map((label) => ({ label })) });
-      elements.push({ id, els: group.map((item) => item.el) });
+      const identity = promptItemIdentity(parent);
+      const id = 'c' + hashText(`choice|${identity.key}|${labels.join('|')}|${context}`);
+      const completion = completionStateOf(parent, group);
+      if (completion && !completion.ambiguous) {
+        const selected = group[completion.index];
+        records.push({
+          prompt: null,
+          els: [],
+          confirmation: {
+            promptId: id,
+            state: completion.state,
+            optionIndex: completion.index,
+            optionLabel: selected.label,
+          },
+        });
+        continue;
+      }
+      if (completion && completion.ambiguous) continue;
+      const activeGroup = group.filter((item) => item.active);
+      if (activeGroup.length < 1) continue;
+      const prompt = {
+        id,
+        type: 'choice',
+        title: context || 'Muse 在等你选择选项',
+        options: group.map((item) => ({ label: item.label, available: item.active })),
+        identity: identity.kind,
+      };
+      records.push({
+        prompt,
+        // Keep one element slot per option label. Disabled/unavailable options
+        // stay at their original index instead of shifting later indices left.
+        els: group.map((item) => (item.active ? item.el : null)),
+        confirmation: null,
+      });
     }
 
     // Dedupe identical ids (same text group rendered twice): suffix by index.
     const seen = new Map();
     const finalPrompts = [];
     const finalElements = [];
-    prompts.forEach((prompt, index) => {
-      const count = seen.get(prompt.id) || 0;
-      seen.set(prompt.id, count + 1);
-      const id = count === 0 ? prompt.id : `${prompt.id}${count}`;
-      finalPrompts.push({ ...prompt, id });
-      finalElements.push({ ...elements[index], id });
-    });
-    return { prompts: finalPrompts.slice(0, 12), elements: finalElements.slice(0, 12) };
+    for (const record of records) {
+      const originalId = record.prompt ? record.prompt.id : record.confirmation.promptId;
+      const count = seen.get(originalId) || 0;
+      seen.set(originalId, count + 1);
+      const id = count === 0 ? originalId : `${originalId}${count}`;
+      if (record.prompt) {
+        finalPrompts.push({ ...record.prompt, id });
+        finalElements.push({ id, els: record.els });
+      } else if (record.confirmation) {
+        confirmations.push({ ...record.confirmation, promptId: id });
+      }
+    }
+    return {
+      prompts: finalPrompts.slice(0, 12),
+      elements: finalElements.slice(0, 12),
+      confirmations: confirmations.slice(0, 24),
+    };
   }
 
-  function scanAndReport() {
+  function scanAndReport(force = false) {
     let result;
     try {
       result = collectPrompts();
     } catch {
-      result = { prompts: [], elements: [] };
+      result = { prompts: [], elements: [], confirmations: [] };
     }
     lastElements = result;
-    const payload = JSON.stringify(result.prompts);
-    if (payload === lastPayload) return;
+    const capturedAt = Date.now();
+    const payload = JSON.stringify({ prompts: result.prompts, confirmations: result.confirmations });
+    if (!force && payload === lastPayload && capturedAt - lastSentAt < REPORT_HEARTBEAT_MS) {
+      return null;
+    }
     lastPayload = payload;
+    lastSentAt = capturedAt;
+    scanSeq += 1;
+    const snapshot = {
+      pageId: PAGE_ID,
+      seq: scanSeq,
+      capturedAt,
+      pageActive: true,
+      prompts: result.prompts,
+      confirmations: result.confirmations,
+    };
     try {
-      ipcRenderer.send('muse:prompts-state', { prompts: result.prompts });
+      ipcRenderer.send('muse:prompts-state', snapshot);
     } catch { /* ignore */ }
+    return snapshot;
   }
 
-  function scheduleReport(delay = 180) {
+  function scheduleReport(delay = 180, force = false) {
+    reportForce = reportForce || force;
     if (reportTimer) return;
     reportTimer = setTimeout(() => {
       reportTimer = null;
-      scanAndReport();
+      const shouldForce = reportForce;
+      reportForce = false;
+      scanAndReport(shouldForce);
     }, delay);
   }
 
@@ -438,15 +634,18 @@ if (env && typeof env === 'object') {
     try {
       fresh = collectPrompts();
     } catch {
-      fresh = { prompts: [], elements: [] };
+      fresh = { prompts: [], elements: [], confirmations: [] };
     }
     lastElements = fresh;
     const prompt = fresh.prompts.find((item) => item.id === id);
     const entry = fresh.elements.find((item) => item.id === id);
     const option = prompt?.options?.[index];
     const target = entry?.els?.[index];
-    if (!prompt || !entry || !option || !target) {
+    if (!prompt || !entry || !option) {
       return fail('这个选择已经不在页面上了，请刷新后重试。');
+    }
+    if (!target || option.available === false) {
+      return fail('这个选项当前在页面上不可用，请使用其他可用选项或到原窗口核对。');
     }
     const optionLabel = norm(option.label);
     if (!optionLabel || (expected && expected !== optionLabel)) {
@@ -475,8 +674,8 @@ if (env && typeof env === 'object') {
     } catch (error) {
       return { ok: false, error: String((error && error.message) || error) };
     }
-    scheduleReport(120);
-    setTimeout(scanAndReport, 700);
+    scheduleReport(0, true);
+    setTimeout(() => scanAndReport(true), 700);
     // This only records the DOM click. Muse business completion is confirmed
     // later when the pending item disappears from the page.
     return {
@@ -486,6 +685,7 @@ if (env && typeof env === 'object') {
       promptId: id,
       optionIndex: index,
       label: optionLabel,
+      observedSeq: scanSeq,
     };
   }
 
@@ -493,6 +693,7 @@ if (env && typeof env === 'object') {
     contextBridge.exposeInMainWorld('__museCampusPromptBridge', {
       choose: (promptId, optionIndex, expectedLabel) => choosePrompt(promptId, optionIndex, expectedLabel),
       list: () => lastElements.prompts,
+      rescan: () => scanAndReport(true),
     });
   } catch { /* ignore */ }
 
@@ -502,15 +703,39 @@ if (env && typeof env === 'object') {
     try {
       observer = new MutationObserver(() => scheduleReport());
       const target = document.documentElement || document;
-      observer.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-disabled', 'hidden', 'style', 'class'] });
+      observer.observe(target, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: [
+          'disabled', 'aria-disabled', 'aria-checked', 'aria-selected', 'aria-pressed',
+          'hidden', 'style', 'class', 'data-state', 'data-status', 'data-prompt-state',
+          'data-answer-state', 'data-selected', 'data-checked', 'data-answered', 'data-submitted', 'data-completed',
+        ],
+      });
     } catch { /* ignore */ }
     scanAndReport();
   }
 
   try {
-    window.addEventListener('pagehide', () => {
-      try { ipcRenderer.send('muse:prompts-state', { prompts: [] }); } catch { /* ignore */ }
-    });
+    let reportedInactive = false;
+    const reportInactive = () => {
+      if (reportedInactive) return;
+      reportedInactive = true;
+      scanSeq += 1;
+      try {
+        ipcRenderer.send('muse:prompts-state', {
+          pageId: PAGE_ID,
+          seq: scanSeq,
+          capturedAt: Date.now(),
+          pageActive: false,
+          prompts: [],
+          confirmations: [],
+        });
+      } catch { /* ignore */ }
+    };
+    window.addEventListener('pagehide', reportInactive);
+    window.addEventListener('beforeunload', reportInactive);
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', startScanning, { once: true });
     } else {

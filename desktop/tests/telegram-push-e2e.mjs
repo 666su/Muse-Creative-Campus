@@ -184,9 +184,25 @@ window.__mock = {
       + '</div></section>';
     return true;
   },
-  clear() {
-    document.getElementById('stage').innerHTML = '';
+  finishChoice() {
+    const stage = document.getElementById('stage');
+    const selected = stage.querySelector('button[data-choice="' + (this.lastChoice === '版本 B' ? 'B' : 'A') + '"]');
+    for (const button of stage.querySelectorAll('button[data-choice]')) {
+      button.disabled = true;
+      button.setAttribute('aria-disabled', 'true');
+      button.removeAttribute('aria-pressed');
+      button.removeAttribute('aria-checked');
+    }
+    if (selected) {
+      selected.setAttribute('aria-pressed', 'true');
+      selected.setAttribute('aria-checked', 'true');
+    }
+    const card = stage.querySelector('.chat-thread');
+    if (card) card.setAttribute('data-state', 'submitted');
     return true;
+  },
+  clear() {
+    return this.finishChoice();
   },
 };
 document.addEventListener('click', (event) => {
@@ -194,7 +210,7 @@ document.addEventListener('click', (event) => {
   if (!button) return;
   window.__mock.counts[button.dataset.choice] += 1;
   window.__mock.lastChoice = button.textContent;
-  if (window.__mock.autoClear) document.getElementById('stage').innerHTML = '';
+  if (window.__mock.autoClear) window.__mock.finishChoice();
 });
 </script></body></html>`;
 }

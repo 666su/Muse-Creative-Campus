@@ -78,7 +78,11 @@ if (trusted) {
     openSettings: () => ipcRenderer.invoke('campus:open-settings'),
     operatorToken: () => ipcRenderer.invoke('campus:operator-token'),
     listPrompts: () => ipcRenderer.invoke('prompts:list'),
+    listDismissedPrompts: () => ipcRenderer.invoke('prompts:list-dismissed'),
+    refreshPrompts: () => ipcRenderer.invoke('prompts:refresh'),
     choosePrompt: (payload) => ipcRenderer.invoke('prompts:choose', payload),
+    dismissPromptLocal: (payload) => ipcRenderer.invoke('prompts:dismiss', payload),
+    restorePromptLocal: (payload) => ipcRenderer.invoke('prompts:restore', payload),
     focusPromptAccount: (accountId) => ipcRenderer.invoke('prompts:focus', accountId),
     onPromptsChanged: (callback) => {
       const listener = (_event, list) => {

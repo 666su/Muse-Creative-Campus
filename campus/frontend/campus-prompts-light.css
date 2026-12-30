@@ -83,6 +83,25 @@ html[data-theme="light"] .option-btn:hover:not(:disabled) {
   background: #e3f1ef;
 }
 
+html[data-theme="light"] .dismiss-btn {
+  border-color: #7fa8b8;
+  background: transparent;
+  color: #294756;
+}
+html[data-theme="light"] .dismiss-btn:hover:not(:disabled) { background: #e3f1ef; }
+html[data-theme="light"] .cancel-note { color: #8a3524; }
+html[data-theme="light"] .dismissed-section {
+  border-color: #a9c4d0;
+  background: rgba(255, 255, 255, .55);
+}
+html[data-theme="light"] .dismissed-item { border-top-color: rgba(19, 34, 44, .08); }
+html[data-theme="light"] .restore-btn {
+  border-color: #2c8d76;
+  background: #1f6f5e;
+  color: #fff;
+}
+html[data-theme="light"] .restore-btn:hover:not(:disabled) { background: #27856f; }
+
 html[data-theme="light"] .result { color: #1f6f5e; }
 html[data-theme="light"] .result.is-error { color: var(--danger); }
 html[data-theme="light"] .note { color: var(--muted); }

@@ -1,4 +1,4 @@
-﻿// Muse Creative Campus — Electron (Chromium) desktop shell.
+// Muse Creative Campus — Electron (Chromium) desktop shell.
 //
 // Main window: 3D 园区 served by the local campus host.
 // Account manager: add / edit / open / rename / remove Muse accounts.
@@ -70,6 +70,7 @@ import { createElectronTelegramTransport } from './telegram-transport.mjs';
 import { dedupeGroupAccountIds, sendGroupMessageToAccount, summarizeGroupSendResults } from './group-send.mjs';
 import { createDownloadPathReservations } from './download-paths.mjs';
 import { attachDownloadHandler } from './download-save.mjs';
+import { createPromptCenter, normalizePromptOptionLabel } from './prompt-sync.mjs';
 
 const require = createRequire(import.meta.url);
 const electron = require('electron');
@@ -166,8 +167,7 @@ const cloudWindowSignatures = new Map(); // accountId -> applied env signature
 const backgroundAutoApproveIds = new Set();
 let backgroundAutoApproveTimer = null;
 const webContentsAccount = new Map(); // webContents.id -> accountId (cloud windows + popups)
-const pendingPromptsByAccount = new Map(); // accountId -> { prompts, updatedAt, senderId }
-const promptActionStates = new Map(); // accountId\0promptId -> click-in-flight / clicked state
+const promptCenter = createPromptCenter(); // fresh page snapshots + click-attempt ledger
 const accountErrors = new Map(); // accountId -> last actionable load/setup error
 const proxyAuthBySession = new WeakMap(); // Session -> fixed-node credentials
 const sessionEnvBySession = new WeakMap(); // Session -> non-secret applied env
@@ -335,151 +335,59 @@ function broadcastUiPrefs(exceptWebContentsId = null) {
 
 // ---- pending Muse prompts (choices / approvals) from cloud windows --------
 
-function normalizePromptsPayload(raw) {
-  const list = Array.isArray(raw?.prompts) ? raw.prompts.slice(0, 12) : [];
-  const clean = [];
-  for (const item of list) {
-    if (!item || typeof item !== 'object') continue;
-    const id = typeof item.id === 'string' ? item.id.slice(0, 80) : '';
-    const type = item.type === 'approval' ? 'approval' : 'choice';
-    const title = typeof item.title === 'string' ? item.title.slice(0, 2000) : '';
-    const options = Array.isArray(item.options)
-      ? item.options.slice(0, 10)
-        .map((option) => ({ label: typeof option?.label === 'string' ? option.label.slice(0, 1000) : '' }))
-        .filter((option) => option.label)
-      : [];
-    if (!id || !options.length) continue;
-    clean.push({ id, type, title, options });
-  }
-  return clean;
-}
-
 function buildPendingPromptList() {
   const accounts = accountsStore ? accountsStore.list() : [];
   const byId = new Map(accounts.map((account) => [account.id, account]));
-  const out = [];
-  for (const [accountId, entry] of pendingPromptsByAccount) {
-    const account = byId.get(accountId);
-    if (!account) continue;
+  const out = promptCenter.buildAccountList(byId);
+  for (const entry of out) {
+    const accountId = entry.accountId;
     const win = cloudWindows.get(accountId);
-    out.push({
-      accountId,
-      alias: account.alias,
-      providerId: account.providerId,
-      prompts: entry.prompts.map((prompt) => {
-        const action = promptActionStates.get(promptActionKey(accountId, prompt.id));
-        if (!action) return prompt;
-        return {
-          ...prompt,
-          actionState: action.clicked ? 'clicked' : 'in_flight',
-          actionOptionIndex: action.optionIndex,
-          actionLabel: action.label,
-          actionUncertain: action.uncertain === true,
-        };
-      }),
-      updatedAt: entry.updatedAt,
-      windowOpen: Boolean(win && !win.isDestroyed()),
-    });
+    entry.windowOpen = Boolean(win && !win.isDestroyed());
   }
-  out.sort((a, b) => b.updatedAt - a.updatedAt);
-  prunePromptActionStates(out);
   return out;
 }
 
-function promptActionKey(accountId, promptId) {
-  return `${accountId}\u0000${promptId}`;
-}
-
-function normalizePromptOptionLabel(raw) {
-  return String(raw ?? '').replace(/\s+/g, ' ').trim();
-}
-
-function prunePromptActionStates(list) {
-  const active = new Set();
-  for (const account of Array.isArray(list) ? list : []) {
-    for (const prompt of Array.isArray(account?.prompts) ? account.prompts : []) {
-      if (prompt?.id) active.add(promptActionKey(account.accountId, prompt.id));
-    }
-  }
-  for (const key of [...promptActionStates.keys()]) {
-    if (!active.has(key)) promptActionStates.delete(key);
-  }
-}
-
-function clearPromptActionStatesForAccount(accountId) {
-  const prefix = `${accountId}\u0000`;
-  for (const key of [...promptActionStates.keys()]) {
-    if (key.startsWith(prefix)) promptActionStates.delete(key);
-  }
-}
-
 // Shared by the desktop "Pending" page and Telegram buttons. A successful
-// bridge result means the DOM button was clicked, not that Muse completed the
-// business action: callers must wait for the item to disappear from the page.
+// bridge result means the DOM button was clicked, not that Muse confirmed the
+// choice. Only a later fresh snapshot with explicit selected/completed evidence
+// for this same account, prompt and option retires the attempt.
 async function choosePendingPrompt(payload) {
-  let claimedState = null;
-  let stateKey = '';
+  const accountId = normalizeAccountId(payload?.accountId);
+  const promptId = String(payload?.promptId || '');
   try {
-    const accountId = normalizeAccountId(payload?.accountId);
     if (!accountId) return { ok: false, error: '账号标识无效。' };
-    const entry = pendingPromptsByAccount.get(accountId);
-    if (!entry) return { ok: false, error: '该账号当前没有待处理的提示。' };
-    const promptId = String(payload?.promptId || '');
-    const prompt = entry.prompts.find((item) => item.id === promptId);
-    if (!prompt) return { ok: false, error: '这个提示已经失效，请刷新后重试。' };
     const optionIndex = Number(payload?.optionIndex);
-    if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= prompt.options.length) {
-      return { ok: false, error: '选项无效。' };
-    }
-    const currentLabel = normalizePromptOptionLabel(prompt.options[optionIndex]?.label);
-    if (!currentLabel) return { ok: false, error: '选项内容无效。' };
+    if (!promptId || !Number.isInteger(optionIndex) || optionIndex < 0) return { ok: false, error: '选项无效。' };
+    let expectedLabel = null;
     if (payload && typeof payload === 'object' && Object.prototype.hasOwnProperty.call(payload, 'optionLabel')) {
-      const expectedLabel = normalizePromptOptionLabel(payload.optionLabel);
-      if (!expectedLabel || expectedLabel !== currentLabel) {
-        return { ok: false, error: '选项内容已变化，请使用最新消息或刷新后重试。' };
-      }
+      expectedLabel = normalizePromptOptionLabel(payload.optionLabel);
+      if (!expectedLabel) return { ok: false, error: '选项内容已变化，请使用最新消息或刷新后重试。' };
     }
-
-    // Verify the reporting webContents still belongs to this exact account.
-    // Never fall back to an unrelated window when the page navigated or closed.
-    const senderId = entry.senderId;
+    const claimed = promptCenter.beginChoose({ accountId, promptId, optionIndex, expectedLabel });
+    if (!claimed.ok) {
+      return {
+        ok: false,
+        error: claimed.error,
+        ...(claimed.busy || claimed.alreadyClicked ? { pendingConfirmation: true } : {}),
+        ...(claimed.busy ? { busy: true } : {}),
+        ...(claimed.alreadyClicked ? { alreadyClicked: true } : {}),
+        ...(claimed.alreadyConfirmed ? { alreadyConfirmed: true } : {}),
+        ...(claimed.unavailableOption ? { unavailableOption: true } : {}),
+        ...(claimed.locallyDismissed ? { locallyDismissed: true } : {}),
+      };
+    }
+    const senderId = claimed.senderId;
     if (!senderId || webContentsAccount.get(senderId) !== accountId) {
+      promptCenter.failChoose(accountId, promptId);
       return { ok: false, error: '账号页面已切换或失效，请重新打开该账号窗口。' };
     }
     let wc = null;
-    try { wc = webContents.fromId(entry.senderId); } catch { /* ignore */ }
-    if (!wc || wc.isDestroyed()) return { ok: false, error: '该账号的 Muse 窗口未打开。' };
-
-    stateKey = promptActionKey(accountId, promptId);
-    const existing = promptActionStates.get(stateKey);
-    if (existing?.clicked) {
-      return {
-        ok: false,
-        error: existing.uncertain
-          ? '已尝试点击该事项，结果待页面确认；请勿重复操作，可到桌面端核对。'
-          : '该事项已点击过，正在等待 Muse 页面确认；请勿重复操作。',
-        pendingConfirmation: true,
-        alreadyClicked: true,
-      };
+    try { wc = webContents.fromId(senderId); } catch { /* ignore */ }
+    if (!wc || wc.isDestroyed()) {
+      promptCenter.markChooseUncertain(accountId, promptId, 'window_disconnected');
+      return { ok: false, error: '该账号的 Muse 窗口已断开，选择是否送出未知；请到原窗口核对，勿重复操作。', pendingConfirmation: true, uncertain: true };
     }
-    if (existing?.inFlight) {
-      return {
-        ok: false,
-        error: '该事项正在处理中，请稍候。',
-        pendingConfirmation: true,
-        busy: true,
-      };
-    }
-    claimedState = {
-      inFlight: true,
-      clicked: false,
-      uncertain: false,
-      optionIndex,
-      label: currentLabel,
-      startedAt: Date.now(),
-    };
-    promptActionStates.set(stateKey, claimedState);
-
+    const currentLabel = claimed.attempt.label;
     const script = `(() => {
       const bridge = window.__museCampusPromptBridge;
       if (!bridge || typeof bridge.choose !== 'function') return { ok: false, error: '页面桥不可用（可能不是 Muse 页面）。' };
@@ -489,12 +397,7 @@ async function choosePendingPrompt(payload) {
     try {
       result = await wc.executeJavaScript(script);
     } catch (error) {
-      if (promptActionStates.get(stateKey) === claimedState) {
-        claimedState.inFlight = false;
-        claimedState.clicked = true;
-        claimedState.uncertain = true;
-        claimedState.clickedAt = Date.now();
-      }
+      promptCenter.markChooseUncertain(accountId, promptId, 'bridge_execute_failed');
       return {
         ok: false,
         error: sanitizeErrorText(error?.message || error),
@@ -503,12 +406,7 @@ async function choosePendingPrompt(payload) {
       };
     }
     if (!result || typeof result !== 'object') {
-      if (promptActionStates.get(stateKey) === claimedState) {
-        claimedState.inFlight = false;
-        claimedState.clicked = true;
-        claimedState.uncertain = true;
-        claimedState.clickedAt = Date.now();
-      }
+      promptCenter.markChooseUncertain(accountId, promptId, 'bridge_result_unavailable');
       return {
         ok: false,
         error: '页面没有返回结果；请到桌面端核对，勿重复点击。',
@@ -517,14 +415,11 @@ async function choosePendingPrompt(payload) {
       };
     }
     if (result.ok === true && result.clicked !== false) {
-      if (promptActionStates.get(stateKey) === claimedState) {
-        claimedState.inFlight = false;
-        claimedState.clicked = true;
-        claimedState.uncertain = result.uncertain === true || result.clicked !== true;
-        claimedState.optionIndex = optionIndex;
-        claimedState.label = currentLabel;
-        claimedState.clickedAt = Date.now();
-      }
+      const observedSeq = Number(result.observedSeq);
+      promptCenter.markChooseClicked(accountId, promptId, {
+        uncertain: result.uncertain === true || result.clicked !== true,
+        clickSeq: Number.isSafeInteger(observedSeq) ? observedSeq : null,
+      });
       // Never report "completed" from the bridge's click acknowledgement.
       return {
         ok: true,
@@ -537,18 +432,95 @@ async function choosePendingPrompt(payload) {
         promptId,
       };
     }
-    if (promptActionStates.get(stateKey) === claimedState) promptActionStates.delete(stateKey);
+    if (result.pendingConfirmation) {
+      promptCenter.markChooseUncertain(accountId, promptId, 'bridge_pending_confirmation');
+      return {
+        ok: false,
+        error: String(result.error || '结果待页面确认'),
+        pendingConfirmation: true,
+        uncertain: result.uncertain === true,
+      };
+    }
+    promptCenter.failChoose(accountId, promptId);
     return {
       ok: false,
       error: String(result.error || '处理失败'),
-      ...(result.pendingConfirmation ? { pendingConfirmation: true, uncertain: result.uncertain === true } : {}),
     };
   } catch (error) {
-    if (claimedState && promptActionStates.get(stateKey) === claimedState && claimedState.inFlight) {
-      promptActionStates.delete(stateKey);
+    if (accountId && promptId && promptCenter.attemptInfo(accountId, promptId)?.status === 'in_flight') {
+      promptCenter.markChooseUncertain(accountId, promptId, 'choose_internal_error');
     }
     return { ok: false, error: sanitizeErrorText(error?.message || error) };
   }
+}
+
+function dismissPendingPromptLocally(payload) {
+  const accountId = normalizeAccountId(payload?.accountId);
+  const promptId = String(payload?.promptId || '');
+  if (!accountId || !promptId) return { ok: false, error: '待处理事项标识无效。' };
+  const result = promptCenter.dismissLocally({ accountId, promptId });
+  if (result.ok) notifyPromptsChanged();
+  return result;
+}
+
+function restorePendingPromptLocally(payload) {
+  const accountId = normalizeAccountId(payload?.accountId);
+  const promptId = String(payload?.promptId || '');
+  if (!accountId || !promptId) return { ok: false, error: '待处理事项标识无效。' };
+  const result = promptCenter.restoreLocally(accountId, promptId);
+  if (result.ok) notifyPromptsChanged();
+  return result;
+}
+
+function buildDismissedPromptList() {
+  const accounts = accountsStore ? accountsStore.list() : [];
+  const byId = new Map(accounts.map((account) => [account.id, account]));
+  const out = promptCenter.buildDismissedList(byId);
+  for (const entry of out) {
+    const win = cloudWindows.get(entry.accountId);
+    entry.windowOpen = Boolean(win && !win.isDestroyed());
+  }
+  return out;
+}
+
+async function refreshPendingPromptsFromPages() {
+  const targets = promptCenter.pageSenders();
+  let refreshed = 0;
+  let failed = 0;
+  for (const target of targets) {
+    let wc = null;
+    try { wc = webContents.fromId(target.senderId); } catch { /* ignore */ }
+    if (!wc || wc.isDestroyed() || webContentsAccount.get(target.senderId) !== target.accountId) {
+      failed += 1;
+      promptCenter.removePage(target.senderId, 'refresh_source_unavailable');
+      continue;
+    }
+    try {
+      const snapshot = await wc.executeJavaScript(`(() => {
+        const bridge = window.__museCampusPromptBridge;
+        if (!bridge || typeof bridge.rescan !== 'function') return { ok: false, error: '页面桥不可用（可能已切换或关闭）。' };
+        return bridge.rescan();
+      })()`);
+      if (!snapshot || typeof snapshot !== 'object') {
+        failed += 1;
+        continue;
+      }
+      const accepted = promptCenter.acceptSnapshot({ accountId: target.accountId, senderId: target.senderId, payload: snapshot });
+      if (accepted.accepted || accepted.reason === 'out_of_order_snapshot') refreshed += 1;
+      else failed += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  const liveAccounts = new Set(targets.map((target) => target.accountId));
+  const disconnected = new Set(
+    promptCenter.unresolvedActions()
+      .filter((action) => !liveAccounts.has(action.accountId))
+      .map((action) => action.accountId),
+  );
+  failed += disconnected.size;
+  notifyPromptsChanged();
+  return { ok: failed === 0, refreshed, failed, list: buildPendingPromptList(), dismissed: buildDismissedPromptList() };
 }
 
 function notifyPromptsChanged() {
@@ -582,20 +554,14 @@ function trackCloudWebContents(wc, accountId) {
   webContentsAccount.set(wc.id, accountId);
   wc.once('destroyed', () => {
     webContentsAccount.delete(wc.id);
-    const entry = pendingPromptsByAccount.get(accountId);
-    if (entry && entry.senderId === wc.id) {
-      pendingPromptsByAccount.delete(accountId);
-      clearPromptActionStatesForAccount(accountId);
-      notifyPromptsChanged();
-    }
+    if (promptCenter.removePage(wc.id, 'window_disconnected')) notifyPromptsChanged();
   });
 }
 
 function clearAccountPrompts(accountId) {
-  clearPromptActionStatesForAccount(accountId);
-  if (!pendingPromptsByAccount.has(accountId)) return;
-  pendingPromptsByAccount.delete(accountId);
-  notifyPromptsChanged();
+  // Closing a window is not confirmation. Drop live page snapshots, keep any
+  // attempted item as "unconfirmed/source lost" so reopening cannot re-click it.
+  if (promptCenter.detachAccount(accountId, 'window_closed')) notifyPromptsChanged();
 }
 
 function openExternalUrl(url) {
@@ -2171,20 +2137,23 @@ function registerIpc() {
   ipcMain.on('muse:prompts-state', (event, payload) => {
     const accountId = webContentsAccount.get(event.sender?.id);
     if (!accountId) return;
-    const prompts = normalizePromptsPayload(payload);
-    if (prompts.length) {
-      pendingPromptsByAccount.set(accountId, {
-        prompts,
-        updatedAt: Date.now(),
-        senderId: event.sender.id,
-      });
-    } else {
-      pendingPromptsByAccount.delete(accountId);
-    }
-    notifyPromptsChanged();
+    const accepted = promptCenter.acceptSnapshot({ accountId, senderId: event.sender.id, payload });
+    if (accepted.accepted && accepted.changed) notifyPromptsChanged();
   });
   ipcMain.handle('prompts:list', () => buildPendingPromptList());
+  ipcMain.handle('prompts:list-dismissed', (event) => (
+    isTrustedCampusSender(event) ? buildDismissedPromptList() : []
+  ));
   ipcMain.handle('prompts:choose', async (_event, payload) => choosePendingPrompt(payload));
+  ipcMain.handle('prompts:dismiss', (event, payload) => (
+    isTrustedCampusSender(event) ? dismissPendingPromptLocally(payload) : { ok: false, error: 'untrusted_caller' }
+  ));
+  ipcMain.handle('prompts:restore', (event, payload) => (
+    isTrustedCampusSender(event) ? restorePendingPromptLocally(payload) : { ok: false, error: 'untrusted_caller' }
+  ));
+  ipcMain.handle('prompts:refresh', async (event) => (
+    isTrustedCampusSender(event) ? refreshPendingPromptsFromPages() : { ok: false, error: 'untrusted_caller', refreshed: 0, failed: 1, list: [], dismissed: [] }
+  ));
   ipcMain.handle('prompts:focus', async (_event, accountId) => {
     const id = normalizeAccountId(accountId);
     const account = id && accountsStore ? accountsStore.find(id) : null;
